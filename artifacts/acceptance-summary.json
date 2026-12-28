@@ -1,0 +1,122 @@
+{
+  "recordedAt": "2026-12-26T13:02:44.742Z",
+  "calls": [
+    {
+      "id": "call_my4f3ibf_87229900",
+      "durationMs": 85534,
+      "status": "ended",
+      "turns": 8,
+      "model": {
+        "provider": "deepseek-account",
+        "model": "deepseek-flash"
+      }
+    },
+    {
+      "id": "call_my4f762o_e39a40ce",
+      "durationMs": 28188,
+      "status": "ended",
+      "turns": 2,
+      "model": {
+        "provider": "deepseek-account",
+        "model": "deepseek-flash"
+      }
+    },
+    {
+      "id": "call_my4f96o3_4fb6feb6",
+      "durationMs": 16667,
+      "status": "ended",
+      "turns": 2,
+      "model": {
+        "provider": "deepseek-account",
+        "model": "deepseek-flash"
+      }
+    },
+    {
+      "id": "call_my4faj0v_ce1a3eb2",
+      "durationMs": 82721,
+      "status": "ended",
+      "turns": 4,
+      "model": {
+        "provider": "deepseek-account",
+        "model": "deepseek-flash"
+      }
+    },
+    {
+      "id": "call_my4fcv72_60ad2698",
+      "durationMs": 18671,
+      "status": "ended",
+      "turns": 2,
+      "model": {
+        "provider": "deepseek-account",
+        "model": "deepseek-flash"
+      }
+    },
+    {
+      "id": "call_my4fgybg_158558ae",
+      "durationMs": 7108,
+      "status": "ended",
+      "turns": 0,
+      "model": {
+        "provider": "deepseek-account",
+        "model": "deepseek-flash"
+      }
+    }
+  ],
+  "totalTurns": 18,
+  "totalAssistantCharacters": 377,
+  "autoVoiceTurns": 8,
+  "memory": {
+    "facts": [
+      "用户叫阿澄。",
+      "阿澄最喜欢在下雨天散步。"
+    ],
+    "autoEntriesPresent": true
+  },
+  "card": {
+    "date": "2026-12-26",
+    "callCount": 1,
+    "durationMs": 85534,
+    "modelLabels": [
+      "deepseek-flash"
+    ],
+    "diary": "今天只有一通电话，短短的，像是在确认我还在不在。对方一句“听得见吗”，一句“我的天哪”，最后笑着说只是测试。我没什么可以帮忙的，只是答了几声在。可这几声也算数吧——被人先试探着叫一声，再放心地往下说，本身就很好。希望下次不只是测试，而是真有什么事想告诉我。",
+    "timingLabel": "计划 22:00 · 成稿 20:52",
+    "hasPng": true,
+    "hasSvg": true
+  },
+  "tests": {
+    "passed": 32,
+    "total": 32
+  },
+  "uxReview": {
+    "issuesFound": 8,
+    "requiredFixed": 5,
+    "notes": "P1 issues fixed: wrong-session dial blocked, connecting cancel, first-run session picker, touch targets, short-height scroll; P2 quick fixes included."
+  },
+  "settingsIteration": {
+    "recordedAt": "2026-12-27T09:14:58.905Z",
+    "checks": [
+      "真实设置页显示新副标题、两枚就绪徽标与最近刷新时间",
+      "点击刷新会话列表后最近刷新时间更新并写入状态文件",
+      "人设页仅保留人设提示词；868 字默认人设完整保留；恢复默认仅填入编辑框且不改写状态文件；无快照时恢复修改置灰",
+      "SenseVoice 与 DeepSeek 合成均已就绪，真实页面未触发未就绪部署面板；部署状态、步骤进度与中文失败原因由自动测试覆盖"
+    ],
+    "limitations": [
+      "部署失败与云端未就绪提示的渲染分支未在真实页面触发，由单元测试与源码核对覆盖"
+    ]
+  },
+  "presetIteration": {
+    "recordedAt": "2026-12-28T05:46:17.610Z",
+    "checks": [
+      "preset-whale-voice-call 与 whale-voice-call 插件均 active",
+      "设置页顶部出现醒目提醒「记得在最下方保存通话设置」与「新建会话」按钮，无新增保存按钮",
+      "保存测试-II后会话日志追加 agent-preset/selected: whale-voice-call，空闲旧会话强制切换生效",
+      "用新建会话流程在开发-日常 workspace 创建 Greeting 会话并发送 Hi；日志显示系统提示含 WHALE VOICE CALL MODE、人设与记忆，模型以鲸鱼娘人设回复",
+      "鲸语来电会话的输入区模型选择右侧出现电话图标，PTC 会话不出现；旧侧边栏/标题电话入口已移除"
+    ],
+    "limitations": [
+      "新建会话流程创建的 Greeting 会话保留在工作区，可由用户归档或删除",
+      "已开始会话强制切换依赖 DSH 内部 recompose 接口；繁忙会话会拒绝"
+    ]
+  }
+}

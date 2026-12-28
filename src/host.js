@@ -1,0 +1,939 @@
+/** Host service for Whale Voice Call: persistent settings, calls, memory, routes and cards. */
+import path from 'node:path';
+import os from 'node:os';
+import fs from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { LANGUAGES, VOICES, getLanguage, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
+import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
+import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries } from './memory.js';
+import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration } from './cards.js';
+import { buildCallPrompt, buildModePrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt } from './prompt.js';
+import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, fileExists, sha256, newId, SerialQueue } from './files.js';
+import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
+import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
+
+export const API_PREFIX = '/whale-voice-call/api';
+const MAX_HTTP_BODY = 16 * 1024 * 1024;
+const MAX_MEMORY_UI_BYTES = 262144;
+const STT_PROVIDER = 'sensevoice-local';
+const TTS_PROVIDER = 'deepseek-tts';
+export const MODE_PRESET = 'whale-voice-call';
+export const MODE_PRESET_NAME = '鲸语来电';
+const FALLBACK_SPEECH = {
+  zh: '抱歉，我刚才没组织好这句话，可以再说一次吗？',
+  yue: '唔好意思，我啱啱未组织好，可以再讲一次吗？',
+  en: 'Sorry, I lost my train of thought for a second. Could you say that again?',
+  ja: 'ごめんなさい、今うまく言葉にできませんでした。もう一度言ってもらえますか？',
+  ko: '죄송해요, 방금 말을 잘 정리하지 못했어요. 다시 한번 말씀해 주실래요?',
+  ms: 'Maaf, saya hilang kata sebentar tadi. Boleh ulang sekali lagi?',
+  ar: 'عذراً، تشتتت أفكاري للحظة. هل يمكنك أن تعيد ما قلته؟',
+  id: 'Maaf, tadi saya kehilangan kata-kata. Bisa diulangi sekali lagi?',
+  th: 'ขอโทษนะ เมื่อกี้ฉันเรียบเรียงคำพูดไม่ทัน ช่วยพูดอีกครั้งได้ไหม',
+  vi: 'Xin lỗi, lúc nãy tôi chưa kịp sắp xếp lời nói. Bạn có thể nói lại một lần nữa không?',
+};
+
+export class AppError extends Error {
+  constructor(code, message, extra) { super(message); this.name = 'AppError'; this.code = code; if (extra !== undefined) this.extra = extra; }
+}
+
+function mapLimit(items, limit, task) {
+  return new Promise((resolve, reject) => {
+    const out = new Array(items.length); let next = 0, active = 0, failed = false;
+    if (items.length === 0) return resolve(out);
+    const launch = () => {
+      while (!failed && active < limit && next < items.length) {
+        const i = next++; active++;
+        Promise.resolve().then(() => task(items[i], i)).then(value => { out[i] = value; active--; if (next >= items.length && active === 0) resolve(out); else launch(); }, error => { failed = true; reject(error); });
+      }
+    };
+    launch();
+  });
+}
+
+export function titleFromProjection(value) {
+  if (typeof value === 'string') return value.trim();
+  if (value && typeof value.title === 'string') return value.title.trim();
+  return '';
+}
+export function modelFromProjection(value) {
+  if (!value || typeof value !== 'object') return null;
+  for (const candidate of [value.next, value.lastUsed, value.selection, value]) {
+    if (candidate && typeof candidate.provider === 'string' && typeof candidate.model === 'string') return { provider: candidate.provider, model: candidate.model };
+  }
+  return null;
+}
+function disposeLease(lease) {
+  try { if (lease && typeof lease[Symbol.dispose] === 'function') lease[Symbol.dispose](); else if (lease && typeof lease.dispose === 'function') lease.dispose(); } catch {}
+}
+function messageText(message) {
+  const content = Array.isArray(message?.content) ? message.content : [];
+  return content.filter(block => block && block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('').trim();
+}
+function stampOf(ms) { return dateKeyOf(ms) + ' ' + timeOf(ms); }
+function friendlyTurnError(kind) {
+  if (kind === 'aborted' || kind === 'interrupted') return '回答被中断了，请再说一次。';
+  if (kind === 'blocked') return '这一轮被当前会话设置挡住了，换一种说法再试试。';
+  if (kind === 'max-tokens') return '回答太长被截断了，请让我短一点再说。';
+  return '模型这次没有顺利回答，请稍后再说一次。';
+}
+function readBody(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = []; let done = false;
+    req.on('data', chunk => { if (done) return; size += chunk.length; if (size > maxBytes) { done = true; reject(new AppError('BODY_TOO_LARGE', '请求内容太大，无法处理。')); try { req.destroy(); } catch {} return; } chunks.push(chunk); });
+    req.on('end', () => { if (done) return; done = true; resolve(Buffer.concat(chunks)); });
+    req.on('error', error => { if (done) return; done = true; reject(error); });
+  });
+}
+function sendJson(res, status, value) {
+  const data = Buffer.from(JSON.stringify(value), 'utf8');
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': data.length, 'cache-control': 'no-store' });
+  res.end(data);
+}
+
+/** Keep only the documented, JSON-safe preparation fields for the settings UI. */
+function publicPreparation(raw) {
+  if (!raw || typeof raw !== 'object') return { phase: 'ready', steps: [] };
+  const prep = { phase: typeof raw.phase === 'string' ? raw.phase : 'failed', steps: [] };
+  for (const key of ['step', 'resource', 'completedBytes', 'totalBytes', 'startedAt', 'message', 'reason']) {
+    if (raw[key] !== undefined) prep[key] = raw[key];
+  }
+  if (raw.download && typeof raw.download === 'object') {
+    const download = {};
+    for (const key of ['resource', 'source', 'reason', 'code', 'status']) {
+      if (raw.download[key] !== undefined) download[key] = raw.download[key];
+    }
+    prep.download = download;
+  }
+  if (Array.isArray(raw.steps)) {
+    prep.steps = raw.steps.filter(step => step && typeof step === 'object' && typeof step.kind === 'string').map(step => {
+      const out = { kind: step.kind, status: typeof step.status === 'string' ? step.status : 'pending' };
+      if (step.startedAt !== undefined) out.startedAt = step.startedAt;
+      return out;
+    });
+  }
+  return prep;
+}
+
+export class VoiceCallHost {
+  constructor(ctx, options = {}) {
+    this.ctx = ctx;
+    this.options = options;
+    const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
+    this.dataDir = options.dataDir || path.join(home, 'whale-voice-call');
+    this.cardsDir = path.join(this.dataDir, 'cards');
+    this.stateFile = path.join(this.dataDir, 'state.json');
+    this.stateQueue = new SerialQueue();
+    this.memoryFileQueue = new SerialQueue();
+    this.memoryReadQueue = new SerialQueue();
+    this.memoryQueue = new SerialQueue();
+    this.cardQueue = new SerialQueue();
+    this.cardTimer = null;
+    this.closed = false;
+    this.disposedCleanup = null;
+    this.activeCall = null;
+    this.memoryCache = { path: '', content: '', exists: false };
+    this.modeAgents = new Map();
+    this.modeTurns = new Map();
+    this.modeEventDisposers = [];
+    this.state = this.emptyState();
+    this.ready = this.init();
+    this.ready.catch(() => undefined);
+  }
+
+  emptyState() { return { version: 1, settings: null, calls: {}, cards: {}, memoryUndo: null, personaUndo: null, lastSessionsRefreshAt: 0 }; }
+  warn(...args) { try { console.warn('[whale-voice-call]', ...args); } catch {} }
+
+  async init() {
+    await ensureDir(this.dataDir); await ensureDir(this.cardsDir);
+    let raw;
+    try { raw = await readJsonFile(this.stateFile, this.emptyState()); }
+    catch (error) {
+      this.warn('state file could not be read; preserving a corrupt copy', error.message);
+      try { await fs.rename(this.stateFile, this.stateFile + '.corrupt-' + Date.now()); } catch {}
+      raw = this.emptyState();
+    }
+    const rawUndo = raw && raw.personaUndo;
+    const personaUndo = rawUndo && typeof rawUndo === 'object' && typeof rawUndo.prompt === 'string'
+      ? { prompt: rawUndo.prompt, used: rawUndo.used === true, at: Number(rawUndo.at) || 0 }
+      : null;
+    this.state = { version: 1, settings: raw && raw.settings || null, calls: raw && raw.calls && typeof raw.calls === 'object' ? raw.calls : {}, cards: raw && raw.cards && typeof raw.cards === 'object' ? raw.cards : {}, memoryUndo: raw && raw.memoryUndo || null, personaUndo, lastSessionsRefreshAt: Number(raw && raw.lastSessionsRefreshAt) || 0 };
+    let settings;
+    try { settings = mergeSettings(defaultSettings(this.dataDir), this.state.settings || {}, this.dataDir); }
+    catch (error) { this.warn('stored settings were invalid; restoring defaults', error.message); settings = defaultSettings(this.dataDir); }
+    this.state.settings = settings;
+    let changed = false;
+    for (const call of Object.values(this.state.calls)) {
+      if (call && call.status === 'active') {
+        const end = Number(call.lastActivityAt || call.startedAt || Date.now());
+        call.endedAt = end; call.durationMs = Math.max(0, end - Number(call.startedAt || end)); call.status = 'ended'; changed = true;
+      }
+    }
+    if (changed) await this.persistState();
+    await this.refreshMemoryCache({ createDefault: true });
+    this.installModeRuntime();
+    if (!this.options.disableScheduler) {
+      this.scheduleNextCardTimer();
+      setImmediate(() => { this.generateDueCards(Date.now(), 'startup').catch(error => this.warn('startup card catch-up failed', error.message)); });
+    }
+  }
+
+  dispose() {
+    this.closed = true; this.clearCardTimer();
+    this.disposeModeRuntime();
+    const call = this.activeCall;
+    if (call) {
+      try { call.pendingTurn?.abort(new AppError('CALL_ENDED', '通话已结束。')); } catch {}
+      try { call.scope?.agent?.cancel({ kind: 'user' }); } catch {}
+      this.disposeCallScope(call);
+      this.activeCall = null;
+    }
+  }
+
+  async persistState() {
+    return this.stateQueue.run(async () => { await ensureDir(this.dataDir); await writeJsonAtomic(this.stateFile, this.state); });
+  }
+
+  serializeCall(call) {
+    return {
+      id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle, model: { provider: call.model.provider, model: call.model.model },
+      startedAt: call.startedAt, lastActivityAt: call.lastActivityAt, endedAt: call.endedAt || null, durationMs: call.durationMs || 0, status: call.status,
+      transcript: (Array.isArray(call.transcript) ? call.transcript : []).map(entry => ({ role: entry.role, text: entry.text, at: entry.at })),
+      lastMemoryUpdate: call.lastMemoryUpdate || null,
+    };
+  }
+  syncCallState(call) { this.state.calls[call.id] = this.serializeCall(call); }
+  publicCall(call) {
+    const base = this.serializeCall(call);
+    return { ...base, searchAvailable: call.searchAvailable === true, memoryPending: call.pendingTurn !== null || call.memoryPending === true };
+  }
+
+  memorySummary() {
+    const p = this.state.settings.memoryPath;
+    return { path: p, exists: this.memoryCache.path === p ? this.memoryCache.exists : false, bytes: this.memoryCache.path === p ? Buffer.byteLength(this.memoryCache.content, 'utf8') : 0, autoEntries: this.memoryCache.path === p ? extractAutoEntries(this.memoryCache.content).length : 0, undoAvailable: Boolean(this.state.memoryUndo) };
+  }
+
+  presetService() {
+    try { return typeof this.ctx.get === 'function' ? this.ctx.get('agentPresets') : this.ctx.agentPresets; }
+    catch { return undefined; }
+  }
+  workspaceService() {
+    try { return typeof this.ctx.get === 'function' ? this.ctx.get('workspaceRegistry') : this.ctx.workspaceRegistry; }
+    catch { return undefined; }
+  }
+  isModeAgent(agent) {
+    if (!agent) return false;
+    const presets = this.presetService();
+    try {
+      if (presets && typeof presets.presetForSession === 'function') {
+        const recorded = presets.presetForSession(agent.session);
+        if (recorded === MODE_PRESET) return true;
+        if (recorded !== null && recorded !== undefined) return false;
+      }
+      return Boolean(presets && typeof presets.composedPreset === 'function' && presets.composedPreset(agent.ctx) === MODE_PRESET);
+    } catch { return false; }
+  }
+  isModeSessionViaPreset(session) {
+    const presets = this.presetService();
+    try { return Boolean(presets && typeof presets.presetForSession === 'function' && presets.presetForSession(session) === MODE_PRESET); }
+    catch { return false; }
+  }
+  isModeSession(session) {
+    const sessionId = session && (session.id || (session.header && session.header.id));
+    if (!sessionId) return false;
+    if (this.isModeSessionViaPreset(session)) return true;
+    let agent; try { agent = this.ctx.agents && this.ctx.agents.get(sessionId); } catch {}
+    return Boolean(agent && this.isModeAgent(agent));
+  }
+  modePromptFor(agent) {
+    if (this.activeCall && this.activeCall.sessionId === agent.id) return '';
+    let model = '';
+    try { model = (agent.model && typeof agent.model.current === 'function' && agent.model.current() || {}).model || ''; } catch {}
+    return buildModePrompt({ settings: this.state.settings, memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '', now: Date.now(), modelLabel: model });
+  }
+  ensureModeAgent(agent) {
+    if (!agent || agent.disposed) return;
+    const existing = this.modeAgents.get(agent.id);
+    if (existing && existing.agent === agent) return;
+    if (existing) this.dropModeAgent(agent.id);
+    if (!this.isModeAgent(agent)) return;
+    const entry = { agent, disposePrompt: null, disposeGuard: null, disposeRestrict: null };
+    try {
+      const systemPrompt = agent.ctx && agent.ctx.systemPrompt;
+      if (systemPrompt && typeof systemPrompt.section === 'function') {
+        entry.disposePrompt = systemPrompt.section({ name: 'whale-voice-call:mode', order: 300, text: () => this.modePromptFor(agent) });
+      }
+    } catch (error) { this.warn('mode prompt could not be installed', error.message); }
+    try {
+      const tools = agent.ctx && agent.ctx.tools;
+      if (tools) {
+        const names = visibleSearchAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } });
+        if (typeof tools.restrict === 'function') {
+          try { entry.disposeRestrict = tools.restrict({ allow: names }); } catch (error) { this.warn('mode tool restriction could not be installed', error.message); }
+        }
+        if (typeof tools.guard === 'function') {
+          entry.disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true }));
+        }
+      }
+    } catch (error) { this.warn('mode tool guard could not be installed', error.message); }
+    this.modeAgents.set(agent.id, entry);
+  }
+  dropModeAgent(id) {
+    const entry = this.modeAgents.get(id); if (!entry) return;
+    this.modeAgents.delete(id);
+    for (const key of ['disposePrompt', 'disposeRestrict', 'disposeGuard']) {
+      const dispose = entry[key];
+      try { if (typeof dispose === 'function') dispose(); else if (dispose && typeof dispose.dispose === 'function') dispose.dispose(); } catch (error) { this.warn('mode cleanup warning', error.message); }
+    }
+    this.modeTurns.delete(id);
+  }
+  disposeModeRuntime() {
+    for (const dispose of this.modeEventDisposers) {
+      try { if (typeof dispose === 'function') dispose(); else if (dispose && typeof dispose.dispose === 'function') dispose.dispose(); } catch {}
+    }
+    this.modeEventDisposers = [];
+    for (const id of [...this.modeAgents.keys()]) this.dropModeAgent(id);
+    this.modeTurns.clear();
+  }
+  installModeRuntime() {
+    if (this.closed || this.modeEventDisposers.length) return;
+    try {
+      if (typeof this.ctx.on === 'function') {
+        this.modeEventDisposers.push(this.ctx.on('agent/created', ({ agent }) => { this.ensureModeAgent(agent); }));
+        this.modeEventDisposers.push(this.ctx.on('agent/disposed', ({ agent }) => { this.dropModeAgent(agent.id); }));
+        this.modeEventDisposers.push(this.ctx.on('session/event', (session, event) => { this.onModeSessionEvent(session, event); }));
+      }
+      const current = this.ctx.agents && typeof this.ctx.agents.list === 'function' ? this.ctx.agents.list() : [];
+      for (const agent of current) this.ensureModeAgent(agent);
+    } catch (error) { this.warn('mode runtime could not be installed', error.message); }
+  }
+  onModeSessionEvent(session, event) {
+    if (!session || !event) return;
+    const sessionId = session.id || (session.header && session.header.id);
+    if (!sessionId) return;
+    if (event.type === 'agent-preset/selected') {
+      let agent; try { agent = this.ctx.agents && this.ctx.agents.get(sessionId); } catch {}
+      if (event.data && event.data.agentPreset === MODE_PRESET) { if (agent) this.ensureModeAgent(agent); }
+      else this.dropModeAgent(sessionId);
+      return;
+    }
+    if (!['turn/start', 'user/message', 'assistant/message', 'turn/end'].includes(event.type)) return;
+    if (!this.isModeSession(session)) { this.modeTurns.delete(sessionId); return; }
+    if (event.type === 'turn/start') {
+      this.modeTurns.set(sessionId, { turn: event.data && event.data.turn, userText: '', assistantText: '', model: null });
+      return;
+    }
+    const state = this.modeTurns.get(sessionId);
+    if (!state) return;
+    if (event.type === 'user/message') {
+      const message = event.data || {};
+      if (message.source && message.source.kind !== 'user') return;
+      const text = messageText(message); if (text) state.userText = text;
+      return;
+    }
+    if (event.type === 'assistant/message') {
+      if (!event.data || (event.data.turn !== undefined && event.data.turn !== state.turn)) return;
+      const message = event.data.message || {};
+      const text = messageText(message);
+      if (text) {
+        state.assistantText = text;
+        const source = message.source;
+        if (source && typeof source.provider === 'string' && typeof source.model === 'string') state.model = { provider: source.provider, model: source.model };
+      }
+      return;
+    }
+    if (event.type === 'turn/end') {
+      if (event.data && event.data.turn !== undefined && event.data.turn !== state.turn) { this.modeTurns.delete(sessionId); return; }
+      this.modeTurns.delete(sessionId);
+      if (!event.data || !event.data.reason || event.data.reason.kind !== 'completed') return;
+      if (!state.userText || !state.assistantText) return;
+      if (this.activeCall && this.activeCall.sessionId === sessionId) return;
+      let model = state.model;
+      if (!model) {
+        try { const agent = this.ctx.agents && this.ctx.agents.get(sessionId); const selected = agent && agent.model && typeof agent.model.current === 'function' ? agent.model.current() : null; if (selected) model = { provider: selected.provider, model: selected.model }; } catch {}
+      }
+      if (!model) return;
+      const target = { id: 'mode:' + sessionId, model, lastMemoryUpdate: null };
+      this.memoryQueue.run(() => this.updateMemoryFromTurn(target, state.userText, state.assistantText)).catch(error => this.warn('mode memory update failed', error.message));
+    }
+  }
+  isAgentIdle(agent) {
+    if (!agent) return false;
+    if (agent.status && agent.status !== 'idle') return false;
+    try { if (this.ctx.agents && typeof this.ctx.agents.turnBoundaryOf === 'function' && this.ctx.agents.turnBoundaryOf(agent.session).openTurnStartSeq !== null) return false; } catch {}
+    try { const inbox = agent.inbox; if (inbox && ((inbox.nextTurn && inbox.nextTurn.length) || (inbox.nextStep && inbox.nextStep.length))) return false; } catch {}
+    return true;
+  }
+  async ensureSessionMode(sessionId) {
+    const presets = this.presetService();
+    if (!presets || typeof presets.select !== 'function' || !this.ctx.sessionController || typeof this.ctx.sessionController.resolveAgent !== 'function') return null;
+    const resolved = await this.ctx.sessionController.resolveAgent(sessionId);
+    if (resolved.error) throw new AppError('SESSION_RESUME_FAILED', '无法打开所选会话：' + (resolved.error.message || '未知原因'));
+    const agent = resolved.agent;
+    const recorded = typeof presets.presetForSession === 'function' ? presets.presetForSession(agent.session) : null;
+    if (recorded === MODE_PRESET) { this.ensureModeAgent(agent); return agent; }
+    if (recorded === null) {
+      try { if (typeof presets.composedPreset === 'function' && presets.composedPreset(agent.ctx) === MODE_PRESET) { this.ensureModeAgent(agent); return agent; } } catch {}
+    }
+    try {
+      await presets.select(agent, MODE_PRESET);
+      this.ensureModeAgent(agent);
+      return agent;
+    } catch (error) {
+      const code = error && error.code;
+      const locked = code === 'agent-preset/locked' || /already started|agent-preset\/locked/i.test(String(error && error.message || error));
+      if (!locked) {
+        if (code === 'agent-preset/not-found') throw new AppError('PRESET_NOT_FOUND', '“鲸语来电”预设还没有加载成功，请重新启用插件或重启 DSH 后再试。');
+        throw new AppError('PRESET_SWITCH_FAILED', '切换“鲸语来电”预设失败：' + (error && error.message || String(error)));
+      }
+      if (this.activeCall && this.activeCall.sessionId === sessionId) throw new AppError('CALL_ACTIVE', '通话中不能切换会话模式，请先挂断。');
+      if (!this.isAgentIdle(agent)) throw new AppError('SESSION_BUSY', '这个会话正在运行，请等它空闲后再保存并切换模式。');
+      if (typeof presets.recompose !== 'function') throw new AppError('PRESET_LOCKED', '这个会话已经开始过对话，当前 DSH 不允许中途切换预设，也不能调用强制切换接口。请点“新建会话”创建鲸语来电会话。');
+      try {
+        await presets.recompose(agent.ctx, MODE_PRESET);
+        agent.session.append('agent-preset/selected', { agentPreset: MODE_PRESET });
+      } catch (forceError) {
+        try { if (recorded) await presets.recompose(agent.ctx, recorded); } catch {}
+        throw new AppError('PRESET_SWITCH_FAILED', '无法把已开始的会话切换到“鲸语来电”：' + (forceError && forceError.message || String(forceError)) + '。请点“新建会话”。');
+      }
+      this.ensureModeAgent(agent);
+      return agent;
+    }
+  }
+  speechStatus() {
+    try {
+      const snap = this.ctx.speechToText.snapshot();
+      const p = snap.providers.find(item => item.id === STT_PROVIDER) || snap.providers[0];
+      if (!p) return { ready: false, provider: STT_PROVIDER, name: 'SenseVoice', location: 'host-local', phase: 'missing', languages: [], message: '没有找到本地语音识别服务', preparation: { phase: 'missing', steps: [] }, downloadSources: [] };
+      const preparation = publicPreparation(p.preparation);
+      const phase = preparation.phase;
+      return { ready: ['ready', 'standby', 'waking'].includes(phase), provider: p.id, name: p.name || 'SenseVoice', location: p.location, phase, languages: [...(p.languages || [])], message: phase === 'failed' ? (preparation.message || '本地识别服务准备失败') : '', preparation, downloadSources: [...(p.downloadSources || [])], setupEstimate: p.setupEstimate || null };
+    } catch (error) { return { ready: false, provider: STT_PROVIDER, name: 'SenseVoice', phase: 'failed', languages: [], message: '读取本地语音识别状态失败', preparation: { phase: 'failed', steps: [], message: '读取本地语音识别状态失败' }, downloadSources: [] }; }
+  }
+  ttsStatus() {
+    try {
+      const snap = this.ctx.textToSpeech.snapshot();
+      const p = snap.providers.find(item => item.id === TTS_PROVIDER) || snap.providers.find(item => item.id === snap.selected) || snap.providers[0];
+      if (!p) return { ready: false, phase: 'missing', message: '没有找到 DeepSeek 云端语音合成服务' };
+      const phase = p.availability?.phase || 'ready';
+      return { ready: phase === 'ready', provider: p.id, phase, reason: p.availability?.reason || '', message: phase === 'failed' ? (p.availability?.message || '合成服务不可用') : '', voices: [...(p.voices || [])], voice: p.voice, sampleRate: p.audio?.sampleRate || 24000, maxCharacters: p.maxCharacters || 5000 };
+    } catch (error) { return { ready: false, phase: 'failed', message: error.message }; }
+  }
+
+  async inspectSession(sessionId) {
+    const id = String(sessionId || '').trim();
+    if (!id) throw new AppError('NO_SESSION', '请先在设置里选定一个通话会话。');
+    let obs;
+    try { obs = await this.ctx.sessionQuery.observeSession(id); }
+    catch (error) { if (error && (error.code === 'SESSION_QUERY_SESSION_NOT_FOUND' || /not found/i.test(String(error.message)))) throw new AppError('SESSION_NOT_FOUND', '所选会话不存在或已经无法读取。'); throw new AppError('SESSION_READ_FAILED', '读取所选会话失败：' + (error.message || String(error))); }
+    try {
+      const header = obs.header || {};
+      if (header.origin === 'subagent' || header.origin === 'side') throw new AppError('SESSION_NOT_ALLOWED', '请选择一个普通对话会话，不要选子代理或旁支会话。');
+      const values = obs.projections?.values || {};
+      const fallback = typeof this.ctx.agentDefaultModel?.currentSelection === 'function' ? this.ctx.agentDefaultModel.currentSelection() : null;
+      const model = modelFromProjection(values.modelSelection) || (fallback && modelFromProjection(fallback)) || null;
+      return { id, title: titleFromProjection(values.title) || '未命名会话', model, modelIsDefault: !modelFromProjection(values.modelSelection), preset: typeof values.agentPreset === 'string' ? values.agentPreset : (header.agentPreset || ''), presetSelectable: values.agentPresetSelectable !== false, origin: header.origin, live: false, running: false };
+    } finally { disposeLease(obs); }
+  }
+  async listSessionsForUi() {
+    let base = [];
+    try {
+      const response = await this.ctx.sessionController.list({}, AbortSignal.timeout(15000));
+      base = (response.items || []).filter(item => item.origin !== 'subagent' && item.origin !== 'side').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 80).map(item => ({ id: item.sessionId, updatedAt: item.updatedAt || 0, summary: item }));
+    } catch (error) {
+      this.warn('sessionController.list failed; trying sessionQuery', error.message);
+      try {
+        const records = await this.ctx.sessionQuery.listSessions();
+        base = records.filter(record => record.header.origin !== 'subagent' && record.header.origin !== 'side').sort((a, b) => (b.header.createdAt || 0) - (a.header.createdAt || 0)).slice(0, 80).map(record => ({ id: record.header.id, updatedAt: record.header.createdAt || 0, summary: null }));
+      } catch (fallbackError) { throw new AppError('SESSION_LIST_FAILED', '读取会话列表失败：' + fallbackError.message); }
+    }
+    const detailed = await mapLimit(base, 4, async entry => {
+      try { const info = await this.inspectSession(entry.id); const summary = entry.summary; return { ...info, updatedAt: Math.max(entry.updatedAt || 0, info.updatedAt || 0), live: summary ? Boolean(summary.agentAvailable) : info.live, running: summary ? Boolean(summary.running) : info.running }; }
+      catch { return null; }
+    });
+    return detailed.filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  }
+
+  async deployStatus() {
+    await this.ready;
+    return { speech: this.speechStatus(), tts: this.ttsStatus(), now: Date.now(), lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
+  }
+
+  async deployStart() {
+    await this.ready;
+    let snap;
+    try { snap = this.ctx.speechToText.snapshot(); }
+    catch { throw new AppError('DEPLOY_UNAVAILABLE', '读取本地语音识别服务失败，请确认 DSH 的语音输入组件已启用。'); }
+    const p = (snap.providers || []).find(item => item.id === STT_PROVIDER);
+    if (!p) throw new AppError('DEPLOY_UNAVAILABLE', '没有找到本地语音识别服务 SenseVoice，请确认 DSH 的语音输入组件已启用。');
+    const phase = p.preparation?.phase || 'ready';
+    if (['ready', 'standby', 'waking'].includes(phase)) return { started: false, alreadyReady: true, ...(await this.deployStatus()) };
+    if (['downloading', 'checking', 'loading', 'waking', 'cancelling'].includes(phase)) return { started: false, alreadyReady: false, ...(await this.deployStatus()) };
+    if (phase === 'unavailable') throw new AppError('DEPLOY_UNAVAILABLE', '本地语音识别当前不可用，请先在 DSH 的语音输入设置里确认 SenseVoice 已启用。');
+    try {
+      if (typeof this.ctx.speechToText.prepare !== 'function') throw new Error('prepare unavailable');
+      this.ctx.speechToText.prepare(STT_PROVIDER);
+    } catch {
+      throw new AppError('DEPLOY_FAILED', '无法启动本地语音模型部署，请确认 DSH 的语音输入组件已启用且支持准备模型。');
+    }
+    await new Promise(resolve => setImmediate(resolve));
+    return { started: true, alreadyReady: false, ...(await this.deployStatus()) };
+  }
+
+  async refreshMemoryCache({ createDefault = false } = {}) {
+    return this.memoryReadQueue.run(async () => {
+      const file = this.state.settings.memoryPath;
+      let content = '', exists = false;
+      try {
+        const st = await fs.stat(file); if (!st.isFile()) throw new Error('所选记忆路径不是文件');
+        exists = true;
+        if (st.size > 512 * 1024) { const handle = await fs.open(file, 'r'); try { const buf = Buffer.alloc(65536); const { bytesRead } = await handle.read(buf, 0, buf.length, 0); content = buf.subarray(0, bytesRead).toString('utf8'); } finally { await handle.close(); } }
+        else content = await fs.readFile(file, 'utf8');
+      } catch (error) {
+        if (error && error.code === 'ENOENT') { exists = false; if (createDefault) { content = defaultMemoryTemplate(); try { await ensureDir(path.dirname(file)); await writeTextAtomic(file, content); exists = true; } catch (writeError) { this.warn('default memory file could not be created', writeError.message); } } }
+        else { this.warn('memory file could not be read', error.message); content = ''; }
+      }
+      this.memoryCache = { path: file, content, exists };
+    });
+  }
+
+  async readMemoryForUpdate(file) {
+    try { return await fs.readFile(file, 'utf8'); }
+    catch (error) { if (error && error.code === 'ENOENT') return ''; throw error; }
+  }
+
+  clearCardTimer() { if (this.cardTimer) { clearTimeout(this.cardTimer); this.cardTimer = null; } }
+  scheduleNextCardTimer(now = Date.now()) {
+    this.clearCardTimer();
+    if (this.closed || this.options.disableScheduler) return;
+    const next = nextCardTime(now); const delay = Math.max(25, Math.min(next - now, 2147483647));
+    this.cardTimer = setTimeout(() => { this.cardTimer = null; this.onCardTimer().catch(error => this.warn('22:00 card job failed', error.message)); }, delay);
+    if (this.cardTimer && typeof this.cardTimer.unref === 'function') this.cardTimer.unref();
+  }
+  async onCardTimer() {
+    try { await this.generateDueCards(Date.now(), 'clock'); } finally { this.scheduleNextCardTimer(); }
+  }
+
+  listCards() {
+    return Object.values(this.state.cards).sort((a, b) => String(b.date).localeCompare(String(a.date))).map(card => ({ date: card.date, generatedAt: card.generatedAt, dueAt: card.dueAt, catchUp: Boolean(card.catchUp), callCount: card.callCount, durationMs: card.durationMs, durationText: formatDuration(card.durationMs), modelLabels: card.modelLabels || [], diary: card.diary || '', diaryPending: Boolean(card.diaryPending), timingLabel: card.timingLabel || '', hasPng: Boolean(card.hasPng), hasSvg: Boolean(card.hasSvg), revision: card.revision || '' }));
+  }
+
+  async generateDueCards(now, reason) {
+    if (this.closed) return;
+    if (!this.state.settings.cards.enabled) return;
+    const calls = Object.values(this.state.calls).filter(call => call && call.startedAt && call.endedAt);
+    const dates = Array.from(new Set(calls.map(call => dateKeyOf(call.startedAt)))).filter(date => scheduledAtForDate(date) <= now).sort();
+    for (const date of dates) {
+      const aggregate = aggregateDay(calls, date);
+      if (aggregate.callCount === 0) continue;
+      const revision = this.callRevision(aggregate.calls);
+      const existing = this.state.cards[date];
+      if (existing && existing.revision === revision && existing.hasPng !== false) continue;
+      await this.generateCardForDate(date, now, reason, revision).catch(error => this.warn('card generation failed for ' + date, error.message));
+    }
+  }
+  callRevision(calls) { return calls.map(call => call.id + ':' + call.endedAt + ':' + (call.transcript || []).length).join('|'); }
+
+  async generateCardForDate(date, now = Date.now(), reason = 'manual', revisionOverride) {
+    return this.cardQueue.run(async () => {
+      const calls = Object.values(this.state.calls).filter(call => call && call.startedAt && call.endedAt);
+      const aggregate = aggregateDay(calls, date);
+      if (aggregate.callCount === 0) throw new AppError('NO_CALLS', '这一天还没有已结束的通话，所以不会生成空卡片。');
+      const revision = revisionOverride || this.callRevision(aggregate.calls);
+      let diary = '', diaryPending = false;
+      try {
+        await this.refreshMemoryCache();
+        const lastCall = aggregate.calls[aggregate.calls.length - 1];
+        const fallback = typeof this.ctx.agentDefaultModel?.currentSelection === 'function' ? this.ctx.agentDefaultModel.currentSelection() : null;
+        const model = modelFromProjection(lastCall.model) || modelFromProjection(fallback);
+        if (!model) throw new Error('没有可用于撰写 Diary 的模型');
+        const prompt = buildDiaryPrompt({ date, aggregate, persona: this.state.settings.persona, transcript: '', language: this.state.settings.language, memoryText: this.memoryCache.content });
+        diary = cleanSpeechText(await this.generateText(model, prompt, { maxTokens: 450, temperature: 0.85 }));
+        if (!diary) { diary = ''; diaryPending = true; }
+      } catch (error) { diaryPending = true; this.warn('Diary generation failed for ' + date, error.message); }
+      const data = buildCardData({ aggregate, generatedAt: now, diary, diaryPending });
+      const svg = renderCardSvg(data);
+      const base = path.join(this.cardsDir, date);
+      const svgPath = base + '.svg'; const pngPath = base + '.png'; let hasPng = false; let pngError = '';
+      await writeTextAtomic(svgPath, svg);
+      try { const png = await renderCardPng(svg); await writeBytesAtomic(pngPath, png); hasPng = true; } catch (error) { pngError = error.message; this.warn('PNG rendering failed for ' + date, error.message); }
+      this.state.cards[date] = { date, generatedAt: now, dueAt: scheduledAtForDate(date), catchUp: data.catchUp, timingLabel: data.timingLabel, callCount: aggregate.callCount, durationMs: aggregate.durationMs, modelLabels: aggregate.modelLabels, diary: data.diary, diaryPending: data.diaryPending, revision, hasPng, hasSvg: true, svgPath, pngPath, pngError, reason };
+      await this.persistState();
+      return this.listCards().find(card => card.date === date);
+    });
+  }
+
+  async generateText(model, prompt, { maxTokens = 500, temperature = 0.2 } = {}) {
+    const llm = this.ctx.llm; if (!llm || typeof llm.stream !== 'function') throw new Error('模型服务不可用');
+    const selection = modelFromProjection(model); if (!selection) throw new Error('没有可用的模型选择');
+    let text = ''; let finish = null;
+    for await (const chunk of llm.stream({ provider: selection.provider, model: selection.model, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens, temperature })) {
+      if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
+      else if (chunk && chunk.type === 'finish') finish = chunk.reason;
+    }
+    if (finish && (finish.kind === 'error' || finish.kind === 'aborted')) throw new Error((finish.failure && finish.failure.message) || '模型请求未完成');
+    const result = text.trim(); if (!result) throw new Error('模型没有返回文字'); return result;
+  }
+
+  async detectSearch(agent, model) {
+    const direct = visibleSearchAllowList(name => { try { return Boolean(agent.ctx.tools.getRegistration(name, agent)); } catch { return false; } });
+    let codeMode = false; try { codeMode = Boolean(agent.ctx.tools.getRegistration('run_code', agent)); } catch {}
+    let available = direct.length > 0;
+    if (!available && codeMode) {
+      try { const web = this.ctx.get('web'); if (web) { const s = typeof web.searchReady === 'function' ? await web.searchReady(model.provider) : false; const f = typeof web.fetchReady === 'function' ? await web.fetchReady(model.provider) : false; available = Boolean(s || f); } } catch {}
+    }
+    return { direct, codeMode, available };
+  }
+  disposeCallScope(call) {
+    const scope = call.scope; if (!scope) return; call.scope = null;
+    for (const key of ['disposeGuard', 'disposeRestrict', 'disposePrompt']) { try { if (typeof scope[key] === 'function') scope[key](); } catch (error) { this.warn('scope cleanup warning', error.message); } }
+  }
+  async applyCallScope(call, agent) {
+    this.disposeCallScope(call);
+    const tools = agent.ctx && agent.ctx.tools;
+    if (!tools || typeof tools.guard !== 'function') throw new AppError('TOOL_POLICY_UNAVAILABLE', '当前 DSH 版本没有通话工具限制接口，为安全起见不能开始通话。');
+    const search = await this.detectSearch(agent, call.model);
+    call.searchAvailable = search.available;
+    let disposeRestrict = null, disposeGuard = null;
+    try {
+      const names = visibleSearchAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } });
+      disposeRestrict = tools.restrict({ allow: names });
+    } catch (error) { this.warn('tools.restrict could not be installed; monotonic guard still enforces the whitelist', error.message); disposeRestrict = null; }
+    disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true }));
+    call.scope = { agent, disposeRestrict, disposeGuard };
+    this.syncCallState(call);
+  }
+  injectCallPrompt(call, agent) {
+    const promptText = buildCallPrompt({ settings: this.state.settings, memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '', callStartedAt: call.startedAt, modelLabel: call.model.model, searchAvailable: call.searchAvailable });
+    const hash = sha256(promptText); if (call.lastInjectedPromptHash === hash) return false;
+    try { agent.inject({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: promptText }], source: { kind: 'whale-voice-call', form: 'instructions', summary: 'Whale Voice Call instructions' } }); }
+    catch (error) { throw new AppError('PROMPT_INJECT_FAILED', '无法把通话人设与规则送进模型：' + (error.message || String(error))); }
+    call.lastInjectedPromptHash = hash; return true;
+  }
+  async ensureAgent(call) {
+    let agent = this.ctx.agents.get(call.sessionId);
+    if (!agent) { const resolved = await this.ctx.sessionController.resolveAgent(call.sessionId); if (resolved.error) throw new AppError('SESSION_RESUME_FAILED', '无法打开所选会话：' + (resolved.error.message || '未知原因')); agent = resolved.agent; }
+    if (!call.scope || call.scope.agent !== agent) await this.applyCallScope(call, agent);
+    return agent;
+  }
+
+  async sendToAgent(call, agent, text) {
+    const sessionId = call.sessionId;
+    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } };
+    return await new Promise((resolve, reject) => {
+      let off = null, timer = null, settled = false, curTurn = 0, myTurn = null, lastText = '';
+      const finish = (fn, value) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); try { if (typeof off === 'function') off(); else if (off && typeof off.dispose === 'function') off.dispose(); } catch {} if (call.pendingTurn && call.pendingTurn.messageId === message.id) call.pendingTurn = null; fn(value); };
+      const listener = (session, event) => {
+        const sid = session && (session.id || (session.header && session.header.id)); if (sid !== sessionId || !event) return;
+        if (event.type === 'turn/start') { curTurn = event.data && event.data.turn; return; }
+        if (event.type === 'user/message') { if (event.data && event.data.id === message.id) myTurn = curTurn; return; }
+        if (myTurn === null) return;
+        if (event.type === 'assistant/message' && event.data && event.data.turn === myTurn) { const t = messageText(event.data.message); if (t) lastText = t; return; }
+        if (event.type === 'turn/end' && event.data && event.data.turn === myTurn) { const kind = event.data.reason && event.data.reason.kind || 'unknown'; if (kind === 'completed') finish(resolve, lastText); else finish(reject, new AppError('MODEL_TURN_' + String(kind).toUpperCase(), friendlyTurnError(kind))); }
+      };
+      try { off = this.ctx.on('session/event', listener); } catch (error) { finish(reject, new AppError('EVENT_BUSY', '无法监听会话状态：' + error.message)); return; }
+      call.pendingTurn = { messageId: message.id, abort: (error) => finish(reject, error) };
+      timer = setTimeout(() => { try { agent.cancel({ kind: 'user' }); } catch {} finish(reject, new AppError('MODEL_TIMEOUT', '模型久久没有回复，请稍后再试。')); }, 180000);
+      if (timer && typeof timer.unref === 'function') timer.unref();
+      try { agent.followup(message); } catch (error) { finish(reject, new AppError('FOLLOWUP_FAILED', '无法把这句话送进所选会话：' + error.message)); }
+    });
+  }
+
+  async updateMemoryFromTurn(call, userText, assistantText) {
+    const update = { id: newId('mem'), at: Date.now(), added: [], checked: true, error: '' };
+    try {
+      await this.refreshMemoryCache(); const file = this.state.settings.memoryPath; const existing = this.memoryCache.content; const stamp = stampOf(update.at);
+      const prompt = buildMemoryUpdatePrompt({ userText, assistantText, existingMemory: existing, stamp });
+      const raw = await this.generateText(call.model, prompt, { maxTokens: 500, temperature: 0.1 });
+      const updates = parseMemoryUpdates(raw);
+      if (updates.length > 0) {
+        const result = await this.memoryFileQueue.run(async () => {
+          const current = await this.readMemoryForUpdate(file);
+          const merged = mergeAutoEntries(current, updates, stamp);
+          if (merged.added.length > 0) {
+            await ensureDir(path.dirname(file)); await writeTextAtomic(file, merged.content);
+            this.state.memoryUndo = { path: file, before: current, afterHash: sha256(merged.content), at: update.at, added: merged.added };
+            if (this.state.settings.memoryPath === file) this.memoryCache = { path: file, content: merged.content, exists: true };
+            await this.persistState();
+          }
+          return merged;
+        });
+        update.added = result.added;
+      }
+    } catch (error) { update.error = error && error.message || String(error); this.warn('immediate memory update failed', update.error); }
+    call.lastMemoryUpdate = update;
+    if (this.state.calls[call.id]) { this.syncCallState(call); await this.persistState().catch(error => this.warn('state write after memory update failed', error.message)); }
+    return update;
+  }
+
+  async startCall(payload = {}) {
+    await this.ready;
+    if (this.activeCall) return { attached: true, call: this.publicCall(this.activeCall) };
+    const configured = this.state.settings.sessionId; const requested = payload.sessionId ? String(payload.sessionId).trim() : configured;
+    if (!requested) throw new AppError('NO_SESSION', '请先到“设置 → Whale Voice Call”选定通话会话。');
+    const info = await this.inspectSession(requested);
+    if (requested !== configured) { this.state.settings = mergeSettings(this.state.settings, { sessionId: requested }, this.dataDir); await this.persistState(); }
+    const speech = this.speechStatus(); if (!speech.ready) throw new AppError('STT_NOT_READY', '本地 SenseVoice 还没有就绪（' + speech.phase + '）' + (speech.message ? '：' + speech.message : '') + '。请先检查语音输入服务。');
+    const tts = this.ttsStatus(); if (!tts.ready) throw new AppError('TTS_NOT_READY', tts.phase === 'unavailable' && tts.reason === 'sign-in-required' ? 'DeepSeek 账号或 API Key 还没准备好，暂时无法合成语音。' : 'DeepSeek 云端语音合成还没就绪：' + (tts.message || tts.phase));
+    const resolved = await this.ctx.sessionController.resolveAgent(requested); if (resolved.error) throw new AppError('SESSION_RESUME_FAILED', '无法打开所选会话：' + (resolved.error.message || '未知原因'));
+    const agent = resolved.agent;
+    if (this.presetService() && !this.isModeAgent(agent)) throw new AppError('MODE_REQUIRED', '所选会话还没有切换到“鲸语来电”模式，请先在设置里保存会话设置。');
+    this.ensureModeAgent(agent);
+    if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请等它空闲后再拨。');
+    const fallback = typeof this.ctx.agentDefaultModel?.currentSelection === 'function' ? this.ctx.agentDefaultModel.currentSelection() : null;
+    const sel = (typeof agent.model?.current === 'function' ? agent.model.current() : null) || modelFromProjection(info.model) || modelFromProjection(fallback);
+    if (!sel) throw new AppError('NO_MODEL', '所选会话没有可用的模型，请先在会话里选择一个模型。');
+    const now = Date.now();
+    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null };
+    this.activeCall = call;
+    try { await this.refreshMemoryCache(); await this.applyCallScope(call, agent); } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
+    this.syncCallState(call); await this.persistState();
+    return { attached: false, call: this.publicCall(call) };
+  }
+
+  requireActive(callId) {
+    const call = this.activeCall;
+    if (!call || (callId && call.id !== callId)) throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+    return call;
+  }
+
+  async transcribe(payload = {}) {
+    await this.ready; const call = this.requireActive(payload.callId);
+    const pcm = decodeBase64Pcm(payload.audioBase64 || payload.pcmBase64 || '');
+    const wav = pcm16ToWav(pcm, Number(payload.sampleRate) || STT_SAMPLE_RATE);
+    const spec = this.ctx.speechToText.resolve({ audio: wav, providerId: STT_PROVIDER, language: 'auto' });
+    const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(new Error('transcribe timeout')), 120000); if (timeout.unref) timeout.unref();
+    try { const result = await this.ctx.speechToText.transcribe(spec, controller.signal); if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。'); this.syncCallState(call); return { text: String(result.text || '').trim(), audioSeconds: result.audioSeconds || pcmBytesToMs(pcm.length, STT_SAMPLE_RATE) / 1000, inferenceSeconds: result.inferenceSeconds || 0, provider: STT_PROVIDER, language: spec.language }; }
+    catch (error) { if (error && error.name === 'SpeechTranscriptionError') throw new AppError('STT_' + String(error.code || 'FAILED').toUpperCase().replace(/-/g, '_'), '本地识别失败：' + (error.message || String(error))); throw new AppError('STT_FAILED', '本地识别失败：' + (error.message || String(error))); }
+    finally { clearTimeout(timeout); }
+  }
+
+  async callTurn(payload = {}) {
+    await this.ready; const call = this.requireActive(payload.callId);
+    if (call.pendingTurn) throw new AppError('TURN_BUSY', '我还在回应上一句，稍等一下。');
+    const text = String(payload.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 6000);
+    if (!text) throw new AppError('EMPTY_INPUT', '没有听清，请再说一次。');
+    if (call.memoryJob) { try { await call.memoryJob; } catch {} }
+    if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+    await this.refreshMemoryCache();
+    let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
+    if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
+    this.injectCallPrompt(call, agent);
+    const now = Date.now(); const raw = await this.sendToAgent(call, agent, text);
+    let speech = cleanSpeechText(raw); if (!speech) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
+    let languageFallback = false; const language = this.state.settings.language;
+    if (language !== 'auto' && !auditLanguage(speech, language).ok) {
+      try { const rewritten = cleanSpeechText(await this.generateText(call.model, buildRewritePrompt(speech, language), { maxTokens: 500, temperature: 0.2 })); if (rewritten && auditLanguage(rewritten, language).ok) speech = rewritten; else { speech = FALLBACK_SPEECH[language] || FALLBACK_SPEECH.en; languageFallback = true; } }
+      catch (error) { this.warn('language rewrite failed', error.message); speech = FALLBACK_SPEECH[language] || FALLBACK_SPEECH.en; languageFallback = true; }
+    }
+    const at = Date.now(); call.transcript.push({ role: 'user', text, at: now }, { role: 'assistant', text: speech, at }); call.lastActivityAt = at;
+    this.syncCallState(call); await this.persistState();
+    const job = this.memoryQueue.run(() => this.updateMemoryFromTurn(call, text, speech));
+    const wrapped = job.then(() => undefined, () => undefined); call.memoryJob = wrapped; call.memoryPending = true; wrapped.finally(() => { if (call.memoryJob === wrapped) call.memoryPending = false; });
+    const segments = splitSpeechSegments(speech, 240);
+    return { callId: call.id, userText: text, assistantText: speech, speechText: speech, segments, language, languageFallback, model: call.model, memoryPending: true, lastMemoryUpdate: call.lastMemoryUpdate || null };
+  }
+
+  async callSpeak(payload = {}) {
+    await this.ready; const call = this.requireActive(payload.callId);
+    const text = String(payload.text ?? '').trim(); if (!text) throw new AppError('EMPTY_SPEECH', '没有可朗读的文字。'); if (text.length > 5000) throw new AppError('SPEECH_TOO_LONG', '这一段文字太长，无法合成。');
+    const voice = VOICES.some(item => item.id === this.state.settings.voice) ? this.state.settings.voice : 'stella';
+    const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(new Error('tts timeout')), 120000); if (timeout.unref) timeout.unref();
+    try {
+      const spec = this.ctx.textToSpeech.resolve({ text, voice }); const chunks = [];
+      for await (const chunk of this.ctx.textToSpeech.synthesize(spec, controller.signal)) chunks.push(Buffer.from(chunk));
+      const pcm = Buffer.concat(chunks); if (pcm.length === 0) throw new Error('合成服务没有返回音频'); if (pcm.length % 2 !== 0) throw new Error('合成音频长度不是 16 位 PCM 的整数倍');
+      return { audioBase64: pcm.toString('base64'), sampleRate: spec.provider.info.audio.sampleRate, durationMs: pcmBytesToMs(pcm.length, spec.provider.info.audio.sampleRate), bytes: pcm.length, voice: spec.voice, provider: spec.provider.info.id };
+    } catch (error) { const code = error && error.code ? String(error.code).toUpperCase().replace(/-/g, '_') : 'FAILED'; throw new AppError('TTS_' + code, '云端合成没有成功：' + (error.message || String(error))); }
+    finally { clearTimeout(timeout); }
+  }
+
+  async endCall(payload = {}) {
+    await this.ready; const call = this.activeCall; if (!call) return { ended: false };
+    if (payload.callId && payload.callId !== call.id) throw new AppError('CALL_MISMATCH', '要挂断的通话不是当前通话。');
+    const now = Date.now(); call.endedAt = now; call.durationMs = Math.max(0, now - call.startedAt); call.lastActivityAt = now; call.status = 'ended';
+    const agent = call.scope && call.scope.agent; const pending = call.pendingTurn;
+    if (pending) { try { pending.abort(new AppError('CALL_ENDED', '通话已结束。')); } catch {} try { if (agent && typeof agent.cancel === 'function') agent.cancel({ kind: 'user' }); } catch {} }
+    this.disposeCallScope(call); this.activeCall = null; this.syncCallState(call); await this.persistState();
+    if (!this.options.disableScheduler) setImmediate(() => { this.generateDueCards(Date.now(), 'call-end').catch(error => this.warn('post-call card refresh failed', error.message)); });
+    return { ended: true, call: this.serializeCall(call), durationText: formatDuration(call.durationMs) };
+  }
+
+  async bootstrap(payload = {}) {
+    await this.ready;
+    let sessions = []; let sessionError = ''; if (payload.includeSessions !== false) { try { const result = await this.sessions(); sessions = result.items; } catch (error) { sessionError = error.message || String(error); } }
+    return { version: '0.1.0', settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
+  }
+  recentCalls() {
+    return Object.values(this.state.calls).filter(call => call && call.endedAt).sort((a, b) => b.startedAt - a.startedAt).slice(0, 6).map(call => ({ id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle || '', startedAt: call.startedAt, endedAt: call.endedAt, durationMs: call.durationMs, durationText: formatDuration(call.durationMs), model: call.model, turns: (call.transcript || []).length, lastMemoryUpdate: call.lastMemoryUpdate || null }));
+  }
+  async stateSnapshot(payload = {}) { await this.ready; return { serverNow: Date.now(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, cards: this.listCards(), recentCalls: this.recentCalls(), memory: this.memorySummary() }; }
+
+  async saveSettings(payload = {}) {
+    await this.ready; const patch = payload.settings && typeof payload.settings === 'object' ? payload.settings : payload;
+    if (this.activeCall && Object.prototype.hasOwnProperty.call(patch, 'sessionId') && String(patch.sessionId ?? '').trim() !== this.state.settings.sessionId) throw new AppError('CALL_ACTIVE', '通话中不能更换会话，请先挂断。');
+    const previousPrompt = this.state.settings.persona.prompt;
+    let next; try { next = mergeSettings(this.state.settings, patch, this.dataDir); } catch (error) { if (error instanceof SettingsError) throw new AppError('BAD_SETTINGS', error.message); throw error; }
+    if (Object.prototype.hasOwnProperty.call(patch, 'sessionId') && next.sessionId) await this.ensureSessionMode(next.sessionId);
+    let selectedSession = null;
+    if (next.sessionId && next.sessionId !== this.state.settings.sessionId) selectedSession = await this.inspectSession(next.sessionId);
+    const old = this.state.settings;
+    if (Object.prototype.hasOwnProperty.call(patch, 'persona') && next.persona.prompt !== previousPrompt) {
+      this.state.personaUndo = { prompt: previousPrompt, used: false, at: Date.now() };
+    }
+    this.state.settings = next;
+    if (next.memoryPath !== old.memoryPath) await this.refreshMemoryCache({ createDefault: true });
+    await this.persistState();
+    if (this.activeCall && next.allowSearch !== old.allowSearch) { try { const agent = await this.ensureAgent(this.activeCall); this.disposeCallScope(this.activeCall); await this.applyCallScope(this.activeCall, agent); } catch (error) { this.warn('settings change could not reapply active call scope', error.message); } }
+    if (!this.options.disableScheduler) this.scheduleNextCardTimer();
+    return { settings: publicSettings(next), selectedSession, memory: this.memorySummary(), speech: this.speechStatus(), tts: this.ttsStatus(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
+  }
+  async sessions() {
+    await this.ready;
+    const items = await this.listSessionsForUi();
+    const refreshedAt = Date.now();
+    this.state.lastSessionsRefreshAt = refreshedAt;
+    await this.persistState();
+    return { items, refreshedAt };
+  }
+
+  async workspacesList() {
+    await this.ready;
+    const registry = this.workspaceService();
+    if (!registry || typeof registry.list !== 'function') throw new AppError('WORKSPACES_UNAVAILABLE', '当前 DSH 没有提供工作区列表，无法选择新建会话的位置。');
+    const items = [];
+    for (const workspace of registry.list()) {
+      let dir = '';
+      try { dir = registry.environments && typeof registry.environments.mainDirectory === 'function' ? registry.environments.mainDirectory(workspace.defaultEnvironmentId) : ''; } catch {}
+      if (!dir) continue;
+      items.push({ id: String(workspace.id), title: String(workspace.title || '未命名工作区'), path: dir });
+    }
+    return { items };
+  }
+
+  async createWhaleSession(payload = {}) {
+    await this.ready;
+    const workspaceId = String(payload.workspaceId || '').trim();
+    if (!workspaceId) throw new AppError('BAD_WORKSPACE', '请先选择会话工作区位置。');
+    if (this.activeCall) throw new AppError('CALL_ACTIVE', '通话中不能新建并切换会话，请先挂断。');
+    const registry = this.workspaceService();
+    const workspace = registry && typeof registry.get === 'function' ? registry.get(workspaceId) : undefined;
+    if (!workspace) throw new AppError('WORKSPACE_NOT_FOUND', '所选工作区不存在或已经被移除。');
+    const presets = this.presetService();
+    if (!presets) throw new AppError('PRESET_UNAVAILABLE', '当前 DSH 没有提供 Agent 预设服务，无法创建“鲸语来电”会话。');
+    let presetInfo = null;
+    try {
+      if (typeof presets.resolve === 'function') presetInfo = await presets.resolve(MODE_PRESET);
+      else if (typeof presets.list === 'function') presetInfo = (await presets.list()).find(item => item.id === MODE_PRESET) || null;
+    } catch { presetInfo = null; }
+    if (!presetInfo || presetInfo.broken) throw new AppError('PRESET_UNAVAILABLE', '“鲸语来电”预设还没有加载成功，请重新启用插件或重启 DSH 后再试。');
+    let created;
+    try { created = await this.ctx.sessionController.create({ workspaceId, agentPreset: MODE_PRESET }); }
+    catch (error) { throw new AppError('NEW_SESSION_FAILED', '新建“鲸语来电”会话失败：' + (error && error.message || String(error))); }
+    const sessionId = String(created && created.sessionId || '');
+    if (!sessionId) throw new AppError('NEW_SESSION_FAILED', '新建会话没有返回会话编号。');
+    let saved;
+    try { saved = await this.saveSettings({ sessionId }); }
+    catch (error) { throw new AppError('NEW_SESSION_SELECT_FAILED', '新会话已经创建（' + sessionId + '），但保存为通话会话失败：' + (error && error.message || String(error))); }
+    let promptAccepted = false; let warning = '';
+    try {
+      await this.ctx.sessionController.prompt({
+        requestId: 'wvc-new-' + randomUUID(), sessionId, mode: 'queue',
+        content: [{ type: 'text', text: 'Hi' }], clientTimeZone: TIME_ZONE,
+      }, AbortSignal.timeout(30000));
+      promptAccepted = true;
+      const agent = this.ctx.agents && this.ctx.agents.get(sessionId);
+      if (agent) this.ensureModeAgent(agent);
+    } catch (error) {
+      warning = '会话已经创建并设为通话会话，但发送“Hi”失败：' + (error && error.message || String(error));
+    }
+    return { ...saved, newSession: { id: sessionId, agentPreset: created.agentPreset || MODE_PRESET }, promptAccepted, warning };
+  }
+
+  personaUndoAvailable() { return Boolean(this.state.personaUndo && !this.state.personaUndo.used); }
+
+  async restorePreviousPersona() {
+    await this.ready;
+    const undo = this.state.personaUndo;
+    if (!undo || undo.used) throw new AppError('NO_PERSONA_UNDO', '没有可恢复的上一版人设，或这次恢复已经用过了。');
+    undo.used = true;
+    await this.persistState();
+    return { prompt: undo.prompt, undoAvailable: false, defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT };
+  }
+
+  async memoryRead(payload = {}) {
+    await this.ready; const file = resolveMemoryPath(payload.path ?? this.state.settings.memoryPath, this.dataDir);
+    try { const content = await readTextLimited(file, MAX_MEMORY_UI_BYTES); return { path: file, exists: true, content, baseHash: sha256(content), autoEntries: extractAutoEntries(content).length }; }
+    catch (error) { if (error && error.code === 'ENOENT') { const content = defaultMemoryTemplate(); return { path: file, exists: false, content, baseHash: sha256(''), autoEntries: 0 }; } throw new AppError('MEMORY_READ_FAILED', '读取记忆文件失败：' + (error.message || String(error))); }
+  }
+  async memorySave(payload = {}) {
+    await this.ready; let file; try { file = resolveMemoryPath(payload.path ?? this.state.settings.memoryPath, this.dataDir); } catch (error) { throw new AppError('BAD_MEMORY_PATH', error.message); }
+    const content = String(payload.content ?? ''); if (Buffer.byteLength(content, 'utf8') > MAX_MEMORY_UI_BYTES) throw new AppError('MEMORY_TOO_LARGE', '记忆文件超过 256 KiB，请缩小后再保存。');
+    await this.memoryFileQueue.run(async () => {
+      let current = ''; try { current = await readTextLimited(file, MAX_MEMORY_UI_BYTES); } catch (error) { if (!(error && error.code === 'ENOENT')) throw new AppError('MEMORY_READ_FAILED', '保存前读取记忆文件失败：' + (error.message || String(error))); }
+      if (payload.baseHash && sha256(current) !== payload.baseHash) { const error = new AppError('MEMORY_CONFLICT', '记忆文件刚被自动更新或被别处修改了。已载入最新内容，请检查后再保存。'); error.extra = { content: current, baseHash: sha256(current), path: file }; throw error; }
+      await ensureDir(path.dirname(file)); await writeTextAtomic(file, content);
+    });
+    let undoCleared = false; if (this.state.memoryUndo && this.state.memoryUndo.path === file) { this.state.memoryUndo = null; undoCleared = true; }
+    const pathChanged = file !== this.state.settings.memoryPath;
+    if (pathChanged) this.state.settings = mergeSettings(this.state.settings, { memoryPath: file }, this.dataDir);
+    if (undoCleared || pathChanged) await this.persistState();
+    this.memoryCache = { path: file, content, exists: true };
+    return { path: file, content, baseHash: sha256(content), autoEntries: extractAutoEntries(content).length, undoAvailable: false };
+  }
+  async memoryUndo() {
+    await this.ready; const undo = this.state.memoryUndo; if (!undo) throw new AppError('NO_UNDO', '没有可撤销的自动记忆更新。');
+    let current = ''; try { current = await readTextLimited(undo.path, MAX_MEMORY_UI_BYTES); } catch (error) { if (!(error && error.code === 'ENOENT')) throw new AppError('MEMORY_READ_FAILED', '读取记忆文件失败：' + (error.message || String(error))); }
+    if (sha256(current) !== undo.afterHash) throw new AppError('MEMORY_CONFLICT', '自动更新之后记忆文件又被修改过，无法安全撤销。请直接编辑文件。');
+    await this.memoryFileQueue.run(async () => { await writeTextAtomic(undo.path, undo.before); });
+    this.state.memoryUndo = null; this.memoryCache = { path: undo.path, content: undo.before, exists: true }; await this.persistState();
+    return { path: undo.path, content: undo.before, baseHash: sha256(undo.before), autoEntries: extractAutoEntries(undo.before).length };
+  }
+  async cardsGenerate(payload = {}) { await this.ready; const date = payload.date && /^\d{4}-\d{2}-\d{2}$/.test(payload.date) ? payload.date : dateKeyOf(Date.now()); return this.generateCardForDate(date, Date.now(), 'manual'); }
+  async cardsList() { await this.ready; return this.listCards(); }
+  async cardFile(payload = {}) { await this.ready; const date = String(payload.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('BAD_DATE', '卡片日期格式不正确'); const card = this.state.cards[date]; if (!card) throw new AppError('CARD_NOT_FOUND', '还没有这一天的卡片'); const format = payload.format === 'svg' ? 'svg' : 'png'; if (format === 'png' && !card.hasPng) throw new AppError('CARD_NOT_FOUND', '这一天的 PNG 尚未生成'); const file = format === 'svg' ? card.svgPath : card.pngPath; try { return { bytes: await fs.readFile(file), contentType: format === 'svg' ? 'image/svg+xml; charset=utf-8' : 'image/png', filename: 'whale-voice-call-' + date + '.' + format }; } catch { throw new AppError('CARD_NOT_FOUND', '卡片文件不存在了'); } }
+
+  async dispatch(action, payload) {
+    switch (action) {
+      case 'bootstrap': return this.bootstrap(payload);
+      case 'state': return this.stateSnapshot(payload);
+      case 'sessions.list': return this.sessions();
+      case 'workspaces.list': return this.workspacesList();
+      case 'sessions.createWhale': return this.createWhaleSession(payload);
+      case 'deploy.status': return this.deployStatus();
+      case 'deploy.start': return this.deployStart();
+      case 'persona.restorePrevious': return this.restorePreviousPersona();
+      case 'settings.save': return this.saveSettings(payload);
+      case 'memory.read': return this.memoryRead(payload);
+      case 'memory.save': return this.memorySave(payload);
+      case 'memory.undo': return this.memoryUndo(payload);
+      case 'call.start': return this.startCall(payload);
+      case 'call.transcribe': return this.transcribe(payload);
+      case 'call.turn': return this.callTurn(payload);
+      case 'call.speak': return this.callSpeak(payload);
+      case 'call.end': return this.endCall(payload);
+      case 'cards.generate': return this.cardsGenerate(payload);
+      case 'cards.list': return this.cardsList();
+      case 'card.file': return this.cardFile(payload);
+      default: throw new AppError('NOT_FOUND', '没有这个操作：' + action);
+    }
+  }
+
+  async handle(req, res) {
+    try {
+      const url = new URL(req.url || '/', 'http://whale.local'); let rel = url.pathname.slice(API_PREFIX.length).replace(/^\/+/, '');
+      if (req.method === 'GET' && rel === 'card-file') {
+        const result = await this.cardFile({ date: url.searchParams.get('date'), format: url.searchParams.get('format') || 'png' });
+        const disposition = url.searchParams.get('download') === '1' ? 'attachment' : 'inline'; const safeName = result.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
+        res.writeHead(200, { 'content-type': result.contentType, 'content-length': result.bytes.length, 'cache-control': 'private, max-age=0, must-revalidate', 'content-disposition': disposition + '; filename="' + safeName + '"' }); res.end(result.bytes); return;
+      }
+      if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '只接受 POST 请求' } }); return; }
+      let payload = {}; const raw = await readBody(req, MAX_HTTP_BODY); if (raw.length > 0) { try { payload = JSON.parse(raw.toString('utf8')); } catch { sendJson(res, 400, { ok: false, error: { code: 'BAD_JSON', message: '请求正文不是有效 JSON' } }); return; } if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: '请求正文格式不正确' } }); return; } }
+      const value = await this.dispatch(rel, payload); sendJson(res, 200, { ok: true, value });
+    } catch (error) {
+      const code = error && error.code ? String(error.code) : 'INTERNAL'; const message = error && error.message ? error.message : String(error);
+      if (code === 'INTERNAL') this.warn('request failed', error && error.stack || message);
+      const body = { ok: false, error: { code, message } }; if (error && error.extra !== undefined) body.error.extra = error.extra;
+      try { sendJson(res, 200, body); } catch { try { res.end(); } catch {} }
+    }
+  }
+}

@@ -1,0 +1,44 @@
+# whale-voice-call: one bundle, one host plugin; the Client half ships from ./src/client.js.
+# Automatic session compaction already comes from the selected Agent preset; do not override it here.
+- insert:
+    - id: whale-voice-call
+      name: whale-voice-call
+    - id: preset-whale-voice-call
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: whale-voice-call
+        name: 鲸语来电
+        description: 按鲸语来电人设对话；自动更新记忆，仅允许联网搜索与打开结果网页。
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: 该助手为DeepSeek，由深度求索公司创造。
+              includeRuntimeContext: false
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow: [web_search, web_fetch]
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

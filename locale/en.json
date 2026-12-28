@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Whale Voice Call",
+    "description": "Phone-style realtime voice chat for DeepSeek Harness. Your speech is transcribed locally by SenseVoice on the computer; replies are synthesized by DeepSeek cloud speech. Choose a bound session, output language and voice, edit persona and memory, and keep call turns in the selected session. During a call only web search, opening result pages and automatic context compaction are allowed; other tools are blocked. At 22:00, enabled daily cards are made only for dates with calls, in a black-and-white editorial style with date, first-call time, model, duration and a Diary entry. Speech synthesis is billed per character. On a plain-HTTP LAN page browsers block the microphone, so the plugin falls back to the phone's system recorder; the public HTTPS tunnel supports live microphone capture."
+  }
+}

@@ -1,0 +1,47 @@
+[
+  {
+    "file": "01-whale-lullaby.wav",
+    "title": "鲸鸣余韵",
+    "description": "低频鲸鸣缓慢下沉，带一点水面回响，最贴近鲸鱼娘，收束柔和。",
+    "duration": 2.65,
+    "rmsDb": -21.0,
+    "peakDb": -10.53,
+    "bytes": 508844
+  },
+  {
+    "file": "02-wood-knock.wav",
+    "title": "暖木轻扣",
+    "description": "两下温暖的木质轻扣，干脆、低调，不打扰通话余温。",
+    "duration": 1.15,
+    "rmsDb": -20.0,
+    "peakDb": -3.33,
+    "bytes": 220840
+  },
+  {
+    "file": "03-glass-chime.wav",
+    "title": "玻璃风铃",
+    "description": "几枚玻璃风铃音下行散开，清透、轻亮，尾音较长。",
+    "duration": 2.42,
+    "rmsDb": -22.0,
+    "peakDb": -6.04,
+    "bytes": 464684
+  },
+  {
+    "file": "04-tape-stop.wav",
+    "title": "磁带收线",
+    "description": "柔和和弦随磁带停转一起下滑，复古、有“挂断收尾”的仪式感。",
+    "duration": 1.63,
+    "rmsDb": -20.0,
+    "peakDb": -8.3,
+    "bytes": 313004
+  },
+  {
+    "file": "05-bubble-farewell.wav",
+    "title": "气泡告别",
+    "description": "几颗气泡依次下潜，下面是安静的水波，俏皮、带鲸鱼主题。",
+    "duration": 1.85,
+    "rmsDb": -21.0,
+    "peakDb": -4.44,
+    "bytes": 355244
+  }
+]

@@ -1,0 +1,352 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection } from '../src/host.js';
+import { DEFAULT_PERSONA_PROMPT } from '../src/default-persona.js';
+import { checkCallTool, isAllowedSearchProgram } from '../src/tool-policy.js';
+import { pcm16ToWav, decodeBase64Pcm } from '../src/audio.js';
+import { AUTO_START } from '../src/memory.js';
+
+async function makeDir() { return fs.mkdtemp(path.join(os.tmpdir(), 'wvc-host-')); }
+
+test('tool whitelist accepts direct search/fetch and only safe PTC programs', () => {
+  assert.equal(checkCallTool({ name: 'web_search', allowSearch: true }), undefined);
+  assert.equal(checkCallTool({ name: 'web_fetch', allowSearch: true }), undefined);
+  assert.match(checkCallTool({ name: 'bash', allowSearch: true }), /only web_search/);
+  assert.match(checkCallTool({ name: 'web_search', allowSearch: false }), /ALL tools are disabled/);
+  assert.equal(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_search({ "queries": ["hello"] })' }, allowSearch: true }), undefined);
+  assert.equal(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_fetch({ "url": "https://example.com" });' }, allowSearch: true }), undefined);
+  const bad = [
+    'import fs from "node:fs"; return await tools.web_search({ "queries": ["x"] })',
+    'return await tools.web_search({ "queries": ["x"] }); await tools.bash({command:"whoami"})',
+    'return await tools.web_search({ "queries": ["x"] }); process.exit()',
+    'return tools.web_search({queries:["x"]})',
+    'return await tools.web_search({"queries":[]})',
+    'return await tools.web_fetch({"url":123})',
+    'globalThis.process.mainModule.require("fs")',
+  ];
+  for (const code of bad) { assert.equal(isAllowedSearchProgram(code), false, code); assert.match(checkCallTool({ name: 'run_code', args: { code }, allowSearch: true }), /only one search/); }
+});
+
+test('WAV helper produces a valid 16 kHz mono PCM16 header', () => {
+  const pcm = Buffer.alloc(3200, 1); const wav = pcm16ToWav(pcm);
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF'); assert.equal(wav.toString('ascii', 8, 12), 'WAVE');
+  assert.equal(wav.readUInt16LE(20), 1); assert.equal(wav.readUInt16LE(22), 1); assert.equal(wav.readUInt32LE(24), 16000);
+  assert.equal(wav.readUInt32LE(40), 3200); assert.equal(wav.length, 3244);
+  assert.equal(decodeBase64Pcm(wav.toString('base64')).length, 3244);
+  assert.throws(() => pcm16ToWav(Buffer.alloc(3)));
+});
+
+test('session projection helpers tolerate strings, snapshots and empty values', () => {
+  assert.equal(titleFromProjection('你好'), '你好');
+  assert.equal(titleFromProjection({ title: ' 标题 ' }), '标题');
+  assert.equal(titleFromProjection(null), '');
+  assert.deepEqual(modelFromProjection({ lastUsed: { provider: 'p', model: 'm' } }), { provider: 'p', model: 'm' });
+  assert.deepEqual(modelFromProjection({ next: { provider: 'p2', model: 'm2' } }), { provider: 'p2', model: 'm2' });
+  assert.equal(modelFromProjection({}), null);
+});
+
+test('host memory read/save/conflict/undo keeps handwritten text', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const initial = await host.memoryRead({}); assert.equal(initial.exists, true); assert.ok(initial.content.includes(AUTO_START));
+    const custom = '# 我的笔记\n\n手写：喜欢傍晚。\n\n## 自动记忆\n' + AUTO_START + '\n<!-- whale-voice-call:auto:end -->\n';
+    const saved = await host.memorySave({ content: custom, baseHash: initial.baseHash }); assert.equal(saved.autoEntries, 0);
+    await assert.rejects(() => host.memorySave({ content: '覆盖别人', baseHash: initial.baseHash }), error => error instanceof AppError && error.code === 'MEMORY_CONFLICT' && error.extra && error.extra.content === custom);
+    const call = { id: 'c1', model: { provider: 'p', model: 'm' } };
+    host.ctx.llm = { stream: async function* () { yield { type: 'text-delta', text: '{"updates":["用户喜欢傍晚散步"]}' }; yield { type: 'finish', reason: { kind: 'stop' } }; } };
+    const update = await host.updateMemoryFromTurn(call, '我傍晚喜欢散步', '我会记得的。');
+    assert.deepEqual(update.added, ['用户喜欢傍晚散步']);
+    const file = host.state.settings.memoryPath; const now = await fs.readFile(file, 'utf8'); assert.ok(now.includes('手写：喜欢傍晚。')); assert.ok(now.includes('用户喜欢傍晚散步'));
+    const undone = await host.memoryUndo(); assert.equal(undone.content, custom);
+    await assert.rejects(() => host.memoryUndo(), error => error instanceof AppError && error.code === 'NO_UNDO');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('host validates settings and rejects changing session during a call', async () => {
+  const dir = await makeDir();
+  const observe = async (id) => { if (id !== 's1') { const error = new Error('not found'); error.code = 'SESSION_QUERY_SESSION_NOT_FOUND'; throw error; } return { header: { id: 's1', createdAt: 1 }, projections: { values: { title: '测试会话', modelSelection: { lastUsed: { provider: 'p', model: 'm' } }, agentPreset: 'ptc' } }, [Symbol.dispose]() {} }; };
+  const ctx = { sessionQuery: { observeSession: observe }, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    await assert.rejects(() => host.saveSettings({ language: 'xx' }), error => error.code === 'BAD_SETTINGS');
+    await assert.rejects(() => host.saveSettings({ sessionId: 'missing' }), error => error.code === 'SESSION_READ_FAILED' || error.code === 'SESSION_NOT_FOUND');
+    const saved = await host.saveSettings({ sessionId: 's1', language: 'en', voice: 'tide', persona: { background: '灯塔' } });
+    assert.equal(saved.settings.language, 'en'); assert.equal(saved.settings.voice, 'tide'); assert.equal(saved.selectedSession.title, '测试会话');
+    assert.equal(saved.settings.persona.prompt, DEFAULT_PERSONA_PROMPT); assert.equal(saved.settings.persona.background, undefined); assert.equal(saved.personaUndoAvailable, false);
+    assert.equal(saved.settings.selectedSession, undefined);
+    host.activeCall = { id: 'call-live', status: 'active' };
+    await assert.rejects(() => host.saveSettings({ sessionId: 's2' }), error => error.code === 'CALL_ACTIVE');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanup', async () => {
+  const dir = await makeDir();
+  const listeners = new Set(); const emitter = {
+    on(name, fn) { if (name !== 'session/event') return () => {}; listeners.add(fn); return () => listeners.delete(fn); },
+    emit(name, ...args) { for (const fn of [...listeners]) fn(...args); },
+  };
+  const session = { id: 's1', seq: 0 }; let turnCounter = 0; const emitted = [];
+  const registeredTools = new Set(['web_search', 'web_fetch']); const stateFlags = { restricted: false, guarded: false }; let guardFn = null; let restrictAllow = null; const injected = []; let guardDisposed = false;
+  const agent = {
+    id: 's1', session, status: 'idle',
+    model: { current: () => ({ provider: 'fake-provider', model: 'fake-model' }) },
+    inject(message) { injected.push(message); },
+    ctx: {
+      tools: {
+        getRegistration: (name) => registeredTools.has(name) ? { name } : undefined,
+        restrict: (filter) => { stateFlags.restricted = true; restrictAllow = filter.allow; return () => { stateFlags.restricted = false; }; },
+        guard: (fn) => { stateFlags.guarded = true; guardFn = fn; return () => { guardDisposed = true; stateFlags.guarded = false; }; },
+      },
+    },
+    followup(message) {
+      const tid = ++turnCounter; const seq = () => ++session.seq;
+      queueMicrotask(() => {
+        emitter.emit('session/event', session, { type: 'turn/start', seq: seq(), time: 1, data: { turn: tid } });
+        emitter.emit('session/event', session, { type: 'user/message', seq: seq(), time: 2, data: message });
+        emitter.emit('session/event', session, { type: 'assistant/message', seq: seq(), time: 3, data: { turn: tid, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: '当然记得，你喜欢下雨天。' }] } } });
+        emitted.push('done');
+        emitter.emit('session/event', session, { type: 'turn/end', seq: seq(), time: 4, data: { turn: tid, reason: { kind: 'completed' } } });
+      });
+    },
+    cancel() {},
+  };
+  let memoryCalls = 0;
+  const ctx = {
+    on: emitter.on,
+    agents: { get: (id) => id === 's1' ? agent : undefined },
+    agentDefaultModel: { currentSelection: () => ({ provider: 'fake-provider', model: 'fake-model' }) },
+    sessionQuery: { observeSession: async () => ({ header: { id: 's1', createdAt: 1 }, projections: { values: { title: '小小通话', modelSelection: { lastUsed: { provider: 'fake-provider', model: 'fake-model' } }, agentPreset: 'ptc' } }, [Symbol.dispose]() { return true; } }) },
+    sessionController: { resolveAgent: async () => ({ agent }), list: async () => ({ items: [{ sessionId: 's1', updatedAt: 10, running: false, blank: false, agentAvailable: true, projections: { values: {} } }] }) },
+    speechToText: { snapshot: () => ({ providers: [{ id: 'sensevoice-local', name: 'SenseVoice', location: 'host-local', languages: ['auto','zh'], preparation: { phase: 'ready' } }] }), resolve: () => ({}), transcribe: async () => ({ text: '你好', audioSeconds: 1, inferenceSeconds: 0.2 }) },
+    textToSpeech: { snapshot: () => ({ selected: 'deepseek-tts', providers: [{ id: 'deepseek-tts', availability: { phase: 'ready' }, voices: ['stella','tide'], voice: 'stella', audio: { sampleRate: 24000 }, maxCharacters: 5000 }] }), resolve: ({ text, voice }) => ({ text, voice, provider: { info: { id: 'deepseek-tts', audio: { sampleRate: 24000 } } } }), synthesize: async function* () { yield Buffer.from([1, 2, 3, 4, 5, 6]); } },
+    llm: { stream: async function* (options) {
+      const prompt = options.messages[0].content[0].text; let reply = 'Today was gentle.';
+      if (prompt.includes('ALREADY IN AUTOMATIC MEMORY')) { memoryCalls++; reply = memoryCalls === 1 ? '{"updates":["用户喜欢下雨天"]}' : '{"updates":[]}'; }
+      else if (prompt.includes('daily Diary')) reply = '今天你说喜欢下雨天，我把这句话轻轻收好。';
+      yield { type: 'text-delta', index: 0, text: reply }; yield { type: 'finish', reason: { kind: 'stop' } };
+    } },
+    get: () => undefined,
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready; const saved = await host.saveSettings({ sessionId: 's1' }); assert.equal(saved.settings.sessionId, 's1');
+    const boot = await host.bootstrap(); assert.equal(boot.speech.ready, true); assert.equal(boot.tts.ready, true); assert.equal(boot.sessions[0].title, '小小通话'); assert.equal(boot.sessions[0].model.model, 'fake-model');
+    const started = await host.startCall({}); assert.equal(started.attached, false); const call = host.activeCall; assert.equal(call.model.model, 'fake-model');
+    assert.equal(stateFlags.restricted, true); assert.equal(stateFlags.guarded, true); assert.deepEqual([...restrictAllow].sort(), ['web_fetch','web_search']);
+    assert.equal(injected.length, 0);
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
+    const turn = await host.callTurn({ callId: call.id, text: '你还记得我吗？' });
+    assert.equal(turn.assistantText, '当然记得，你喜欢下雨天。'); assert.deepEqual(turn.segments, ['当然记得，你喜欢下雨天。']); assert.ok(emitted.includes('done'));
+    assert.equal(injected.length, 1); assert.equal(injected[0].source.kind, 'whale-voice-call'); assert.ok(injected[0].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[0].content[0].text.includes('ONLY internet search'));
+    await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond + 1, 'changed memory is reinjected before the next turn'); assert.ok(injected[injected.length - 1].content[0].text.includes('用户喜欢下雨天')); await call.memoryJob;
+    const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
+    const ended = await host.endCall({ callId: call.id }); assert.equal(ended.ended, true); assert.equal(host.activeCall, null);
+    assert.equal(guardDisposed, true); assert.equal(stateFlags.restricted, false);
+    assert.equal(ended.call.transcript.length, 4); assert.equal(host.state.calls[call.id].status, 'ended');
+    await assert.rejects(() => host.callTurn({ callId: call.id, text: '喂' }), error => error.code === 'NO_ACTIVE_CALL');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('22:00 card scheduler: only due dates, catch-up, disabled switch, no duplicate and post-22 refresh', async () => {
+  const dir = await makeDir(); let llmCalls = 0;
+  const ctx = { llm: { stream: async function* () { llmCalls++; yield { type: 'text-delta', index: 0, text: '今天的声音很轻，我把它夹进了日记里。' }; yield { type: 'finish', reason: { kind: 'stop' } }; } }, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) } };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready; host.state.settings.cards.enabled = true;
+    const call = (id, startedAt, model, text) => ({ id, startedAt, endedAt: startedAt + 60000, durationMs: 60000, status: 'ended', model: { provider: 'p', model }, transcript: [{ role: 'user', text, at: startedAt }, { role: 'assistant', text: '我在。', at: startedAt + 1000 }] });
+    host.state.calls.y = call('y', Date.parse('2026-12-25T12:00:00Z'), 'm1', '昨天');
+    host.state.calls.t1 = call('t1', Date.parse('2026-12-26T12:00:00Z'), 'm2', '今天');
+    await host.persistState();
+    await host.generateDueCards(Date.parse('2026-12-26T13:00:00Z'), 'test'); // 21:00 Shanghai
+    assert.deepEqual(Object.keys(host.state.cards), ['2026-12-25']); assert.equal(llmCalls, 1); assert.ok(host.state.cards['2026-12-25'].timingLabel.includes('补做'));
+    await host.generateDueCards(Date.parse('2026-12-26T13:30:00Z'), 'test'); assert.equal(llmCalls, 1, 'already generated card is not regenerated');
+    host.state.settings.cards.enabled = false; await host.generateDueCards(Date.parse('2026-12-26T14:00:05Z'), 'test'); assert.equal(host.state.cards['2026-12-26'], undefined); assert.equal(llmCalls, 1);
+    host.state.settings.cards.enabled = true; await host.generateDueCards(Date.parse('2026-12-26T14:00:05Z'), 'test'); assert.equal(host.state.cards['2026-12-26'].callCount, 1); assert.equal(host.state.cards['2026-12-26'].timingLabel, '准点 22:00'); assert.equal(llmCalls, 2);
+    await host.generateDueCards(Date.parse('2026-12-26T14:03:00Z'), 'test'); assert.equal(llmCalls, 2, 'same call revision is skipped');
+    host.state.calls.t2 = call('t2', Date.parse('2026-12-26T13:00:00Z'), 'm3', '今晚又聊了一会儿'); await host.persistState();
+    await host.generateDueCards(Date.parse('2026-12-26T14:10:00Z'), 'test'); assert.equal(host.state.cards['2026-12-26'].callCount, 2); assert.deepEqual(host.state.cards['2026-12-26'].modelLabels, ['m2', 'm3']); assert.equal(host.state.cards['2026-12-26'].durationMs, 120000); assert.equal(llmCalls, 3);
+    assert.equal(host.state.cards['2026-12-26'].hasPng, true);
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('host generates a missing-date card with Diary and PNG/SVG files', async () => {
+  const dir = await makeDir(); let llmCalls = 0;
+  const ctx = { llm: { stream: async function* () { llmCalls++; yield { type: 'text-delta', index: 0, text: '那天的雨声很轻，你说会早点睡。我把这句话留在纸页上，等明天再见到你。' }; yield { type: 'finish', reason: { kind: 'stop' } }; } }, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'deepseek-flash' }) } };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    host.state.calls.c1 = { id: 'c1', startedAt: Date.parse('2026-12-26T12:00:00Z'), endedAt: Date.parse('2026-12-26T12:03:20Z'), durationMs: 200000, status: 'ended', model: { provider: 'p', model: 'deepseek-flash' }, transcript: [{ role: 'user', text: '今天下雨了', at: 1 }, { role: 'assistant', text: '路上小心。', at: 2 }] };
+    await host.persistState();
+    const card = await host.generateCardForDate('2026-12-26', Date.parse('2026-12-26T14:00:10Z'), 'manual');
+    assert.equal(card.date, '2026-12-26'); assert.equal(card.callCount, 1); assert.equal(card.hasPng, true); assert.ok(card.diary.includes('雨声')); assert.equal(llmCalls, 1);
+    const png = await host.cardFile({ date: '2026-12-26', format: 'png' }); assert.equal(png.contentType, 'image/png'); assert.equal(png.bytes[0], 0x89);
+    const svg = await host.cardFile({ date: '2026-12-26', format: 'svg' }); assert.ok(svg.bytes.toString('utf8').includes('deepseek-flash'));
+    const same = await host.generateCardForDate('2026-12-26', Date.parse('2026-12-26T14:00:10Z'), 'manual'); assert.equal(same.date, '2026-12-26');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('host deploy status exposes real preparation and calls the official speech preparation', async () => {
+  const dir = await makeDir(); let prepareCalls = 0; let phase = 'unprepared'; let currentStep = null;
+  const steps = ['check', 'model', 'vad', 'verify', 'load'].map(kind => ({ kind, status: 'pending' }));
+  const snapSpeech = () => ({ providers: [{ id: 'sensevoice-local', name: 'SenseVoice', location: 'host-local', languages: ['auto', 'zh'], downloadSources: ['https://example.test/models'], preparation: phase === 'downloading' ? { phase, resource: 'model.int8.onnx', completedBytes: 512, totalBytes: 1024, step: 'model', steps: steps.map(item => ({ ...item })) } : { phase, ...(currentStep ? { step: currentStep } : {}), steps: steps.map(item => ({ ...item })) } }] });
+  const ctx = { speechToText: { snapshot: snapSpeech, prepare(id) { prepareCalls++; assert.equal(id, 'sensevoice-local'); phase = 'checking'; currentStep = 'check'; steps[0].status = 'running'; } }, textToSpeech: { snapshot: () => ({ providers: [{ id: 'deepseek-tts', availability: { phase: 'ready' } }] }) } };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const initial = await host.deployStatus();
+    assert.equal(initial.speech.ready, false); assert.equal(initial.speech.phase, 'unprepared'); assert.equal(initial.speech.preparation.phase, 'unprepared'); assert.equal(initial.speech.preparation.steps.length, 5); assert.deepEqual(initial.speech.preparation.steps[0], { kind: 'check', status: 'pending' });
+    assert.equal((await host.dispatch('deploy.status', {})).speech.phase, 'unprepared');
+    const started = await host.dispatch('deploy.start', {});
+    assert.equal(started.started, true); assert.equal(started.speech.phase, 'checking'); assert.equal(prepareCalls, 1); assert.equal(started.speech.preparation.step, 'check');
+    steps[0].status = 'complete'; steps[1].status = 'running'; phase = 'downloading';
+    const downloading = await host.deployStatus();
+    assert.equal(downloading.speech.preparation.phase, 'downloading'); assert.equal(downloading.speech.preparation.resource, 'model.int8.onnx'); assert.equal(downloading.speech.preparation.completedBytes, 512); assert.equal(downloading.speech.preparation.totalBytes, 1024); assert.equal(downloading.speech.preparation.step, 'model');
+    const joined = await host.deployStart(); assert.equal(joined.started, false); assert.equal(prepareCalls, 1);
+    steps[1].status = 'complete'; phase = 'ready';
+    const ready = await host.deployStatus(); assert.equal(ready.speech.ready, true);
+    const noop = await host.deployStart(); assert.equal(noop.started, false); assert.equal(noop.alreadyReady, true); assert.equal(prepareCalls, 1);
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('host reports a clear Chinese error when local speech deployment is unavailable', async () => {
+  const dir = await makeDir();
+  const host = new VoiceCallHost({ speechToText: { snapshot: () => ({ providers: [] }) }, textToSpeech: { snapshot: () => ({ providers: [] }) } }, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    await assert.rejects(() => host.deployStart(), error => error instanceof AppError && error.code === 'DEPLOY_UNAVAILABLE' && /SenseVoice/.test(error.message));
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('host records session refresh time and supports a single-step persona restore', async () => {
+  const dir = await makeDir(); let listCalls = 0;
+  const observe = async (id) => { if (id !== 's1') { const error = new Error('not found'); error.code = 'SESSION_QUERY_SESSION_NOT_FOUND'; throw error; } return { header: { id: 's1', createdAt: 1 }, projections: { values: { title: '刷新测试会话', modelSelection: { lastUsed: { provider: 'p', model: 'm' } }, agentPreset: 'standard' } }, [Symbol.dispose]() {} }; };
+  const ctx = { sessionQuery: { observeSession: observe }, sessionController: { list: async () => { listCalls++; return { items: [{ sessionId: 's1', updatedAt: 10, running: false, blank: false, agentAvailable: true, origin: 'main' }] }; } }, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) }, speechToText: { snapshot: () => ({ providers: [] }) }, textToSpeech: { snapshot: () => ({ providers: [] }) } };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const initial = await host.bootstrap({ includeSessions: false });
+    assert.equal(initial.defaultPersonaPrompt, DEFAULT_PERSONA_PROMPT); assert.equal(initial.personaUndoAvailable, false); assert.equal(initial.lastSessionsRefreshAt, 0); assert.deepEqual(Object.keys(initial.settings.persona), ['prompt']); assert.equal(initial.settings.persona.prompt, DEFAULT_PERSONA_PROMPT);
+    const before = Date.now(); const listed = await host.sessions();
+    assert.equal(listCalls, 1); assert.ok(Array.isArray(listed.items)); assert.equal(listed.items[0].title, '刷新测试会话'); assert.ok(listed.refreshedAt >= before); assert.equal(host.state.lastSessionsRefreshAt, listed.refreshedAt);
+    const onDisk = JSON.parse(await fs.readFile(host.stateFile, 'utf8')); assert.equal(onDisk.lastSessionsRefreshAt, listed.refreshedAt);
+    const legacy = await host.saveSettings({ persona: { background: '旧背景', origin: '旧出身', personality: '旧性格' } });
+    assert.equal(legacy.settings.persona.prompt, DEFAULT_PERSONA_PROMPT); assert.deepEqual(Object.keys(legacy.settings.persona), ['prompt']); assert.equal(legacy.personaUndoAvailable, false);
+    const first = await host.saveSettings({ persona: { prompt: '第一版人设' } });
+    assert.equal(first.settings.persona.prompt, '第一版人设'); assert.equal(first.personaUndoAvailable, true); assert.equal(host.state.personaUndo.prompt, DEFAULT_PERSONA_PROMPT);
+    const restored = await host.restorePreviousPersona();
+    assert.equal(restored.prompt, DEFAULT_PERSONA_PROMPT); assert.equal(restored.undoAvailable, false); assert.equal(host.state.settings.persona.prompt, '第一版人设', 'restoring only fills the editor and does not save settings');
+    await assert.rejects(() => host.restorePreviousPersona(), error => error instanceof AppError && error.code === 'NO_PERSONA_UNDO');
+    const second = await host.saveSettings({ persona: { prompt: '第二版人设' } });
+    assert.equal(second.personaUndoAvailable, true); assert.equal(host.state.personaUndo.prompt, '第一版人设');
+    const same = await host.saveSettings({ persona: { prompt: '第二版人设' } });
+    assert.equal(same.personaUndoAvailable, true); assert.equal(host.state.personaUndo.prompt, '第一版人设', 'saving the same prompt keeps the existing undo');
+    const restoredAgain = await host.dispatch('persona.restorePrevious', {}); assert.equal(restoredAgain.prompt, '第一版人设');
+    await host.saveSettings({ persona: { prompt: '第三版人设' } });
+    assert.equal(host.state.personaUndo.prompt, '第二版人设', 'a new save after consuming the undo creates a fresh single-step snapshot');
+    const persisted = JSON.parse(await fs.readFile(host.stateFile, 'utf8')); assert.equal(persisted.personaUndo.prompt, '第二版人设'); assert.equal(persisted.personaUndo.used, false); assert.equal(persisted.settings.persona.prompt, '第三版人设');
+    const boot = await host.bootstrap({ includeSessions: false }); assert.equal(boot.personaUndoAvailable, true); assert.equal(boot.defaultPersonaPrompt, DEFAULT_PERSONA_PROMPT); assert.equal(boot.lastSessionsRefreshAt, listed.refreshedAt);
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('whale mode injects persona and memory, guards tools and updates memory after text turns', async () => {
+  const dir = await makeDir(); let promptSection = null; let guardFn = null; let llmCalls = 0;
+  const agent = {
+    id: 's-mode', status: 'idle', session: { id: 's-mode' }, model: { current: () => ({ provider: 'p', model: 'm' }) },
+    ctx: {
+      systemPrompt: { section(def) { promptSection = def; return () => {}; } },
+      tools: {
+        getRegistration: (name) => ['web_search', 'web_fetch'].includes(name) ? { name } : undefined,
+        restrict: () => () => {}, guard(fn) { guardFn = fn; return () => {}; },
+      },
+    },
+  };
+  const presets = { presetForSession: () => 'whale-voice-call', composedPreset: () => 'whale-voice-call' };
+  const ctx = {
+    on: () => () => {},
+    get: (name) => name === 'agentPresets' ? presets : undefined,
+    agents: { list: () => [agent], get: (id) => id === 's-mode' ? agent : undefined, turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
+    llm: { stream: async function* () { llmCalls++; yield { type: 'text-delta', text: '{"updates":["用户叫阿澄","用户喜欢下雨天"]}' }; yield { type: 'finish', reason: { kind: 'stop' } }; } },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    assert.ok(promptSection); assert.equal(typeof promptSection.text, 'function'); assert.ok(guardFn);
+    assert.match(promptSection.text(), /WHALE VOICE CALL MODE/);
+    assert.ok(promptSection.text().includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
+    assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/);
+    await host.saveSettings({ allowSearch: false, persona: { prompt: '编号 07 的鲸鱼娘' } });
+    assert.match(guardFn({ name: 'web_search', arguments: {} }), /ALL tools are disabled/);
+    assert.ok(promptSection.text().includes('编号 07 的鲸鱼娘'));
+    const session = { id: 's-mode' };
+    host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 3 } });
+    host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u1', role: 'user', content: [{ type: 'text', text: '我叫阿澄，喜欢下雨天。' }], source: { kind: 'user' } } });
+    host.onModeSessionEvent(session, { type: 'assistant/message', data: { turn: 3, step: 1, message: { id: 'a1', role: 'assistant', content: [{ type: 'text', text: '阿澄，我记住了。' }], source: { kind: 'model', provider: 'p', model: 'm' } } } });
+    host.onModeSessionEvent(session, { type: 'turn/end', data: { turn: 3, reason: { kind: 'completed' } } });
+    await host.memoryQueue.run(async () => {});
+    assert.equal(llmCalls, 1);
+    const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8');
+    assert.ok(fileText.includes('用户叫阿澄')); assert.ok(fileText.includes('用户喜欢下雨天'));
+    assert.ok(promptSection.text().includes('用户叫阿澄'));
+    host.activeCall = { sessionId: 's-mode' };
+    host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 4 } });
+    host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u2', role: 'user', content: [{ type: 'text', text: '我住在杭州。' }], source: { kind: 'user' } } });
+    host.onModeSessionEvent(session, { type: 'assistant/message', data: { turn: 4, step: 1, message: { id: 'a2', role: 'assistant', content: [{ type: 'text', text: '好的。' }], source: { kind: 'model', provider: 'p', model: 'm' } } } });
+    host.onModeSessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } });
+    await host.memoryQueue.run(async () => {});
+    assert.equal(llmCalls, 1, 'active call turns are left to the call memory updater');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('saving a session switches its preset and new-session flow creates a whale session and sends Hi', async () => {
+  const dir = await makeDir();
+  const appended = []; const recorded = new Map([['s1', 'chat'], ['s-new', 'whale-voice-call']]);
+  let selectCalls = 0, recomposeCalls = 0, locked = true, createdArgs = null, promptRequest = null;
+  const makeAgent = (id) => ({ id, status: 'idle', session: { id, append: (type, data) => { appended.push({ id, type, data }); if (type === 'agent-preset/selected') recorded.set(id, data.agentPreset); } }, model: { current: () => ({ provider: 'p', model: 'm' }) }, inbox: { nextTurn: [], nextStep: [] }, ctx: { sessionId: id, systemPrompt: { section: () => () => {} }, tools: { getRegistration: () => undefined, restrict: () => () => {}, guard: () => () => {} } } });
+  const agents = new Map([['s1', makeAgent('s1')], ['s-new', makeAgent('s-new')]]);
+  const presets = {
+    resolve: async (id) => { if (id !== 'whale-voice-call') throw new Error('unknown'); return { id }; }, list: async () => [{ id: 'whale-voice-call', name: '鲸语来电' }],
+    presetForSession: (session) => recorded.get(session.id) || null, composedPreset: (agentCtx) => recorded.get(agentCtx.sessionId) || null,
+    select: async (agent, id) => { selectCalls++; if (locked) { const error = new Error('This session has already started'); error.code = 'agent-preset/locked'; throw error; } recorded.set(agent.id, id); agent.session.append('agent-preset/selected', { agentPreset: id }); return id; },
+    recompose: async (agentCtx, id) => { recomposeCalls++; recorded.set(agentCtx.sessionId, id); return { id }; },
+  };
+  const workspaces = { id: 'w1', title: '测试工作区', defaultEnvironmentId: 'env1' };
+  const registry = { list: () => [workspaces], get: (id) => id === 'w1' ? workspaces : undefined, environments: { mainDirectory: () => 'C:/tmp/workspace' } };
+  const observe = async (id) => {
+    if (!['s1', 's-new'].includes(id)) { const error = new Error('not found'); error.code = 'SESSION_QUERY_SESSION_NOT_FOUND'; throw error; }
+    return { header: { id, createdAt: 1 }, projections: { values: { title: id === 's1' ? '旧会话' : '新会话', modelSelection: { lastUsed: { provider: 'p', model: 'm' } }, agentPreset: recorded.get(id), agentPresetSelectable: false } }, [Symbol.dispose]() {} };
+  };
+  const ctx = {
+    get: (name) => name === 'agentPresets' ? presets : name === 'workspaceRegistry' ? registry : undefined,
+    agents: { get: (id) => agents.get(id), list: () => [...agents.values()], turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
+    sessionQuery: { observeSession: observe }, agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+    sessionController: {
+      resolveAgent: async (id) => ({ agent: agents.get(id) }),
+      create: async (args) => { createdArgs = args; return { sessionId: 's-new', agentPreset: args.agentPreset }; },
+      prompt: async (request) => { promptRequest = request; return { accepted: true }; },
+    },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const saved = await host.saveSettings({ sessionId: 's1' });
+    assert.equal(saved.settings.sessionId, 's1'); assert.equal(selectCalls, 1); assert.equal(recomposeCalls, 1); assert.equal(recorded.get('s1'), 'whale-voice-call');
+    assert.ok(appended.some(item => item.id === 's1' && item.type === 'agent-preset/selected' && item.data.agentPreset === 'whale-voice-call'));
+    recorded.set('s1', 'chat'); agents.get('s1').status = 'running';
+    await assert.rejects(() => host.saveSettings({ sessionId: 's1' }), error => error instanceof AppError && error.code === 'SESSION_BUSY');
+    assert.equal(recomposeCalls, 1, 'busy sessions are not forcefully recomposed');
+    agents.get('s1').status = 'idle';
+    const listedWorkspaces = await host.dispatch('workspaces.list', {});
+    assert.deepEqual(listedWorkspaces.items, [{ id: 'w1', title: '测试工作区', path: 'C:/tmp/workspace' }]);
+    const created = await host.dispatch('sessions.createWhale', { workspaceId: 'w1' });
+    assert.deepEqual(createdArgs, { workspaceId: 'w1', agentPreset: 'whale-voice-call' });
+    assert.equal(created.settings.sessionId, 's-new'); assert.equal(created.promptAccepted, true); assert.equal(created.warning, '');
+    assert.equal(promptRequest.sessionId, 's-new'); assert.equal(promptRequest.mode, 'queue'); assert.deepEqual(promptRequest.content, [{ type: 'text', text: 'Hi' }]);
+    assert.ok(promptRequest.requestId.startsWith('wvc-new-'));
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});

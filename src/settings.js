@@ -1,0 +1,96 @@
+/** Persistent plugin settings: validation, defaults and path resolution. */
+import path from 'node:path';
+import os from 'node:os';
+import { LANGUAGE_CODES, VOICE_IDS } from './languages.js';
+import { DEFAULT_PERSONA_PROMPT } from './default-persona.js';
+
+export { DEFAULT_PERSONA_PROMPT };
+export class SettingsError extends Error {
+  constructor(message) { super(message); this.name = 'SettingsError'; }
+}
+export const PERSONA_FIELDS = [
+  { key: 'prompt', label: '人设提示词', max: 12000 },
+];
+export const DEFAULT_PERSONA = Object.freeze({ prompt: DEFAULT_PERSONA_PROMPT });
+
+export function defaultMemoryPath(dataDir) { return path.join(dataDir, 'memory.md'); }
+
+export function defaultSettings(dataDir) {
+  return {
+    sessionId: '',
+    language: 'auto',
+    voice: 'stella',
+    allowSearch: true,
+    callMode: 'auto',
+    persona: { ...DEFAULT_PERSONA },
+    memoryPath: defaultMemoryPath(dataDir),
+    cards: { enabled: true },
+  };
+}
+
+export function expandHome(input) {
+  const s = String(input ?? '').trim();
+  if (s === '~') return os.homedir();
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(os.homedir(), s.slice(2));
+  return s;
+}
+
+export function resolveMemoryPath(input, dataDir) {
+  const expanded = expandHome(input);
+  if (!expanded) throw new SettingsError('记忆文件路径不能为空');
+  if (expanded.includes('\0')) throw new SettingsError('记忆文件路径包含非法字符');
+  const resolved = path.isAbsolute(expanded) ? path.normalize(expanded) : path.resolve(dataDir, expanded);
+  if (!/\.(md|markdown|txt)$/i.test(resolved)) throw new SettingsError('记忆文件请使用 .md、.markdown 或 .txt 后缀');
+  return resolved;
+}
+
+function text(value, name, max) {
+  if (typeof value !== 'string') throw new SettingsError(`${name} 必须是文字`);
+  if (value.length > max) throw new SettingsError(`${name} 过长，最多 ${max} 个字符`);
+  return value;
+}
+function bool(value, name) {
+  if (typeof value !== 'boolean') throw new SettingsError(`${name} 必须是开或关`);
+  return value;
+}
+
+/** Merge a partial save into current settings. Throws SettingsError with a user-readable reason. */
+export function mergeSettings(current, patch, dataDir) {
+  if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw new SettingsError('设置内容格式不正确');
+  const oldPersona = current && current.persona && typeof current.persona === 'object' ? current.persona : {};
+  const base = { ...defaultSettings(dataDir), ...current, persona: { prompt: typeof oldPersona.prompt === 'string' ? oldPersona.prompt : DEFAULT_PERSONA_PROMPT }, cards: { ...(current?.cards ?? {}) } };
+  const next = { ...base };
+  if ('sessionId' in patch) next.sessionId = text(patch.sessionId ?? '', '通话会话', 240).trim();
+  if ('language' in patch) {
+    if (!LANGUAGE_CODES.includes(patch.language)) throw new SettingsError('不支持所选输出语言');
+    next.language = patch.language;
+  }
+  if ('voice' in patch) {
+    if (!VOICE_IDS.includes(patch.voice)) throw new SettingsError('不支持所选的合成音色');
+    next.voice = patch.voice;
+  }
+  if ('allowSearch' in patch) next.allowSearch = bool(patch.allowSearch, '允许联网搜索');
+  if ('callMode' in patch) {
+    if (!['auto', 'tap'].includes(patch.callMode)) throw new SettingsError('通话模式只能是自动免提或点按说话');
+    next.callMode = patch.callMode;
+  }
+  if ('persona' in patch) {
+    if (patch.persona === null || typeof patch.persona !== 'object' || Array.isArray(patch.persona)) throw new SettingsError('人设内容格式不正确');
+    const persona = { prompt: base.persona.prompt };
+    for (const field of PERSONA_FIELDS) if (field.key in patch.persona) persona[field.key] = text(patch.persona[field.key] ?? '', field.label, field.max).trimEnd();
+    next.persona = persona;
+  }
+  if ('memoryPath' in patch) next.memoryPath = resolveMemoryPath(patch.memoryPath, dataDir);
+  if ('cards' in patch) {
+    if (patch.cards === null || typeof patch.cards !== 'object' || Array.isArray(patch.cards)) throw new SettingsError('卡片设置格式不正确');
+    if ('enabled' in patch.cards) next.cards = { ...base.cards, enabled: bool(patch.cards.enabled, '每日卡片开关') };
+  }
+  // Always normalize a persisted/previous path, so a moved DSH_HOME still gets a usable default.
+  if (!next.memoryPath) next.memoryPath = defaultMemoryPath(dataDir);
+  next.memoryPath = resolveMemoryPath(next.memoryPath, dataDir);
+  return next;
+}
+
+export function publicSettings(settings) {
+  return JSON.parse(JSON.stringify(settings));
+}

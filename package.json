@@ -1,0 +1,53 @@
+{
+  "name": "whale-voice-call",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Whale Voice Call: phone-style realtime voice chat for DeepSeek Harness with local SenseVoice recognition, DeepSeek cloud speech, persona, memory and daily cards.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./src/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "src",
+    "locale",
+    "README.md",
+    "icon.svg",
+    "cordis.patch.yml",
+    "artifacts"
+  ],
+  "engines": {
+    "dsh": "^0.4.0-alpha.1",
+    "node": ">=22.19.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-api-session-controller",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2"
+  },
+  "scripts": {
+    "test": "node --test tests/pure.test.js tests/host.test.js tests/client-engine.test.mjs"
+  }
+}
