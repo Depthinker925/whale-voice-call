@@ -31,7 +31,8 @@ function makeHarness(options = {}) {
     if (action === 'call.start' && options.slowStart) { return await new Promise((resolve, reject) => { const signal = init && init.signal; if (signal) signal.addEventListener('abort', () => { hostStarted = true; const error = new Error('aborted'); error.name = 'AbortError'; reject(error); }, { once: true }); }); }
     if (action === 'call.start') value = { attached: false, call: callInfo };
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
-    else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], language: 'auto', model: callInfo.model };
+    else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], stage: options.turnStage || { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'none' }, language: 'auto', model: callInfo.model };
+    else if (action === 'call.nudge') value = options.nudgeResponse || { speak: false };
     else if (action === 'call.speak') value = { audioBase64: Buffer.from([1, 0, 2, 0]).toString('base64'), sampleRate: 24000, durationMs: 1 };
     else if (action === 'call.end') { hostStarted = false; value = { ended: true, call: { ...callInfo, status: 'ended', endedAt: Date.now(), durationMs: 1000 } }; }
     else if (action === 'state') value = { activeCall: hostStarted ? { ...callInfo, transcript: [] } : null, cards: [], recentCalls: [], memory: {} };
@@ -57,9 +58,11 @@ test('LAN HTTP fallback: no getUserMedia, recorder upload reaches STT, reply pla
     engine.togglePreferredMode(); assert.match(engine.snapshot().error, /局域网 HTTP/); assert.equal(engine.snapshot().preferredMode, 'auto');
     const blob = new Blob([new Uint8Array(1200)], { type: 'audio/webm' }); await engine.processRecorderBlob(blob);
     snap = engine.snapshot(); assert.equal(snap.phase, 'idle'); assert.equal(snap.captions.length, 2); assert.equal(snap.captions[0].text, '你好'); assert.equal(snap.captions[1].text, '你好呀');
+    assert.equal(snap.captions[0].animate, true); assert.equal(snap.captions[1].animate, true); assert.equal(snap.captions[1].visibleChars, '你好呀'.length);
+    assert.equal(snap.stage.emotion, 'happy'); assert.equal(snap.stage.intensity, 0.67);
     const transcribe = calls.find(c => c.action === 'call.transcribe'); assert.equal(transcribe.body.sampleRate, 16000); assert.ok(transcribe.body.audioBase64.length > 100);
     assert.equal(calls.find(c => c.action === 'call.turn').body.text, '你好'); assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '你好呀'));
-    await engine.end(); snap = engine.snapshot(); assert.equal(snap.phase, 'ended'); assert.equal(snap.call.status, 'ended'); assert.ok(calls.some(c => c.action === 'call.end'));
+    await engine.end(); snap = engine.snapshot(); assert.equal(snap.phase, 'ended'); assert.equal(snap.call.status, 'ended'); const endCall = calls.find(c => c.action === 'call.end'); assert.ok(endCall); assert.equal(endCall.body.midReply, false);
     assert.equal(getGetUserMediaCount(), 0);
   } finally { engine.destroy(); }
 });
@@ -89,7 +92,70 @@ test('secure tap-to-talk: getUserMedia is used only for recording and the uttera
     engine.stopTap();
     for (let i = 0; i < 80; i++) { await new Promise(resolve => setTimeout(resolve, 25)); if (engine.snapshot().captions.length >= 2 && engine.snapshot().phase === 'idle') break; }
     snap = engine.snapshot(); assert.equal(snap.captions.length, 2); assert.equal(snap.phase, 'idle'); assert.ok(calls.some(c => c.action === 'call.turn' && c.body.text === '你好'));
+    assert.equal(snap.captions[0].animate, true); assert.equal(snap.captions[1].visibleChars, '你好呀'.length); assert.equal(snap.stage.emotion, 'happy');
     await engine.end(); assert.equal(engine.snapshot().phase, 'ended');
+  } finally { engine.destroy(); }
+});
+
+test('5s opener nudge fires while the caller is silent and stores no empty caption', async () => {
+  const { mod, calls } = makeHarness();
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' });
+    engine.clearSilenceTimers();
+    const now = Date.now(); engine.call = Object.assign({}, engine.call, { startedAt: now - 6000 }); engine.lastUserSpeechAt = now;
+    engine.scheduleSilenceTimers({ freshStart: true });
+    for (let i = 0; i < 20 && !calls.some(call => call.action === 'call.nudge'); i++) await new Promise(resolve => setTimeout(resolve, 30));
+    const nudge = calls.find(call => call.action === 'call.nudge'); assert.ok(nudge); assert.equal(nudge.body.kind, 'opener');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(engine.snapshot().phase, 'idle'); assert.equal(engine.snapshot().captions.length, 0); assert.equal(engine.processing, false);
+  } finally { engine.destroy(); }
+});
+
+test('a speaking silence nudge adds only an assistant caption and does not reset the silence anchor', async () => {
+  const { mod, calls } = makeHarness({ nudgeResponse: { speak: true, kind: 'silence-30', callId: 'call_1', assistantText: '还在吗？', segments: ['还在吗？'], stage: { v: 1, emotion: 'shy', intensity: 1, gesture: 'chest_hand' } } });
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' }); engine.clearSilenceTimers();
+    const anchor = Date.now() - 30000; engine.lastUserSpeechAt = anchor; engine.call = Object.assign({}, engine.call, { lastUserSpeechAt: anchor });
+    await engine.fireSilenceNudge('silence-30');
+    for (let i = 0; i < 40 && engine.processing; i++) await new Promise(resolve => setTimeout(resolve, 25));
+    const snap = engine.snapshot();
+    assert.equal(calls.find(call => call.action === 'call.nudge').body.kind, 'silence-30');
+    assert.equal(snap.captions.length, 1); assert.equal(snap.captions[0].role, 'assistant'); assert.equal(snap.captions[0].text, '还在吗？');
+    assert.equal(snap.captions[0].visibleChars, '还在吗？'.length); assert.equal(snap.stage.emotion, 'shy'); assert.equal(snap.stage.gesture, 'chest_hand');
+    assert.equal(engine.lastUserSpeechAt, anchor);
+  } finally { engine.destroy(); }
+});
+
+test('hanging up mid-speech reports midReply so the host can add the extra reminder', async () => {
+  const { mod, calls } = makeHarness(); const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' }); assert.equal(engine.isMidReplyActive(), false);
+    engine.phase = 'speaking'; engine.processing = true;
+    assert.equal(engine.isMidReplyActive(), true);
+    await engine.end(); const end = calls.filter(call => call.action === 'call.end').pop(); assert.equal(end.body.midReply, true);
+    engine.processing = false; engine.phase = 'speaking'; assert.equal(engine.isMidReplyActive(), false, 'finished playback is not a mid-reply hangup');
+  } finally { engine.destroy(); }
+});
+
+test('assistant text reveal is monotonic along audio time and mouth opens only for active speech', async () => {
+  const { mod } = makeHarness(); const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' });
+    const entry = engine.pushCaption('assistant', '你好呀', { animate: true, visibleChars: 0 });
+    engine.reveal = { entryId: entry.id, text: entry.text, cues: [{ start: 0, end: 3, startAt: 10, duration: 1 }], searchFrom: 3 };
+    assert.equal(engine.revealVisibleChars(9.9), 0);
+    assert.equal(engine.revealVisibleChars(10.5), 1);
+    assert.equal(engine.revealVisibleChars(10.99), 2);
+    assert.equal(engine.revealVisibleChars(11), 3);
+    engine.reveal = null;
+    engine.phase = 'speaking'; engine.activeSources = 1; engine.playCtx = { state: 'running' }; engine.mouthEnv = 0; engine.mouthPeak = 0.08;
+    engine.playAnalyser = { fftSize: 512, getFloatTimeDomainData(array) { array.fill(0.2); } };
+    const open = engine.readMouthOpen(0.05); assert.ok(open > 0.3, 'a loud speech frame opens the mouth');
+    engine.activeSources = 0; engine.phase = 'idle';
+    for (let i = 0; i < 14; i++) engine.readMouthOpen(0.05);
+    assert.ok(engine.readMouthOpen(0.05) < 0.03, 'the mouth closes after audio stops');
   } finally { engine.destroy(); }
 });
 

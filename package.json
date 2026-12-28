@@ -19,7 +19,9 @@
     "README.md",
     "icon.svg",
     "cordis.patch.yml",
-    "artifacts"
+    "artifacts",
+    "vendor",
+    "assets"
   ],
   "engines": {
     "dsh": "^0.4.0-alpha.1",
@@ -45,9 +47,16 @@
     }
   },
   "dependencies": {
-    "@resvg/resvg-js": "^2.6.2"
+    "@resvg/resvg-js": "^2.6.2",
+    "sharp": "0.35.6"
   },
   "scripts": {
     "test": "node --test tests/pure.test.js tests/host.test.js tests/client-engine.test.mjs"
+  },
+  "devDependencies": {
+    "@pixi/sound": "6.2.0",
+    "esbuild": "0.28.2",
+    "pixi.js": "8.19.0",
+    "untitled-pixi-live2d-engine": "1.5.3"
   }
 }

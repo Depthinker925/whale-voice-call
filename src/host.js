@@ -2,15 +2,18 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { LANGUAGES, VOICES, getLanguage, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries } from './memory.js';
 import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration } from './cards.js';
-import { buildCallPrompt, buildModePrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt } from './prompt.js';
+import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, SILENCE_KINDS } from './prompt.js';
+import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, fileExists, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
+import { Live2DHostService, normalizeLive2DModelDir, LIVE2D_MODEL_FILE } from './live2d.js';
 
 export const API_PREFIX = '/whale-voice-call/api';
 const MAX_HTTP_BODY = 16 * 1024 * 1024;
@@ -120,6 +123,11 @@ export class VoiceCallHost {
     this.options = options;
     const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
     this.dataDir = options.dataDir || path.join(home, 'whale-voice-call');
+    this.pluginRoot = options.pluginRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    this.live2d = new Live2DHostService({
+      dataDir: this.dataDir, pluginRoot: this.pluginRoot, getSettings: () => this.state.settings,
+      fetchImpl: options.fetchImpl, logger: (message) => this.warn(message),
+    });
     this.cardsDir = path.join(this.dataDir, 'cards');
     this.stateFile = path.join(this.dataDir, 'state.json');
     this.stateQueue = new SerialQueue();
@@ -171,6 +179,7 @@ export class VoiceCallHost {
     if (changed) await this.persistState();
     await this.refreshMemoryCache({ createDefault: true });
     this.installModeRuntime();
+    await this.adoptLive2DModelDir().catch(error => this.warn('Live2D model auto-detect failed', error.message));
     if (!this.options.disableScheduler) {
       this.scheduleNextCardTimer();
       setImmediate(() => { this.generateDueCards(Date.now(), 'startup').catch(error => this.warn('startup card catch-up failed', error.message)); });
@@ -197,6 +206,7 @@ export class VoiceCallHost {
     return {
       id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle, model: { provider: call.model.provider, model: call.model.model },
       startedAt: call.startedAt, lastActivityAt: call.lastActivityAt, endedAt: call.endedAt || null, durationMs: call.durationMs || 0, status: call.status,
+      lastUserSpeechAt: call.lastUserSpeechAt || call.startedAt || null,
       transcript: (Array.isArray(call.transcript) ? call.transcript : []).map(entry => ({ role: entry.role, text: entry.text, at: entry.at })),
       lastMemoryUpdate: call.lastMemoryUpdate || null,
     };
@@ -219,6 +229,36 @@ export class VoiceCallHost {
   workspaceService() {
     try { return typeof this.ctx.get === 'function' ? this.ctx.get('workspaceRegistry') : this.ctx.workspaceRegistry; }
     catch { return undefined; }
+  }
+  /** If no model directory is configured yet, look for the bundled companion model in DSH workspaces. */
+  async adoptLive2DModelDir() {
+    const configured = normalizeLive2DModelDir(this.state.settings.live2d.modelDir);
+    if (configured) return configured;
+    const candidates = new Set();
+    try { candidates.add(process.cwd()); } catch {}
+    try {
+      const registry = this.workspaceService();
+      if (registry && typeof registry.list === 'function') {
+        for (const workspace of registry.list()) {
+          try { const dir = registry.environments && typeof registry.environments.mainDirectory === 'function' ? registry.environments.mainDirectory(workspace.defaultEnvironmentId) : ''; if (dir) candidates.add(dir); } catch {}
+        }
+      }
+    } catch {}
+    for (const base of candidates) {
+      for (const modelDir of [base, path.join(base, 'DeepSeek免费公皮', 'DeepSeek'), path.join(base, 'DeepSeek'), path.join(base, '大肥鱼')]) {
+        try {
+          if (!(await fileExists(path.join(modelDir, LIVE2D_MODEL_FILE)))) continue;
+          this.state.settings = mergeSettings(this.state.settings, { live2d: { ...this.state.settings.live2d, modelDir } }, this.dataDir);
+          await this.persistState();
+          return modelDir;
+        } catch {}
+      }
+    }
+    return '';
+  }
+  async live2dStatus() {
+    await this.adoptLive2DModelDir().catch(() => '');
+    return this.live2d.status();
   }
   isModeAgent(agent) {
     if (!agent) return false;
@@ -244,11 +284,32 @@ export class VoiceCallHost {
     let agent; try { agent = this.ctx.agents && this.ctx.agents.get(sessionId); } catch {}
     return Boolean(agent && this.isModeAgent(agent));
   }
+  /** Stable identity: always returned for a Whale Voice Call agent, including mid-call. */
+  identityPromptFor(agent) {
+    return buildIdentityPrompt({ settings: this.state.settings });
+  }
+  memoryPromptFor(agent) {
+    return buildMemoryPrompt({ memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '' });
+  }
+  /** Mode-only rules; empty while a live call is running so only the rules section swaps. */
   modePromptFor(agent) {
     if (this.activeCall && this.activeCall.sessionId === agent.id) return '';
     let model = '';
     try { model = (agent.model && typeof agent.model.current === 'function' && agent.model.current() || {}).model || ''; } catch {}
-    return buildModePrompt({ settings: this.state.settings, memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '', now: Date.now(), modelLabel: model });
+    return buildTextModePrompt({ settings: this.state.settings, now: Date.now(), modelLabel: model });
+  }
+  /** Whale Voice Call mode always runs with thinking disabled. */
+  forceModeReasoning(agent) {
+    if (!agent || agent.disposed) return false;
+    let current = null;
+    try { current = agent.model && typeof agent.model.current === 'function' ? agent.model.current() : null; } catch {}
+    if (!current || typeof current.provider !== 'string' || typeof current.model !== 'string') return false;
+    if (current.reasoningEffort === 'off') return false;
+    try {
+      if (typeof agent.model.select !== 'function') return false;
+      agent.model.select({ ...current, reasoningEffort: 'off' });
+      return true;
+    } catch (error) { this.warn('could not fix Whale Voice Call reasoningEffort to off', error.message); return false; }
   }
   ensureModeAgent(agent) {
     if (!agent || agent.disposed) return;
@@ -256,10 +317,12 @@ export class VoiceCallHost {
     if (existing && existing.agent === agent) return;
     if (existing) this.dropModeAgent(agent.id);
     if (!this.isModeAgent(agent)) return;
-    const entry = { agent, disposePrompt: null, disposeGuard: null, disposeRestrict: null };
+    const entry = { agent, disposePrompt: null, disposeIdentity: null, disposeMemory: null, disposeReasoningGuard: null, disposeGuard: null, disposeRestrict: null };
     try {
       const systemPrompt = agent.ctx && agent.ctx.systemPrompt;
       if (systemPrompt && typeof systemPrompt.section === 'function') {
+        entry.disposeIdentity = systemPrompt.section({ name: 'whale-voice-call:identity', order: 290, text: () => this.identityPromptFor(agent) });
+        entry.disposeMemory = systemPrompt.section({ name: 'whale-voice-call:memory', order: 295, text: () => this.memoryPromptFor(agent) });
         entry.disposePrompt = systemPrompt.section({ name: 'whale-voice-call:mode', order: 300, text: () => this.modePromptFor(agent) });
       }
     } catch (error) { this.warn('mode prompt could not be installed', error.message); }
@@ -275,12 +338,25 @@ export class VoiceCallHost {
         }
       }
     } catch (error) { this.warn('mode tool guard could not be installed', error.message); }
+    try {
+      if (agent.ctx && typeof agent.ctx.on === 'function') {
+        entry.disposeReasoningGuard = agent.ctx.on('agent/pre-step', (payload, next) => {
+          const selection = payload && payload.modelSelection;
+          if (selection && typeof selection === 'object' && selection.reasoningEffort !== 'off') {
+            this.forceModeReasoning(agent);
+            return { kind: 'reject' };
+          }
+          return next();
+        }, { prepend: true });
+      }
+    } catch (error) { this.warn('mode reasoning guard could not be installed', error.message); }
+    this.forceModeReasoning(agent);
     this.modeAgents.set(agent.id, entry);
   }
   dropModeAgent(id) {
     const entry = this.modeAgents.get(id); if (!entry) return;
     this.modeAgents.delete(id);
-    for (const key of ['disposePrompt', 'disposeRestrict', 'disposeGuard']) {
+    for (const key of ['disposePrompt', 'disposeIdentity', 'disposeMemory', 'disposeReasoningGuard', 'disposeRestrict', 'disposeGuard']) {
       const dispose = entry[key];
       try { if (typeof dispose === 'function') dispose(); else if (dispose && typeof dispose.dispose === 'function') dispose.dispose(); } catch (error) { this.warn('mode cleanup warning', error.message); }
     }
@@ -314,6 +390,13 @@ export class VoiceCallHost {
       let agent; try { agent = this.ctx.agents && this.ctx.agents.get(sessionId); } catch {}
       if (event.data && event.data.agentPreset === MODE_PRESET) { if (agent) this.ensureModeAgent(agent); }
       else this.dropModeAgent(sessionId);
+      return;
+    }
+    if (event.type === 'model/selection') {
+      if (this.isModeSession(session)) {
+        let agent; try { agent = this.ctx.agents && this.ctx.agents.get(sessionId); } catch {}
+        if (agent) queueMicrotask(() => { try { this.forceModeReasoning(agent); } catch (error) { this.warn('mode reasoning correction failed', error.message); } });
+      }
       return;
     }
     if (!['turn/start', 'user/message', 'assistant/message', 'turn/end'].includes(event.type)) return;
@@ -566,7 +649,7 @@ export class VoiceCallHost {
     const llm = this.ctx.llm; if (!llm || typeof llm.stream !== 'function') throw new Error('模型服务不可用');
     const selection = modelFromProjection(model); if (!selection) throw new Error('没有可用的模型选择');
     let text = ''; let finish = null;
-    for await (const chunk of llm.stream({ provider: selection.provider, model: selection.model, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens, temperature })) {
+    for await (const chunk of llm.stream({ provider: selection.provider, model: selection.model, reasoningEffort: 'off', messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens, temperature })) {
       if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
       else if (chunk && chunk.type === 'finish') finish = chunk.reason;
     }
@@ -603,11 +686,37 @@ export class VoiceCallHost {
     this.syncCallState(call);
   }
   injectCallPrompt(call, agent) {
-    const promptText = buildCallPrompt({ settings: this.state.settings, memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '', callStartedAt: call.startedAt, modelLabel: call.model.model, searchAvailable: call.searchAvailable });
-    const hash = sha256(promptText); if (call.lastInjectedPromptHash === hash) return false;
+    const promptText = buildCallPrompt({ settings: this.state.settings, callStartedAt: call.startedAt, modelLabel: call.model.model, searchAvailable: call.searchAvailable });
+    const hash = sha256(promptText + '|' + String(this.state.settings.language || 'auto') + '|' + String(this.state.settings.allowSearch !== false)); if (call.lastInjectedPromptHash === hash) return false;
     try { agent.inject({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: promptText }], source: { kind: 'whale-voice-call', form: 'instructions', summary: 'Whale Voice Call instructions' } }); }
-    catch (error) { throw new AppError('PROMPT_INJECT_FAILED', '无法把通话人设与规则送进模型：' + (error.message || String(error))); }
+    catch (error) { throw new AppError('PROMPT_INJECT_FAILED', '无法把通话规则送进模型：' + (error.message || String(error))); }
     call.lastInjectedPromptHash = hash; return true;
+  }
+  notifyCallEvent(agent, text, summary, extra = {}) {
+    if (!agent || typeof agent.inject !== 'function' || !text) return false;
+    try {
+      const source = { kind: 'whale-voice-call', form: 'instructions', summary: summary || 'Whale Voice Call event' };
+      if (extra && extra.event) source.event = String(extra.event);
+      agent.inject({ id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source });
+      return true;
+    } catch (error) { this.warn('call event notice could not be injected', error.message); return false; }
+  }
+  async notifyCallEnded(call, midReply, pending, at) {
+    const agent = (this.ctx.agents && typeof this.ctx.agents.get === 'function' ? this.ctx.agents.get(call.sessionId) : null) || (call.scope && call.scope.agent);
+    if (!agent) return false;
+    try {
+      if (agent.status && agent.status !== 'idle' && typeof agent.whenIdle === 'function') {
+        await Promise.race([agent.whenIdle(), new Promise(resolve => { const timer = setTimeout(resolve, 1200); if (timer && typeof timer.unref === 'function') timer.unref(); })]);
+      }
+    } catch {}
+    try {
+      if (agent.inbox && Array.isArray(agent.inbox.nextStep) && typeof agent.inbox.remove === 'function') {
+        for (const message of [...agent.inbox.nextStep]) {
+          if (message && message.source && message.source.kind === 'whale-voice-call' && message.source.event === 'call-ended') agent.inbox.remove(message.id);
+        }
+      }
+    } catch {}
+    return this.notifyCallEvent(agent, buildCallEndedNotice({ midReply, pending, at }), 'Whale Voice Call ended', { event: 'call-ended' });
   }
   async ensureAgent(call) {
     let agent = this.ctx.agents.get(call.sessionId);
@@ -616,9 +725,9 @@ export class VoiceCallHost {
     return agent;
   }
 
-  async sendToAgent(call, agent, text) {
+  async sendToAgent(call, agent, text, options = {}) {
     const sessionId = call.sessionId;
-    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: { kind: 'user' } };
+    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text }], source: options.source || { kind: 'user' } };
     return await new Promise((resolve, reject) => {
       let off = null, timer = null, settled = false, curTurn = 0, myTurn = null, lastText = '';
       const finish = (fn, value) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); try { if (typeof off === 'function') off(); else if (off && typeof off.dispose === 'function') off.dispose(); } catch {} if (call.pendingTurn && call.pendingTurn.messageId === message.id) call.pendingTurn = null; fn(value); };
@@ -636,6 +745,16 @@ export class VoiceCallHost {
       if (timer && typeof timer.unref === 'function') timer.unref();
       try { agent.followup(message); } catch (error) { finish(reject, new AppError('FOLLOWUP_FAILED', '无法把这句话送进所选会话：' + error.message)); }
     });
+  }
+
+  async normalizeSpeechLanguage(call, speech) {
+    const language = this.state.settings.language;
+    if (language === 'auto' || auditLanguage(speech, language).ok) return { speech, language, languageFallback: false };
+    try {
+      const rewritten = cleanSpeechText(await this.generateText(call.model, buildRewritePrompt(speech, language), { maxTokens: 500, temperature: 0.2 }));
+      if (rewritten && auditLanguage(rewritten, language).ok) return { speech: rewritten, language, languageFallback: false };
+    } catch (error) { this.warn('language rewrite failed', error.message); }
+    return { speech: FALLBACK_SPEECH[language] || FALLBACK_SPEECH.en, language, languageFallback: true };
   }
 
   async updateMemoryFromTurn(call, userText, assistantText) {
@@ -683,9 +802,10 @@ export class VoiceCallHost {
     const sel = (typeof agent.model?.current === 'function' ? agent.model.current() : null) || modelFromProjection(info.model) || modelFromProjection(fallback);
     if (!sel) throw new AppError('NO_MODEL', '所选会话没有可用的模型，请先在会话里选择一个模型。');
     const now = Date.now();
-    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null };
+    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null };
     this.activeCall = call;
     try { await this.refreshMemoryCache(); await this.applyCallScope(call, agent); } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
+    this.notifyCallEvent(agent, buildCallStartedNotice({ at: now }), 'Whale Voice Call connected', { event: 'call-connected' });
     this.syncCallState(call); await this.persistState();
     return { attached: false, call: this.publicCall(call) };
   }
@@ -707,30 +827,84 @@ export class VoiceCallHost {
     finally { clearTimeout(timeout); }
   }
 
+  async chooseStage(call, speech, userText = '') {
+    try {
+      const raw = await this.generateText(call.model, buildStageDecisionPrompt({ text: speech, userText }), { maxTokens: 120, temperature: 0.2 });
+      const stage = parseStageDecision(raw); if (stage) return stage;
+    } catch (error) { this.warn('stage decision failed', error.message); }
+    return inferStage(speech);
+  }
+
+  async finalizeSpokenReply(call, raw, options = {}) {
+    const parsed = parseStageMarker(raw);
+    const cleaned = cleanSpeechText(parsed.text);
+    if (!cleaned) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
+    const normalized = await this.normalizeSpeechLanguage(call, cleaned);
+    const stage = parsed.stage || await this.chooseStage(call, normalized.speech, options.userText || '');
+    return { speech: normalized.speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
+  }
+
   async callTurn(payload = {}) {
     await this.ready; const call = this.requireActive(payload.callId);
-    if (call.pendingTurn) throw new AppError('TURN_BUSY', '我还在回应上一句，稍等一下。');
+    if (call.pendingTurn || call.nudging) throw new AppError('TURN_BUSY', '我还在回应上一句，稍等一下。');
     const text = String(payload.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 6000);
     if (!text) throw new AppError('EMPTY_INPUT', '没有听清，请再说一次。');
+    const now = Date.now();
+    call.lastUserSpeechAt = now;
     if (call.memoryJob) { try { await call.memoryJob; } catch {} }
     if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
     await this.refreshMemoryCache();
     let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
     if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
     this.injectCallPrompt(call, agent);
-    const now = Date.now(); const raw = await this.sendToAgent(call, agent, text);
-    let speech = cleanSpeechText(raw); if (!speech) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
-    let languageFallback = false; const language = this.state.settings.language;
-    if (language !== 'auto' && !auditLanguage(speech, language).ok) {
-      try { const rewritten = cleanSpeechText(await this.generateText(call.model, buildRewritePrompt(speech, language), { maxTokens: 500, temperature: 0.2 })); if (rewritten && auditLanguage(rewritten, language).ok) speech = rewritten; else { speech = FALLBACK_SPEECH[language] || FALLBACK_SPEECH.en; languageFallback = true; } }
-      catch (error) { this.warn('language rewrite failed', error.message); speech = FALLBACK_SPEECH[language] || FALLBACK_SPEECH.en; languageFallback = true; }
-    }
-    const at = Date.now(); call.transcript.push({ role: 'user', text, at: now }, { role: 'assistant', text: speech, at }); call.lastActivityAt = at;
+    const raw = await this.sendToAgent(call, agent, text);
+    const reply = await this.finalizeSpokenReply(call, raw, { userText: text });
+    const at = Date.now(); call.transcript.push({ role: 'user', text, at: now }, { role: 'assistant', text: reply.speech, at }); call.lastActivityAt = at;
     this.syncCallState(call); await this.persistState();
-    const job = this.memoryQueue.run(() => this.updateMemoryFromTurn(call, text, speech));
+    const job = this.memoryQueue.run(() => this.updateMemoryFromTurn(call, text, reply.speech));
     const wrapped = job.then(() => undefined, () => undefined); call.memoryJob = wrapped; call.memoryPending = true; wrapped.finally(() => { if (call.memoryJob === wrapped) call.memoryPending = false; });
-    const segments = splitSpeechSegments(speech, 240);
-    return { callId: call.id, userText: text, assistantText: speech, speechText: speech, segments, language, languageFallback, model: call.model, memoryPending: true, lastMemoryUpdate: call.lastMemoryUpdate || null };
+    const segments = splitSpeechSegments(reply.speech, 240);
+    return { callId: call.id, userText: text, assistantText: reply.speech, speechText: reply.speech, segments, stage: reply.stage, language: reply.language, languageFallback: reply.languageFallback, model: call.model, memoryPending: true, lastMemoryUpdate: call.lastMemoryUpdate || null };
+  }
+
+  async decideSilenceNudge(call, kind) {
+    try {
+      await this.refreshMemoryCache();
+      const prompt = buildSilenceDecisionPrompt({ settings: this.state.settings, memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '', transcript: call.transcript, kind, nickname: this.state.settings.nickname });
+      const raw = await this.generateText(call.model, prompt, { maxTokens: 300, temperature: 0.2 });
+      return parseSilenceDecision(raw);
+    } catch (error) { this.warn('silence decision failed', error.message); return false; }
+  }
+
+  /** 5s opener and 30/60/120s silence cues. No transcript pollution when the character chooses to stay quiet. */
+  async callNudge(payload = {}) {
+    await this.ready; const call = this.requireActive(payload.callId);
+    const kind = String(payload.kind || '');
+    if (!SILENCE_KINDS.includes(kind)) throw new AppError('BAD_NUDGE', '未知的沉默提示类型。');
+    if (call.pendingTurn || call.nudging) throw new AppError('TURN_BUSY', '我还在回应上一句，稍等一下。');
+    call.nudging = true;
+    try {
+      if (call.memoryJob) { try { await call.memoryJob; } catch {} }
+      if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+      if (kind !== 'opener') {
+        const shouldSpeak = await this.decideSilenceNudge(call, kind);
+        if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+        if (!shouldSpeak) return { callId: call.id, kind, speak: false };
+      }
+      await this.refreshMemoryCache();
+      let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
+      if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
+      if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+      this.injectCallPrompt(call, agent);
+      const cue = buildSilenceCue({ kind, nickname: this.state.settings.nickname });
+      const raw = await this.sendToAgent(call, agent, cue, { source: { kind: 'whale-voice-call', form: 'instructions', summary: 'Whale Voice Call ' + kind } });
+      const lastUser = [...(call.transcript || [])].reverse().find(entry => entry.role === 'user');
+      const reply = await this.finalizeSpokenReply(call, raw, { userText: lastUser && lastUser.text || '' });
+      const at = Date.now(); call.transcript.push({ role: 'assistant', text: reply.speech, at }); call.lastActivityAt = at;
+      this.syncCallState(call); await this.persistState();
+      const segments = splitSpeechSegments(reply.speech, 240);
+      return { callId: call.id, kind, speak: true, assistantText: reply.speech, speechText: reply.speech, segments, stage: reply.stage, language: reply.language, languageFallback: reply.languageFallback, model: call.model, lastMemoryUpdate: call.lastMemoryUpdate || null };
+    } finally { call.nudging = false; }
   }
 
   async callSpeak(payload = {}) {
@@ -752,16 +926,19 @@ export class VoiceCallHost {
     if (payload.callId && payload.callId !== call.id) throw new AppError('CALL_MISMATCH', '要挂断的通话不是当前通话。');
     const now = Date.now(); call.endedAt = now; call.durationMs = Math.max(0, now - call.startedAt); call.lastActivityAt = now; call.status = 'ended';
     const agent = call.scope && call.scope.agent; const pending = call.pendingTurn;
+    const midReply = payload.midReply === true;
+    call.endedMidReply = midReply;
     if (pending) { try { pending.abort(new AppError('CALL_ENDED', '通话已结束。')); } catch {} try { if (agent && typeof agent.cancel === 'function') agent.cancel({ kind: 'user' }); } catch {} }
+    await this.notifyCallEnded(call, midReply, Boolean(pending), now);
     this.disposeCallScope(call); this.activeCall = null; this.syncCallState(call); await this.persistState();
     if (!this.options.disableScheduler) setImmediate(() => { this.generateDueCards(Date.now(), 'call-end').catch(error => this.warn('post-call card refresh failed', error.message)); });
-    return { ended: true, call: this.serializeCall(call), durationText: formatDuration(call.durationMs) };
+    return { ended: true, midReply, call: this.serializeCall(call), durationText: formatDuration(call.durationMs) };
   }
 
   async bootstrap(payload = {}) {
     await this.ready;
     let sessions = []; let sessionError = ''; if (payload.includeSessions !== false) { try { const result = await this.sessions(); sessions = result.items; } catch (error) { sessionError = error.message || String(error); } }
-    return { version: '0.1.0', settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
+    return { version: '0.1.0', settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
   }
   recentCalls() {
     return Object.values(this.state.calls).filter(call => call && call.endedAt).sort((a, b) => b.startedAt - a.startedAt).slice(0, 6).map(call => ({ id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle || '', startedAt: call.startedAt, endedAt: call.endedAt, durationMs: call.durationMs, durationText: formatDuration(call.durationMs), model: call.model, turns: (call.transcript || []).length, lastMemoryUpdate: call.lastMemoryUpdate || null }));
@@ -783,9 +960,10 @@ export class VoiceCallHost {
     this.state.settings = next;
     if (next.memoryPath !== old.memoryPath) await this.refreshMemoryCache({ createDefault: true });
     await this.persistState();
+    if (Object.prototype.hasOwnProperty.call(patch, 'live2d') && !String(next.live2d.modelDir || '').trim()) await this.adoptLive2DModelDir().catch(() => '');
     if (this.activeCall && next.allowSearch !== old.allowSearch) { try { const agent = await this.ensureAgent(this.activeCall); this.disposeCallScope(this.activeCall); await this.applyCallScope(this.activeCall, agent); } catch (error) { this.warn('settings change could not reapply active call scope', error.message); } }
     if (!this.options.disableScheduler) this.scheduleNextCardTimer();
-    return { settings: publicSettings(next), selectedSession, memory: this.memorySummary(), speech: this.speechStatus(), tts: this.ttsStatus(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
+    return { settings: publicSettings(this.state.settings), selectedSession, memory: this.memorySummary(), speech: this.speechStatus(), tts: this.ttsStatus(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
   }
   async sessions() {
     await this.ready;
@@ -909,6 +1087,7 @@ export class VoiceCallHost {
       case 'call.start': return this.startCall(payload);
       case 'call.transcribe': return this.transcribe(payload);
       case 'call.turn': return this.callTurn(payload);
+      case 'call.nudge': return this.callNudge(payload);
       case 'call.speak': return this.callSpeak(payload);
       case 'call.end': return this.endCall(payload);
       case 'cards.generate': return this.cardsGenerate(payload);
@@ -926,6 +1105,16 @@ export class VoiceCallHost {
         const disposition = url.searchParams.get('download') === '1' ? 'attachment' : 'inline'; const safeName = result.filename.replace(/[^a-zA-Z0-9._-]/g, '_');
         res.writeHead(200, { 'content-type': result.contentType, 'content-length': result.bytes.length, 'cache-control': 'private, max-age=0, must-revalidate', 'content-disposition': disposition + '; filename="' + safeName + '"' }); res.end(result.bytes); return;
       }
+      if (req.method === 'GET' && rel === 'hangup-sound') {
+        const name = url.searchParams.get('name');
+        if (!['wood', 'glass'].includes(name)) { sendJson(res, 404, { ok: false, error: { code: 'SOUND_NOT_FOUND', message: '没有这个挂断音' } }); return; }
+        try {
+          const bytes = await fs.readFile(path.join(this.pluginRoot, 'assets', 'hangup', name + '.wav'));
+          res.writeHead(200, { 'content-type': 'audio/wav', 'content-length': bytes.length, 'cache-control': 'private, max-age=604800', 'etag': '"' + name + '-' + bytes.length + '"' });
+          res.end(bytes); return;
+        } catch { sendJson(res, 404, { ok: false, error: { code: 'SOUND_NOT_FOUND', message: '挂断音文件不存在' } }); return; }
+      }
+      if (req.method === 'GET' && rel.startsWith('live2d/')) { await this.live2d.handleGet(rel, url, res); return; }
       if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '只接受 POST 请求' } }); return; }
       let payload = {}; const raw = await readBody(req, MAX_HTTP_BODY); if (raw.length > 0) { try { payload = JSON.parse(raw.toString('utf8')); } catch { sendJson(res, 400, { ok: false, error: { code: 'BAD_JSON', message: '请求正文不是有效 JSON' } }); return; } if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: '请求正文格式不正确' } }); return; } }
       const value = await this.dispatch(rel, payload); sendJson(res, 200, { ok: true, value });

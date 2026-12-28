@@ -12,6 +12,8 @@ export const PERSONA_FIELDS = [
   { key: 'prompt', label: '人设提示词', max: 12000 },
 ];
 export const DEFAULT_PERSONA = Object.freeze({ prompt: DEFAULT_PERSONA_PROMPT });
+export const HANGUP_SOUND_IDS = Object.freeze(['wood', 'glass']);
+export const DEFAULT_LIVE2D = Object.freeze({ enabled: true, mobileEnabled: false, modelDir: '' });
 
 export function defaultMemoryPath(dataDir) { return path.join(dataDir, 'memory.md'); }
 
@@ -22,9 +24,13 @@ export function defaultSettings(dataDir) {
     voice: 'stella',
     allowSearch: true,
     callMode: 'auto',
+    nickname: '',
+    hideTranscriptInCall: false,
+    hangupSound: 'wood',
     persona: { ...DEFAULT_PERSONA },
     memoryPath: defaultMemoryPath(dataDir),
     cards: { enabled: true },
+    live2d: { ...DEFAULT_LIVE2D },
   };
 }
 
@@ -58,7 +64,17 @@ function bool(value, name) {
 export function mergeSettings(current, patch, dataDir) {
   if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) throw new SettingsError('设置内容格式不正确');
   const oldPersona = current && current.persona && typeof current.persona === 'object' ? current.persona : {};
-  const base = { ...defaultSettings(dataDir), ...current, persona: { prompt: typeof oldPersona.prompt === 'string' ? oldPersona.prompt : DEFAULT_PERSONA_PROMPT }, cards: { ...(current?.cards ?? {}) } };
+  const oldLive2d = current && current.live2d && typeof current.live2d === 'object' && !Array.isArray(current.live2d) ? current.live2d : {};
+  const base = {
+    ...defaultSettings(dataDir), ...current,
+    persona: { prompt: typeof oldPersona.prompt === 'string' ? oldPersona.prompt : DEFAULT_PERSONA_PROMPT },
+    cards: { ...(current?.cards ?? {}) },
+    live2d: {
+      enabled: typeof oldLive2d.enabled === 'boolean' ? oldLive2d.enabled : DEFAULT_LIVE2D.enabled,
+      mobileEnabled: typeof oldLive2d.mobileEnabled === 'boolean' ? oldLive2d.mobileEnabled : DEFAULT_LIVE2D.mobileEnabled,
+      modelDir: typeof oldLive2d.modelDir === 'string' ? oldLive2d.modelDir : DEFAULT_LIVE2D.modelDir,
+    },
+  };
   const next = { ...base };
   if ('sessionId' in patch) next.sessionId = text(patch.sessionId ?? '', '通话会话', 240).trim();
   if ('language' in patch) {
@@ -74,6 +90,12 @@ export function mergeSettings(current, patch, dataDir) {
     if (!['auto', 'tap'].includes(patch.callMode)) throw new SettingsError('通话模式只能是自动免提或点按说话');
     next.callMode = patch.callMode;
   }
+  if ('nickname' in patch) next.nickname = text(patch.nickname ?? '', 'TA 怎么称呼你', 40).trim();
+  if ('hideTranscriptInCall' in patch) next.hideTranscriptInCall = bool(patch.hideTranscriptInCall, '通话中隐藏说话内容');
+  if ('hangupSound' in patch) {
+    if (!HANGUP_SOUND_IDS.includes(patch.hangupSound)) throw new SettingsError('不支持所选的挂断音');
+    next.hangupSound = patch.hangupSound;
+  }
   if ('persona' in patch) {
     if (patch.persona === null || typeof patch.persona !== 'object' || Array.isArray(patch.persona)) throw new SettingsError('人设内容格式不正确');
     const persona = { prompt: base.persona.prompt };
@@ -84,6 +106,14 @@ export function mergeSettings(current, patch, dataDir) {
   if ('cards' in patch) {
     if (patch.cards === null || typeof patch.cards !== 'object' || Array.isArray(patch.cards)) throw new SettingsError('卡片设置格式不正确');
     if ('enabled' in patch.cards) next.cards = { ...base.cards, enabled: bool(patch.cards.enabled, '每日卡片开关') };
+  }
+  if ('live2d' in patch) {
+    if (patch.live2d === null || typeof patch.live2d !== 'object' || Array.isArray(patch.live2d)) throw new SettingsError('Live2D 设置格式不正确');
+    const live2d = { ...base.live2d };
+    if ('enabled' in patch.live2d) live2d.enabled = bool(patch.live2d.enabled, 'Live2D 角色开关');
+    if ('mobileEnabled' in patch.live2d) live2d.mobileEnabled = bool(patch.live2d.mobileEnabled, '手机 Live2D 开关');
+    if ('modelDir' in patch.live2d) live2d.modelDir = text(patch.live2d.modelDir ?? '', 'Live2D 模型目录', 500).trim();
+    next.live2d = live2d;
   }
   // Always normalize a persisted/previous path, so a moved DSH_HOME still gets a usable default.
   if (!next.memoryPath) next.memoryPath = defaultMemoryPath(dataDir);

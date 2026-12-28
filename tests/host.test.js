@@ -115,7 +115,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     },
     cancel() {},
   };
-  let memoryCalls = 0;
+  let memoryCalls = 0; const llmOptions = [];
   const ctx = {
     on: emitter.on,
     agents: { get: (id) => id === 's1' ? agent : undefined },
@@ -125,7 +125,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     speechToText: { snapshot: () => ({ providers: [{ id: 'sensevoice-local', name: 'SenseVoice', location: 'host-local', languages: ['auto','zh'], preparation: { phase: 'ready' } }] }), resolve: () => ({}), transcribe: async () => ({ text: '你好', audioSeconds: 1, inferenceSeconds: 0.2 }) },
     textToSpeech: { snapshot: () => ({ selected: 'deepseek-tts', providers: [{ id: 'deepseek-tts', availability: { phase: 'ready' }, voices: ['stella','tide'], voice: 'stella', audio: { sampleRate: 24000 }, maxCharacters: 5000 }] }), resolve: ({ text, voice }) => ({ text, voice, provider: { info: { id: 'deepseek-tts', audio: { sampleRate: 24000 } } } }), synthesize: async function* () { yield Buffer.from([1, 2, 3, 4, 5, 6]); } },
     llm: { stream: async function* (options) {
-      const prompt = options.messages[0].content[0].text; let reply = 'Today was gentle.';
+      llmOptions.push(options); const prompt = options.messages[0].content[0].text; let reply = 'Today was gentle.';
       if (prompt.includes('ALREADY IN AUTOMATIC MEMORY')) { memoryCalls++; reply = memoryCalls === 1 ? '{"updates":["用户喜欢下雨天"]}' : '{"updates":[]}'; }
       else if (prompt.includes('daily Diary')) reply = '今天你说喜欢下雨天，我把这句话轻轻收好。';
       yield { type: 'text-delta', index: 0, text: reply }; yield { type: 'finish', reason: { kind: 'stop' } };
@@ -138,17 +138,76 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     const boot = await host.bootstrap(); assert.equal(boot.speech.ready, true); assert.equal(boot.tts.ready, true); assert.equal(boot.sessions[0].title, '小小通话'); assert.equal(boot.sessions[0].model.model, 'fake-model');
     const started = await host.startCall({}); assert.equal(started.attached, false); const call = host.activeCall; assert.equal(call.model.model, 'fake-model');
     assert.equal(stateFlags.restricted, true); assert.equal(stateFlags.guarded, true); assert.deepEqual([...restrictAllow].sort(), ['web_fetch','web_search']);
-    assert.equal(injected.length, 0);
+    assert.equal(injected.length, 1); assert.ok(injected[0].content[0].text.includes('PHONE CALL CONNECTED')); assert.equal(injected[0].source.event, 'call-connected');
     assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
     const turn = await host.callTurn({ callId: call.id, text: '你还记得我吗？' });
     assert.equal(turn.assistantText, '当然记得，你喜欢下雨天。'); assert.deepEqual(turn.segments, ['当然记得，你喜欢下雨天。']); assert.ok(emitted.includes('done'));
-    assert.equal(injected.length, 1); assert.equal(injected[0].source.kind, 'whale-voice-call'); assert.ok(injected[0].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[0].content[0].text.includes('ONLY internet search'));
-    await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond + 1, 'changed memory is reinjected before the next turn'); assert.ok(injected[injected.length - 1].content[0].text.includes('用户喜欢下雨天')); await call.memoryJob;
+    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(!injected[1].content[0].text.includes('wvc-stage')); assert.ok(turn.stage && turn.stage.emotion);
+    await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond, 'stable call rules are not re-injected when only memory changes'); await call.memoryJob;
     const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
-    const ended = await host.endCall({ callId: call.id }); assert.equal(ended.ended, true); assert.equal(host.activeCall, null);
+    const ended = await host.endCall({ callId: call.id, midReply: true }); assert.equal(ended.ended, true); assert.equal(ended.midReply, true); assert.equal(host.activeCall, null);
     assert.equal(guardDisposed, true); assert.equal(stateFlags.restricted, false);
     assert.equal(ended.call.transcript.length, 4); assert.equal(host.state.calls[call.id].status, 'ended');
+    assert.equal(injected[injected.length - 1].source.event, 'call-ended'); assert.match(injected[injected.length - 1].content[0].text, /mid-reply hangup/i); assert.match(injected[injected.length - 1].content[0].text, /cut off/);
     await assert.rejects(() => host.callTurn({ callId: call.id, text: '喂' }), error => error.code === 'NO_ACTIVE_CALL');
+    assert.ok(llmOptions.length >= 2); assert.ok(llmOptions.every(option => option.reasoningEffort === 'off'), 'auxiliary generation explicitly disables thinking');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('silence nudges use a clean decision step and store only spoken assistant messages', async () => {
+  const dir = await makeDir();
+  const listeners = new Set(); const emitter = { on(name, fn) { if (name !== 'session/event') return () => {}; listeners.add(fn); return () => listeners.delete(fn); }, emit(name, ...args) { for (const fn of [...listeners]) fn(...args); } };
+  const session = { id: 's-nudge', seq: 0 }; let turnCounter = 0; let decisionRaw = '{"speak":false}'; let llmCalls = 0; const injected = []; const followups = []; const rawReply = '在呀，怎么啦？';
+  const agent = {
+    id: 's-nudge', status: 'idle', session,
+    model: { current: () => ({ provider: 'p', model: 'm' }) },
+    inject(message) { injected.push(message); },
+    followup(message) {
+      followups.push(message); const tid = ++turnCounter; const seq = () => ++session.seq;
+      queueMicrotask(() => {
+        emitter.emit('session/event', session, { type: 'turn/start', seq: seq(), time: 1, data: { turn: tid } });
+        emitter.emit('session/event', session, { type: 'user/message', seq: seq(), time: 2, data: message });
+        emitter.emit('session/event', session, { type: 'assistant/message', seq: seq(), time: 3, data: { turn: tid, step: 1, message: { role: 'assistant', content: [{ type: 'text', text: rawReply }] } } });
+        emitter.emit('session/event', session, { type: 'turn/end', seq: seq(), time: 4, data: { turn: tid, reason: { kind: 'completed' } } });
+      });
+    },
+    cancel() {},
+    ctx: {},
+  };
+  let memoryText = '';
+  const ctx = {
+    on: emitter.on,
+    agents: { get: (id) => id === 's-nudge' ? agent : undefined, list: () => [] },
+    llm: { stream: async function* (options) {
+      llmCalls++; const prompt = options.messages[0].content[0].text;
+      if (prompt.includes('visual acting cue')) { yield { type: 'text-delta', text: '{"v":1,"emotion":"shy","intensity":0.7,"gesture":"chest_hand"}' }; }
+      else { memoryText = prompt; yield { type: 'text-delta', text: decisionRaw }; }
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    } },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const t0 = Date.now() - 120000;
+    const call = { id: 'call-nudge', sessionId: 's-nudge', sessionTitle: 'n', model: { provider: 'p', model: 'm' }, startedAt: t0, lastActivityAt: t0, lastUserSpeechAt: t0, endedAt: null, durationMs: 0, status: 'active', transcript: [{ role: 'user', text: '你好。', at: t0 }], lastMemoryUpdate: null, pendingTurn: null, nudging: false, memoryJob: null, memoryPending: false, scope: { agent, disposeGuard() {}, disposeRestrict() {} }, searchAvailable: false, lastInjectedPromptHash: null };
+    host.activeCall = call;
+    const opener = await host.callNudge({ callId: call.id, kind: 'opener' });
+    assert.equal(opener.speak, true); assert.equal(opener.assistantText, '在呀，怎么啦？');
+    assert.deepEqual(opener.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
+    assert.equal(followups.length, 1); assert.equal(followups[0].source.kind, 'whale-voice-call');
+    assert.equal(call.transcript.length, 2); assert.equal(call.transcript[1].role, 'assistant'); assert.ok(!call.transcript[1].text.includes('wvc-stage'));
+    assert.equal(call.lastUserSpeechAt, t0); assert.equal(llmCalls, 1, 'opener uses one director call, not a silence decision');
+    const beforeFollowups = followups.length; const beforeTranscript = call.transcript.length;
+    const quiet = await host.callNudge({ callId: call.id, kind: 'silence-30' });
+    assert.equal(quiet.speak, false); assert.equal(llmCalls, 2); assert.match(memoryText, /valid JSON/); assert.match(memoryText, /USER: 你好。/);
+    assert.equal(followups.length, beforeFollowups, 'a quiet decision does not trigger a model turn'); assert.equal(call.transcript.length, beforeTranscript);
+    decisionRaw = '{"speak":true}';
+    const spoke = await host.callNudge({ callId: call.id, kind: 'silence-60' });
+    assert.equal(spoke.speak, true); assert.equal(llmCalls, 4); assert.equal(followups.length, beforeFollowups + 1); assert.equal(call.transcript.length, beforeTranscript + 1);
+    assert.equal(call.transcript[call.transcript.length - 1].role, 'assistant'); assert.equal(call.lastUserSpeechAt, t0, 'AI speech never resets the user silence anchor');
+    assert.equal(injected.filter(item => item.source && item.source.event === 'call-connected').length, 0);
+    assert.equal(injected.filter(item => /LIVE VOICE CALL/.test(item.content[0].text)).length, 1);
+    assert.equal(call.nudging, false);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
@@ -253,12 +312,15 @@ test('host records session refresh time and supports a single-step persona resto
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('whale mode injects persona and memory, guards tools and updates memory after text turns', async () => {
-  const dir = await makeDir(); let promptSection = null; let guardFn = null; let llmCalls = 0;
+test('whale mode keeps identity and memory sections, guards tools, enforces off reasoning and updates memory after text turns', async () => {
+  const dir = await makeDir(); const sections = {}; let guardFn = null; let llmCalls = 0; let selectCalls = 0; let preStep = null;
+  const selection = { provider: 'p', model: 'm', reasoningEffort: 'low' };
   const agent = {
-    id: 's-mode', status: 'idle', session: { id: 's-mode' }, model: { current: () => ({ provider: 'p', model: 'm' }) },
+    id: 's-mode', status: 'idle', session: { id: 's-mode' },
+    model: { current: () => ({ ...selection }), select: (next) => { selection.reasoningEffort = next.reasoningEffort; selectCalls++; } },
     ctx: {
-      systemPrompt: { section(def) { promptSection = def; return () => {}; } },
+      on(name, fn) { if (name === 'agent/pre-step') preStep = fn; return () => {}; },
+      systemPrompt: { section(def) { sections[def.name] = def; return () => {}; } },
       tools: {
         getRegistration: (name) => ['web_search', 'web_fetch'].includes(name) ? { name } : undefined,
         restrict: () => () => {}, guard(fn) { guardFn = fn; return () => {}; },
@@ -275,14 +337,25 @@ test('whale mode injects persona and memory, guards tools and updates memory aft
   const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
   try {
     await host.ready;
-    assert.ok(promptSection); assert.equal(typeof promptSection.text, 'function'); assert.ok(guardFn);
-    assert.match(promptSection.text(), /WHALE VOICE CALL MODE/);
-    assert.ok(promptSection.text().includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
+    assert.ok(sections['whale-voice-call:identity']); assert.ok(sections['whale-voice-call:memory']); assert.ok(sections['whale-voice-call:mode']);
+    assert.ok(guardFn);
+    const identity = sections['whale-voice-call:identity'].text(); const memory = sections['whale-voice-call:memory'].text(); const mode = sections['whale-voice-call:mode'].text();
+    assert.match(mode, /WHALE VOICE CALL MODE/);
+    assert.ok(identity.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
+    assert.match(identity, /technical, planning, coding/i);
+    assert.ok(!identity.includes('用户喜欢下雨天'), 'identity stays free of mutable memory');
+    assert.ok(memory.includes('WHALE VOICE CALL — MEMORY'));
+    assert.equal(selection.reasoningEffort, 'off'); assert.ok(selectCalls >= 1);
+    assert.equal(typeof preStep, 'function'); selection.reasoningEffort = 'high';
+    assert.deepEqual(await preStep({ modelSelection: { ...selection, reasoningEffort: 'high' } }, () => 'allowed'), { kind: 'reject' }); assert.equal(selection.reasoningEffort, 'off');
+    assert.equal(await preStep({ modelSelection: { ...selection, reasoningEffort: 'off' } }, () => 'allowed'), 'allowed');
     assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
     assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/);
-    await host.saveSettings({ allowSearch: false, persona: { prompt: '编号 07 的鲸鱼娘' } });
+    await host.saveSettings({ allowSearch: false, persona: { prompt: '编号 07 的鲸鱼娘' }, nickname: '阿澄' });
     assert.match(guardFn({ name: 'web_search', arguments: {} }), /ALL tools are disabled/);
-    assert.ok(promptSection.text().includes('编号 07 的鲸鱼娘'));
+    assert.ok(sections['whale-voice-call:identity'].text().includes('编号 07 的鲸鱼娘'));
+    assert.ok(sections['whale-voice-call:identity'].text().includes('阿澄'));
+    assert.match(sections['whale-voice-call:mode'].text(), /Web lookup is disabled/);
     const session = { id: 's-mode' };
     host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 3 } });
     host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u1', role: 'user', content: [{ type: 'text', text: '我叫阿澄，喜欢下雨天。' }], source: { kind: 'user' } } });
@@ -292,14 +365,21 @@ test('whale mode injects persona and memory, guards tools and updates memory aft
     assert.equal(llmCalls, 1);
     const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8');
     assert.ok(fileText.includes('用户叫阿澄')); assert.ok(fileText.includes('用户喜欢下雨天'));
-    assert.ok(promptSection.text().includes('用户叫阿澄'));
+    assert.ok(sections['whale-voice-call:memory'].text().includes('用户叫阿澄'));
+    assert.ok(!sections['whale-voice-call:identity'].text().includes('用户叫阿澄'));
     host.activeCall = { sessionId: 's-mode' };
+    assert.equal(sections['whale-voice-call:mode'].text(), '', 'only the text-mode rules are withdrawn during a call');
+    assert.ok(sections['whale-voice-call:identity'].text().includes('编号 07 的鲸鱼娘'), 'identity stays active during a call');
     host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 4 } });
     host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u2', role: 'user', content: [{ type: 'text', text: '我住在杭州。' }], source: { kind: 'user' } } });
     host.onModeSessionEvent(session, { type: 'assistant/message', data: { turn: 4, step: 1, message: { id: 'a2', role: 'assistant', content: [{ type: 'text', text: '好的。' }], source: { kind: 'model', provider: 'p', model: 'm' } } } });
     host.onModeSessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } });
     await host.memoryQueue.run(async () => {});
     assert.equal(llmCalls, 1, 'active call turns are left to the call memory updater');
+    selection.reasoningEffort = 'high'; const beforeSelect = selectCalls;
+    host.onModeSessionEvent(session, { type: 'model/selection', data: { provider: 'p', model: 'm', reasoningEffort: 'high' } });
+    await Promise.resolve();
+    assert.equal(selection.reasoningEffort, 'off'); assert.ok(selectCalls > beforeSelect);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

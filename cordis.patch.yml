@@ -14,7 +14,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: 该助手为DeepSeek，由深度求索公司创造。
+              prefix: 你以「鲸语来电」的人设与记忆和用户相处；无论聊什么，都保持这个角色与口吻。
               includeRuntimeContext: false
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'

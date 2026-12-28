@@ -8,14 +8,31 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } = React;
     const createPortal = ReactDOM.createPortal;
 
-    const EMPTY_SNAPSHOT = { phase: 'idle', status: '', error: '', captions: [], call: null, mode: 'auto', preferredMode: 'auto', lanFallback: false, muted: false, memoryNotice: null };
-    let storeState = { open: false, requestedSessionId: '' };
+    const EMPTY_SNAPSHOT = { phase: 'idle', status: '', error: '', captions: [], call: null, mode: 'auto', preferredMode: 'auto', lanFallback: false, muted: false, memoryNotice: null, stage: null };
+    let storeState = { open: false, requestedSessionId: '', autoStart: false };
     const storeListeners = new Set();
     function setStore(patch) { storeState = Object.assign({}, storeState, patch); for (const fn of [...storeListeners]) { try { fn(); } catch {} } }
     function subscribeStore(fn) { storeListeners.add(fn); return () => storeListeners.delete(fn); }
     function useStore() { return React.useSyncExternalStore(subscribeStore, () => storeState, () => storeState); }
-    function openCall(requestedSessionId) { setStore({ open: true, requestedSessionId: requestedSessionId || '' }); }
-    function closeCallStore() { setStore({ open: false, requestedSessionId: '' }); }
+    function openCall(requestedSessionId) { setStore({ open: true, requestedSessionId: requestedSessionId || '', autoStart: true }); }
+    function closeCallStore() { setStore({ open: false, requestedSessionId: '', autoStart: false }); }
+    function installReasoningLockUi() {
+      if (typeof document === 'undefined' || typeof window === 'undefined' || window.__wvcReasoningLockUi) return;
+      window.__wvcReasoningLockUi = true;
+      const blocked = (event) => {
+        try {
+          const root = document.documentElement; if (!root || root.dataset.wvcWhale !== '1') return;
+          const target = event.target && event.target.closest ? event.target.closest('[role="menuitem"], [role="menuitemradio"], [role="radio"], [role="menuitemcheckbox"]') : null;
+          if (!target) return;
+          const text = String(target.textContent || '').replace(/\s+/g, ' ').trim();
+          if (/^推理等级/.test(text) || /^(Low|High|Max)$/.test(text)) { event.preventDefault(); event.stopPropagation(); event.stopImmediatePropagation(); }
+        } catch {}
+      };
+      document.addEventListener('pointerdown', blocked, true);
+      document.addEventListener('mousedown', blocked, true);
+      document.addEventListener('click', blocked, true);
+      document.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowRight') blocked(event); }, true);
+    }
 
     async function api(action, payload, signal) {
       let response;
@@ -31,6 +48,12 @@ window.__ModuleLoader__.load({
       }
       return envelope.value;
     }
+    function assetUrl(path) { return new URL('whale-voice-call/api/' + path, document.baseURI).toString(); }
+    function hangupSoundUrl(name) { return assetUrl('hangup-sound?name=' + encodeURIComponent(name === 'glass' ? 'glass' : 'wood')); }
+    const HANGUP_SOUND_OPTIONS = [
+      { id: 'wood', label: '暖木轻扣（默认）', description: '两下温暖的木质轻扣，干脆低调。' },
+      { id: 'glass', label: '玻璃风铃', description: '玻璃风铃下行散开，清透轻亮。' },
+    ];
     function cardUrl(date, format, download, version) {
       const url = new URL('whale-voice-call/api/card-file', document.baseURI);
       url.searchParams.set('date', date); url.searchParams.set('format', format || 'png');
@@ -160,20 +183,106 @@ window.__ModuleLoader__.load({
         this.onSnapshot = options.onSnapshot; this.preferredMode = options.preferredMode === 'tap' ? 'tap' : 'auto';
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
         this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null;
-        this.playCtx = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0;
+        this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.activeSources = 0;
+        this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
+        this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
+        this.silenceTimers = []; this.silenceEpoch = 0; this.nudgeBusy = false; this.lastUserSpeechAt = 0;
         this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.autoActive = false; this.vadTimer = null; this.mediaRecorder = null;
         this.memoryTimer = null; this.noticeTimer = null; this.starting = false; this.startCancelled = false; this.startController = null;
         this.lanFallback = !(typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
       }
       effectiveMode() { return this.lanFallback ? 'recorder' : this.preferredMode; }
-      snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice }; }
+      snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice, stage: this.stage }; }
       emit() { if (!this.destroyed) { try { this.onSnapshot(this.snapshot()); } catch {} } }
       ensurePlayCtx() {
-        if (!this.playCtx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null; this.playCtx = new AC(); }
+        if (!this.playCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
+          this.playCtx = new AC();
+          try {
+            if (typeof this.playCtx.createAnalyser === 'function') {
+              this.playAnalyser = this.playCtx.createAnalyser(); this.playAnalyser.fftSize = 512; this.playAnalyser.smoothingTimeConstant = 0;
+              this.playAnalyser.connect(this.playCtx.destination);
+            }
+          } catch { this.playAnalyser = null; }
+        }
         if (this.playCtx.state === 'suspended') { try { this.playCtx.resume().catch(() => {}); } catch {} }
         return this.playCtx;
       }
-      resetTurnState() { this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback(); }
+      pushCaption(role, text, options = {}) {
+        const entry = { id: 'c' + (++this.captionSeq), role, text: String(text ?? ''), at: options.at || Date.now() };
+        if (options.animate) entry.animate = true;
+        if (options.visibleChars !== undefined) entry.visibleChars = options.visibleChars;
+        this.captions.push(entry); this.captions = this.captions.slice(-40); return entry;
+      }
+      clearSilenceTimers() {
+        this.silenceEpoch++;
+        for (const timer of this.silenceTimers) { try { clearTimeout(timer); } catch {} }
+        this.silenceTimers = [];
+      }
+      scheduleSilenceTimers({ freshStart = false, attach = false } = {}) {
+        this.clearSilenceTimers();
+        const call = this.call; if (!call || this.ended || this.destroyed) return;
+        const epoch = this.silenceEpoch; const now = Date.now();
+        const startedAt = Number(call.startedAt) || now;
+        const lastUser = Number(this.lastUserSpeechAt) || Number(call.lastUserSpeechAt) || startedAt;
+        this.lastUserSpeechAt = lastUser;
+        const arm = (kind, fireAt) => {
+          let delay = fireAt - now;
+          if (delay <= 0) { if (attach) return; delay = 250; }
+          const timer = setTimeout(() => {
+            this.silenceTimers = this.silenceTimers.filter(item => item !== timer);
+            if (epoch !== this.silenceEpoch || this.call !== call || this.destroyed || this.ended) return;
+            this.handleSilenceDue(kind);
+          }, Math.max(20, delay));
+          if (timer && typeof timer.unref === 'function') timer.unref();
+          this.silenceTimers.push(timer);
+        };
+        if (freshStart && !attach) arm('opener', startedAt + 5000);
+        for (const [kind, ms] of [['silence-30', 30000], ['silence-60', 60000], ['silence-120', 120000]]) arm(kind, lastUser + ms);
+      }
+      noteUserSpeech() {
+        this.lastUserSpeechAt = Date.now();
+        if (this.call) this.call = Object.assign({}, this.call, { lastUserSpeechAt: this.lastUserSpeechAt });
+        this.scheduleSilenceTimers({ freshStart: false, attach: false });
+      }
+      handleSilenceDue(kind) {
+        if (this.destroyed || this.ended || !this.call || this.processing || this.nudgeBusy) return;
+        if (['connecting', 'transcribing', 'thinking', 'speaking', 'ending', 'recording'].includes(this.phase)) return;
+        if (this.phase === 'listening' && this.speechHeard) return;
+        if (kind === 'opener') {
+          const startedAt = Number(this.call.startedAt) || 0;
+          if (startedAt && Date.now() - startedAt < 4500) return;
+        } else {
+          const expected = kind === 'silence-30' ? 30000 : kind === 'silence-60' ? 60000 : 120000;
+          if (this.lastUserSpeechAt && Date.now() - this.lastUserSpeechAt + 500 < expected) return;
+        }
+        this.fireSilenceNudge(kind).catch(() => {});
+      }
+      async fireSilenceNudge(kind) {
+        if (this.processing || this.nudgeBusy || this.ended || this.destroyed || !this.call) return;
+        this.processing = true; this.nudgeBusy = true; this.stopMicWork(); this.error = ''; this.phase = 'thinking'; this.status = ''; this.emit();
+        try {
+          const result = await api('call.nudge', { callId: this.call.id, kind });
+          if (this.destroyed || this.ended || !this.call || !result) return;
+          if (result.speak) {
+            const entry = this.pushCaption('assistant', result.assistantText || '', { animate: true, visibleChars: 0 });
+            this.emit(); await this.speakSegments(result.segments || [], result.callId, { entry, stage: result.stage, text: result.assistantText || '' });
+          }
+        } catch (error) {
+          if (!this.destroyed) {
+            const code = error && error.code;
+            if (!['TURN_BUSY', 'SESSION_BUSY', 'NO_ACTIVE_CALL', 'BAD_NUDGE'].includes(code)) { this.error = error && error.message || String(error); this.emit(); }
+          }
+        } finally {
+          this.processing = false; this.nudgeBusy = false;
+          if (!this.destroyed && !this.ended && this.call) await this.afterTurnReady();
+        }
+      }
+      resetTurnState() {
+        this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
+        this.clearSilenceTimers(); this.stopReveal(true); clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback();
+        this.captionSeq = 0; this.lastUserSpeechAt = 0;
+      }
       async start(options) {
         if (this.processing) return false;
         this.resetTurnState(); this.call = null; this.phase = 'connecting'; this.status = '正在接通…'; this.emit(); this.ensurePlayCtx();
@@ -182,8 +291,12 @@ window.__ModuleLoader__.load({
           const sessionId = options && options.sessionId; const response = await api('call.start', sessionId ? { sessionId } : {}, controller.signal);
           if (this.destroyed) return false;
           if (this.startCancelled) { if (response && response.call) { try { await api('call.end', { callId: response.call.id }); } catch {} } this.call = null; this.phase = 'idle'; this.status = ''; this.error = ''; this.emit(); return false; }
-          this.call = response.call; this.captions = (response.call.transcript || []).slice(-40); this.lastMemorySeen = response.call.lastMemoryUpdate && response.call.lastMemoryUpdate.id || null;
-          this.emit(); this.chime(); this.startMemoryPoll(); await this.afterCallConnected(); return true;
+          this.call = response.call; this.captions = (response.call.transcript || []).slice(-40).map((entry, index) => ({ id: 'h' + index + '-' + (entry.at || ''), role: entry.role, text: entry.text, at: entry.at }));
+          this.lastMemorySeen = response.call.lastMemoryUpdate && response.call.lastMemoryUpdate.id || null;
+          this.lastUserSpeechAt = Number(response.call.lastUserSpeechAt) || Number(response.call.startedAt) || Date.now();
+          this.emit(); this.chime(); this.startMemoryPoll(); await this.afterCallConnected();
+          if (!this.destroyed && !this.ended && this.call) this.scheduleSilenceTimers({ freshStart: true });
+          return true;
         } catch (error) {
           if (this.destroyed) return false;
           if (this.startCancelled) { this.call = null; this.phase = 'idle'; this.status = ''; this.error = ''; this.emit(); return false; }
@@ -194,11 +307,17 @@ window.__ModuleLoader__.load({
         if (!this.starting && this.phase !== 'connecting') return;
         this.startCancelled = true; const controller = this.startController; try { if (controller) controller.abort(); } catch {}
         await new Promise(resolve => setTimeout(resolve, 320));
-        // The fetch may abort on this device while the host finishes accepting the call. Reconcile via host state.
         for (let i = 0; i < 4; i++) { try { const state = await api('state', {}); if (state && state.activeCall) { try { await api('call.end', { callId: state.activeCall.id }); } catch {} break; } } catch {} if (i < 3) await new Promise(resolve => setTimeout(resolve, 220)); }
-        this.call = null; this.phase = 'idle'; this.status = ''; this.error = ''; this.processing = false; this.emit();
+        this.call = null; this.phase = 'idle'; this.status = ''; this.error = ''; this.processing = false; this.clearSilenceTimers(); this.emit();
       }
-      async attach(call) { if (!call) return; this.resetTurnState(); this.call = call; this.captions = (call.transcript || []).slice(-40); this.lastMemorySeen = call.lastMemoryUpdate && call.lastMemoryUpdate.id || null; this.phase = 'idle'; this.status = ''; this.ensurePlayCtx(); this.emit(); this.startMemoryPoll(); await this.afterCallConnected(); }
+      async attach(call) {
+        if (!call) return; this.resetTurnState(); this.call = call;
+        this.captions = (call.transcript || []).slice(-40).map((entry, index) => ({ id: 'h' + index + '-' + (entry.at || ''), role: entry.role, text: entry.text, at: entry.at }));
+        this.lastMemorySeen = call.lastMemoryUpdate && call.lastMemoryUpdate.id || null;
+        this.lastUserSpeechAt = Number(call.lastUserSpeechAt) || Number(call.startedAt) || Date.now();
+        this.phase = 'idle'; this.status = ''; this.ensurePlayCtx(); this.emit(); this.startMemoryPoll(); await this.afterCallConnected();
+        if (!this.destroyed && !this.ended && this.call) this.scheduleSilenceTimers({ freshStart: false, attach: true });
+      }
       async afterCallConnected() {
         if (!this.call || this.ended) return;
         if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网 HTTP 页面不能直接开麦，请点“录音并发送”用手机录音器说一句。'; this.emit(); return; }
@@ -210,7 +329,7 @@ window.__ModuleLoader__.load({
         if (this.micStream) return;
         try { this.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
         catch (error) { let message = '没有拿到麦克风权限，请在浏览器或系统设置里允许使用麦克风后重试。'; if (error && error.name === 'NotFoundError') message = '没有找到可用的麦克风。'; else if (error && error.name === 'NotReadableError') message = '麦克风正被其他程序占用，或者暂时无法读取。'; else if (error && error.name === 'SecurityError') message = '当前页面不允许使用麦克风。'; this.error = message; throw new Error(message); }
-        const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { const message = '当前浏览器不支持实时麦克风处理，请用文字输入。'; this.error = message; throw new Error(message); }
+        const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { const message = '当前浏览器不支持实时麦克风处理，请改用支持开麦的页面。'; this.error = message; throw new Error(message); }
         this.micCtx = new AC(); try { await this.micCtx.resume(); } catch {}
         this.micSource = this.micCtx.createMediaStreamSource(this.micStream); this.micAnalyser = this.micCtx.createAnalyser(); this.micAnalyser.fftSize = 1024; this.micAnalyser.smoothingTimeConstant = 0.2; this.micSource.connect(this.micAnalyser);
       }
@@ -225,11 +344,11 @@ window.__ModuleLoader__.load({
         };
         this.mediaRecorder = mr; mr.start(); return mr;
       }
-      failMic(error) { const message = error && error.message || String(error); this.error = message; this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } this.phase = 'idle'; this.status = '可以点“文字”输入，或检查麦克风权限'; this.emit(); }
+      failMic(error) { const message = error && error.message || String(error); this.error = message; this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } this.phase = 'idle'; this.status = '检查麦克风权限后可以再试'; this.emit(); }
       async startAuto() {
-        if (this.processing || this.ended || !this.call || this.lanFallback || this.preferredMode !== 'auto' || this.muted) return;
-        try { await this.ensureMic(); } catch (error) { this.phase = 'idle'; this.status = '点“文字”也可以继续'; this.emit(); return; }
-        if (this.processing || this.ended || !this.call || this.preferredMode !== 'auto' || this.muted) return;
+        if (this.processing || this.nudgeBusy || this.ended || !this.call || this.lanFallback || this.preferredMode !== 'auto' || this.muted) return;
+        try { await this.ensureMic(); } catch (error) { this.phase = 'idle'; this.status = '检查麦克风权限后可以再试'; this.emit(); return; }
+        if (this.processing || this.nudgeBusy || this.ended || !this.call || this.preferredMode !== 'auto' || this.muted) return;
         try { this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } this.autoActive = true; this.startAutoSegment(); this.phase = 'listening'; this.status = '我在听…'; this.error = ''; this.emit(); this.scheduleVad(); }
         catch (error) { this.failMic(error); }
       }
@@ -256,7 +375,7 @@ window.__ModuleLoader__.load({
       }
       finishAutoSegment(purpose) {
         if (!this.autoActive) return; this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; }
-        const mr = this.mediaRecorder; this.mediaRecorder = null; this.phase = 'transcribing'; this.status = '正在把你说的变成文字…'; this.error = ''; this.emit();
+        const mr = this.mediaRecorder; this.mediaRecorder = null; this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit();
         if (!mr) { this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); return; } mr.__wvcPurpose = purpose; try { if (mr.state !== 'inactive') mr.stop(); else this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); } catch { this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); }
       }
       stopMicWork() {
@@ -264,82 +383,215 @@ window.__ModuleLoader__.load({
         if (mr) { mr.__wvcPurpose = 'abort'; try { if (mr.state !== 'inactive') mr.stop(); } catch {} }
       }
       async startTap() {
-        if (this.processing || this.ended || !this.call || this.lanFallback || this.muted || this.preferredMode !== 'tap') return;
-        try { await this.ensureMic(); } catch { this.phase = 'idle'; this.status = '点“文字”也可以继续'; this.emit(); return; }
-        if (this.processing || this.ended || !this.call || this.preferredMode !== 'tap' || this.muted) return;
+        if (this.processing || this.nudgeBusy || this.ended || !this.call || this.lanFallback || this.muted || this.preferredMode !== 'tap') return;
+        try { await this.ensureMic(); } catch { this.phase = 'idle'; this.status = '检查麦克风权限后可以再试'; this.emit(); return; }
+        if (this.processing || this.nudgeBusy || this.ended || !this.call || this.preferredMode !== 'tap' || this.muted) return;
         try { this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } this.createRecorder('tap'); this.phase = 'recording'; this.status = '正在听，再点一下结束'; this.error = ''; this.emit(); } catch (error) { this.failMic(error); }
       }
-      stopTap() { const mr = this.mediaRecorder; if (!mr || mr.__wvcPurpose !== 'tap') return; this.mediaRecorder = null; mr.__wvcPurpose = 'tap'; this.phase = 'transcribing'; this.status = '正在把你说的变成文字…'; this.error = ''; this.emit(); try { if (mr.state !== 'inactive') mr.stop(); else this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); } catch (error) { this.error = error && error.message || String(error); this.processing = false; this.phase = 'idle'; this.emit(); } }
+      stopTap() { const mr = this.mediaRecorder; if (!mr || mr.__wvcPurpose !== 'tap') return; this.mediaRecorder = null; mr.__wvcPurpose = 'tap'; this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit(); try { if (mr.state !== 'inactive') mr.stop(); else this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); } catch (error) { this.error = error && error.message || String(error); this.processing = false; this.phase = 'idle'; this.emit(); } }
       async processRecorderBlob(blob) {
-        if (this.destroyed || this.ended || !this.call || this.processing) return; this.processing = true; this.stopMicWork(); this.phase = 'transcribing'; this.status = '正在把你说的变成文字…'; this.error = ''; this.emit();
+        if (this.destroyed || this.ended || !this.call || this.processing) return; this.processing = true; this.stopMicWork(); this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit();
         try {
           if (!blob || blob.size < 600) throw new Error('录音太短了，没听清。');
           const pcm = await blobToPcm16(blob, 16000); if (pcm.length > 110 * 16000) throw new Error('录音太长，请控制在一分半钟以内。'); if (pcm.length < 2400) throw new Error('录音太短了，没听清。');
           if (this.destroyed || this.ended || !this.call) return;
           const result = await api('call.transcribe', { callId: this.call.id, audioBase64: pcm16ToBase64(pcm), sampleRate: 16000 });
           if (this.destroyed || this.ended || !this.call) return;
-          if (!result.text) { this.processing = false; this.status = '没听清，请再说一次。'; this.emit(); await this.afterTurnReady(); return; }
-          this.status = '已听到：' + result.text; this.emit(); await this.runTurn(result.text);
+          if (!result.text) { this.processing = false; this.error = '没听清，请再说一次。'; this.emit(); await this.afterTurnReady(); return; }
+          await this.runTurn(result.text);
         } catch (error) { if (this.destroyed) return; this.processing = false; this.error = error && error.message || String(error); this.emit(); await this.afterTurnReady(); }
       }
-      async sendText(text) { const value = String(text || '').trim(); if (!value || !this.call || this.processing || this.ended || this.destroyed) return false; this.processing = true; this.stopMicWork(); this.error = ''; await this.runTurn(value); return true; }
+      async sendText(text) {
+        const value = String(text || '').trim(); if (!value || !this.call || this.processing || this.ended || this.destroyed) return false;
+        this.stopMicWork(); await this.runTurn(value); return true;
+      }
       async runTurn(text) {
-        this.phase = 'thinking'; this.status = '我在想怎么回答…'; this.error = ''; this.emit();
+        this.processing = true; this.error = ''; this.noteUserSpeech();
+        this.pushCaption('user', text, { animate: true });
+        this.phase = 'thinking'; this.status = ''; this.emit();
+        let assistantEntry = null;
         try {
           if (!this.call) throw new Error('通话已经结束，请重新拨打。');
-          const result = await api('call.turn', { callId: this.call.id, text }); if (this.destroyed || this.ended || !this.call || !result) return;
-          this.captions.push({ role: 'user', text: result.userText, at: Date.now() }, { role: 'assistant', text: result.assistantText, at: Date.now() }); this.captions = this.captions.slice(-40); this.emit();
-          await this.speakSegments(result.segments || [], result.callId);
-        } catch (error) { if (!this.destroyed) { this.error = error && error.message || String(error); this.emit(); } }
-        finally { if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
+          const result = await api('call.turn', { callId: this.call.id, text });
+          if (this.destroyed || this.ended || !this.call || !result) return;
+          assistantEntry = this.pushCaption('assistant', result.assistantText || '', { animate: true, visibleChars: 0 });
+          this.emit();
+          await this.speakSegments(result.segments || [], result.callId, { entry: assistantEntry, stage: result.stage, text: result.assistantText || '' });
+        } catch (error) {
+          if (!this.destroyed) {
+            if (assistantEntry && assistantEntry.visibleChars === 0) assistantEntry.visibleChars = assistantEntry.text.length;
+            this.error = error && error.message || String(error); this.emit();
+          }
+        } finally { if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
         if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网模式下，点“录音并发送”继续说。'; this.emit(); return; }
         if (this.preferredMode === 'auto' && !this.muted) { await this.startAuto(); }
-        else { this.phase = 'idle'; this.status = this.muted ? '已静音，取消静音后可以继续说话。' : '点一下说话'; this.emit(); }
+        else { this.phase = 'idle'; this.status = this.muted ? '已静音' : '点一下说话'; this.emit(); }
       }
-      async speakSegments(segments, callId) {
-        const ctx = this.ensurePlayCtx(); if (!ctx) { this.error = '当前环境不能播放音频。'; this.emit(); return; } try { await ctx.resume(); } catch {}
-        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.04;
-        this.phase = 'speaking'; this.status = '正在说话…'; this.emit();
+      stopReveal(full = false) {
+        const rev = this.reveal;
+        if (this.revealTimer) { try { clearInterval(this.revealTimer); } catch {} this.revealTimer = null; }
+        if (rev) {
+          const entry = this.captions.find(item => item.id === rev.entryId);
+          if (entry) {
+            if (full) entry.visibleChars = entry.text.length;
+            else if (this.playCtx) { const chars = this.revealVisibleChars(this.playCtx.currentTime); if (chars > (entry.visibleChars || 0)) entry.visibleChars = chars; }
+          }
+        }
+        this.reveal = null;
+      }
+      revealVisibleChars(now) {
+        const rev = this.reveal; if (!rev) return 0;
+        let visible = 0;
+        for (const cue of rev.cues) {
+          if (now <= cue.startAt) break;
+          const frac = Math.max(0, Math.min(1, (now - cue.startAt) / cue.duration));
+          const pos = frac >= 1 ? cue.end : cue.start + Math.floor((cue.end - cue.start) * frac);
+          if (pos > visible) visible = pos;
+        }
+        return Math.min(rev.text.length, visible);
+      }
+      ensureRevealTimer() {
+        if (this.revealTimer || !this.reveal) return;
+        this.revealTimer = setInterval(() => {
+          const rev = this.reveal; if (!rev || !this.playCtx) return;
+          const entry = this.captions.find(item => item.id === rev.entryId); if (!entry) return;
+          const chars = this.revealVisibleChars(this.playCtx.currentTime);
+          if (chars > (entry.visibleChars || 0)) { entry.visibleChars = chars; this.emit(); }
+        }, 55);
+        if (this.revealTimer && typeof this.revealTimer.unref === 'function') this.revealTimer.unref();
+      }
+      finishReveal() { this.stopReveal(true); this.emit(); }
+      stopPlayback() {
+        this.stopReveal(false);
+        this.playbackGen++; const sources = this.playbackSources; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.activeSources = 0; this.mouthEnv = 0;
+        for (const source of sources) { try { source.stop(); } catch {} }
+      }
+      async speakSegments(segments, callId, options = {}) {
+        const ctx = this.ensurePlayCtx(); if (!ctx) { this.error = '当前环境不能播放音频。'; this.emit(); return; }
+        try { await ctx.resume(); } catch {}
+        this.stopPlayback();
+        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.04; this.activeSources = 0;
+        this.phase = 'speaking'; this.status = '正在说话…';
+        if (options.stage) this.stage = Object.assign({}, options.stage, { at: Date.now() });
+        const entry = options.entry || null;
+        if (entry) { if (!entry.text && options.text) entry.text = String(options.text); entry.visibleChars = 0; }
+        this.reveal = entry ? { entryId: entry.id, text: entry.text || '', cues: [], searchFrom: 0 } : null;
+        this.emit();
         try {
-          for (const segment of (segments || [])) { if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return; const response = await api('call.speak', { callId: callId || this.call.id, text: segment }); if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return; this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000); }
+          for (const segment of (segments || [])) {
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+            const response = await api('call.speak', { callId: callId || this.call.id, text: segment });
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+            const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
+            const reveal = this.reveal;
+            if (reveal) {
+              let start = reveal.text.indexOf(segment, reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
+              const end = Math.min(reveal.text.length, start + String(segment).length);
+              reveal.cues.push({ start, end, startAt: info.startAt, duration: Math.max(0.08, info.duration) });
+              reveal.searchFrom = end; this.ensureRevealTimer();
+            }
+          }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
-        } catch (error) { if (!this.destroyed && gen === this.playbackGen) { this.error = error && error.message || String(error); this.emit(); } }
+          if (gen === this.playbackGen) this.finishReveal();
+        } catch (error) {
+          if (!this.destroyed && gen === this.playbackGen) { this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
+        }
       }
       enqueuePcm(ctx, audioBase64, sampleRate) {
         const binary = atob(audioBase64); const bytes = new Uint8Array(binary.length); for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         const frames = Math.floor(bytes.length / 2); const buffer = ctx.createBuffer(1, frames, sampleRate); const channel = buffer.getChannelData(0); const view = new DataView(bytes.buffer);
         for (let i = 0; i < frames; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
-        const source = ctx.createBufferSource(); source.buffer = buffer; source.connect(ctx.destination); const startAt = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration;
-        this.playbackSources.push(source); this.playbackPromises.push(new Promise(resolve => { source.onended = () => resolve(); }));
+        const source = ctx.createBufferSource(); source.buffer = buffer;
+        try { if (this.playAnalyser) source.connect(this.playAnalyser); else source.connect(ctx.destination); } catch { try { source.connect(ctx.destination); } catch {} }
+        const startAt = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration;
+        const gen = this.playbackGen; source.__wvcGen = gen; this.activeSources++;
+        let settled = false;
+        const promise = new Promise(resolve => { source.onended = () => { if (!settled) { settled = true; if (source.__wvcGen === this.playbackGen && this.activeSources > 0) this.activeSources--; } resolve(); }; });
+        this.playbackSources.push(source); this.playbackPromises.push(promise);
+        return { startAt, duration: buffer.duration };
       }
-      stopPlayback() { this.playbackGen++; const sources = this.playbackSources; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; for (const source of sources) { try { source.stop(); } catch {} } }
-      interrupt() { if (!this.call || this.ended) return; if (this.phase === 'speaking') { this.stopPlayback(); this.phase = 'listening'; this.status = '你打断了我，我在听。'; this.emit(); } }
+      interrupt() {
+        if (!this.call || this.ended) return;
+        if (this.phase === 'speaking') { this.stopPlayback(); this.phase = 'listening'; this.status = '你打断了我，我在听。'; this.emit(); }
+      }
       togglePreferredMode() {
         if (this.lanFallback) { this.error = '局域网 HTTP 下只能用系统录音器；公网 HTTPS 或电脑本机可直接实时开麦。'; this.emit(); return; }
         const next = this.preferredMode === 'auto' ? 'tap' : 'auto'; this.preferredMode = next; this.stopMicWork(); this.error = ''; if (this.call && !this.ended && !this.processing) this.afterTurnReady(); this.emit();
         api('settings.save', { callMode: next }).catch(() => {});
       }
       toggleMute() { this.muted = !this.muted; this.error = ''; if (this.muted) { this.stopMicWork(); if (this.call && !this.ended) { this.phase = 'idle'; this.status = '已静音'; } this.emit(); } else if (this.call && !this.ended && !this.processing) { this.afterTurnReady(); } }
-      startMemoryPoll() { clearInterval(this.memoryTimer); this.memoryTimer = setInterval(async () => { if (this.destroyed || this.ended || !this.call) return; try { const state = await api('state', {}); if (this.destroyed || this.ended || !this.call) return; if (!state.activeCall || state.activeCall.id !== this.call.id) { this.markEndedFromHost(state); return; } const update = state.activeCall.lastMemoryUpdate; if (update && update.id && update.id !== this.lastMemorySeen) { this.lastMemorySeen = update.id; if (update.added && update.added.length > 0) { this.memoryNotice = { id: update.id, added: update.added, at: update.at }; this.emit(); clearTimeout(this.noticeTimer); this.noticeTimer = setTimeout(() => { if (this.memoryNotice && this.memoryNotice.id === update.id) { this.memoryNotice = null; this.emit(); } }, 7000); } } if (state.activeCall.transcript && state.activeCall.transcript.length > this.captions.length) { this.captions = state.activeCall.transcript.slice(-40); this.emit(); } } catch {} }, 1100); }
+      startMemoryPoll() {
+        clearInterval(this.memoryTimer);
+        this.memoryTimer = setInterval(async () => {
+          if (this.destroyed || this.ended || !this.call) return;
+          try {
+            const state = await api('state', {});
+            if (this.destroyed || this.ended || !this.call) return;
+            if (!state.activeCall || state.activeCall.id !== this.call.id) { this.markEndedFromHost(state); return; }
+            const update = state.activeCall.lastMemoryUpdate;
+            if (update && update.id && update.id !== this.lastMemorySeen) {
+              this.lastMemorySeen = update.id;
+              if (update.added && update.added.length > 0) { this.memoryNotice = { id: update.id, added: update.added, at: update.at }; this.emit(); clearTimeout(this.noticeTimer); this.noticeTimer = setTimeout(() => { if (this.memoryNotice && this.memoryNotice.id === update.id) { this.memoryNotice = null; this.emit(); } }, 7000); }
+            }
+          } catch {}
+        }, 1100);
+      }
       markEndedFromHost(state) {
-        if (this.ended) return; this.ended = true; this.processing = false; this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.phase = 'ended'; this.status = '通话已结束';
-        try { const recent = state && state.recentCalls && state.recentCalls.find(item => item.id === this.call.id); if (recent && this.call) this.call = Object.assign({}, this.call, { status: 'ended', endedAt: recent.endedAt, durationMs: recent.durationMs }); } catch {} this.emit();
+        if (this.ended) return;
+        this.ended = true; this.processing = false; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.phase = 'ended'; this.status = '通话已结束';
+        try { const recent = state && state.recentCalls && state.recentCalls.find(item => item.id === this.call.id); if (recent && this.call) this.call = Object.assign({}, this.call, { status: 'ended', endedAt: recent.endedAt, durationMs: recent.durationMs }); } catch {}
+        this.emit();
+      }
+      isMidReplyActive() {
+        if (this.phase !== 'speaking') return false;
+        if (this.processing) return true;
+        if (this.activeSources > 0) return true;
+        if (this.playCtx && (this.nextPlayAt || 0) > this.playCtx.currentTime + 0.02) return true;
+        return false;
       }
       async end() {
-        if (this.ended || !this.call || this.phase === 'ending') return; const callId = this.call.id; this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.emit();
-        try { const result = await api('call.end', { callId }); const endedAt = result.call && result.call.endedAt || Date.now(); const durationMs = result.call && result.call.durationMs != null ? result.call.durationMs : Math.max(0, endedAt - this.call.startedAt); this.call = Object.assign({}, this.call, { status: 'ended', endedAt, durationMs }); this.phase = 'ended'; this.status = '已挂断'; }
-        catch (error) { this.phase = 'ended'; this.status = '已挂断'; this.error = error && error.message || String(error); }
-        this.processing = false; this.emit();
+        if (this.ended || !this.call || this.phase === 'ending') return;
+        const callId = this.call.id; const midReply = this.isMidReplyActive();
+        this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
+        try {
+          const result = await api('call.end', { callId, midReply });
+          const endedAt = result.call && result.call.endedAt || Date.now();
+          const durationMs = result.call && result.call.durationMs != null ? result.call.durationMs : Math.max(0, endedAt - this.call.startedAt);
+          this.call = Object.assign({}, this.call, { status: 'ended', endedAt, durationMs }); this.phase = 'ended'; this.status = '已挂断';
+        } catch (error) { this.phase = 'ended'; this.status = '已挂断'; this.error = error && error.message || String(error); }
+        this.emit();
+      }
+      readMouthOpen(dt) {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        const elapsed = dt && dt > 0 ? Math.min(0.12, dt) : Math.min(0.12, Math.max(0.001, (now - (this.lastMouthAt || now)) / 1000 || 0.016)); this.lastMouthAt = now;
+        let target = 0;
+        const ctx = this.playCtx; const analyser = this.playAnalyser;
+        if (this.phase === 'speaking' && this.activeSources > 0 && ctx && ctx.state === 'running' && analyser && typeof analyser.getFloatTimeDomainData === 'function') {
+          try {
+            const size = Number(analyser.fftSize) || 512; if (!this.mouthSamples || this.mouthSamples.length !== size) this.mouthSamples = new Float32Array(size);
+            analyser.getFloatTimeDomainData(this.mouthSamples);
+            let sum = 0; for (let i = 0; i < this.mouthSamples.length; i++) sum += this.mouthSamples[i] * this.mouthSamples[i]; const rms = Math.sqrt(sum / this.mouthSamples.length);
+            this.mouthPeak = Math.max(0.06, rms, this.mouthPeak * Math.pow(0.5, elapsed / 6));
+            const normalized = Math.max(0, Math.min(1, (rms - 0.006) / Math.max(0.06, this.mouthPeak * 0.8)));
+            target = Math.pow(normalized, 0.65);
+          } catch { target = 0; }
+        } else { this.mouthPeak = 0.08; }
+        const tau = target > this.mouthEnv ? 0.045 : 0.11; const alpha = 1 - Math.exp(-elapsed / tau);
+        this.mouthEnv += (target - this.mouthEnv) * alpha;
+        if (target === 0 && this.mouthEnv < 0.004) this.mouthEnv = 0;
+        return Math.max(0, Math.min(1, this.mouthEnv));
       }
       destroy() {
-        this.destroyed = true; this.startCancelled = true; try { if (this.startController) this.startController.abort(); } catch {} clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback();
+        this.destroyed = true; this.startCancelled = true; try { if (this.startController) this.startController.abort(); } catch {}
+        clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null;
+        this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); this.stopReveal(true);
         try { if (this.micStream) this.micStream.getTracks().forEach(track => track.stop()); } catch {}
         try { if (this.micCtx && this.micCtx.state !== 'closed') this.micCtx.close(); } catch {}
         try { if (this.playCtx && this.playCtx.state !== 'closed') this.playCtx.close(); } catch {}
-        this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.playCtx = null;
+        this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.playCtx = null; this.playAnalyser = null;
       }
     }
 
@@ -557,7 +809,62 @@ window.__ModuleLoader__.load({
       ".wvc-phone button:focus-visible,.wvc-phone input:focus-visible,.wvc-phone select:focus-visible{outline:2px solid #a9c8ff;outline-offset:3px}",
       ".wvc-phone::-webkit-scrollbar{display:none}",
       "@media(max-width:620px){.wvc-close-btn{width:44px;height:44px}.wvc-keyboard input,.wvc-keyboard button{height:44px}}",
-      "@media(max-width:720px){.wvc-refresh-time{white-space:normal}.wvc-deploy{padding:14px}.wvc-deploy-head{align-items:stretch}}"
+      "@media(max-width:720px){.wvc-refresh-time{white-space:normal}.wvc-deploy{padding:14px}.wvc-deploy-head{align-items:stretch}}",
+      ".wvc-phone--call{overflow:hidden}",
+      ".wvc-close-btn--floating{position:absolute;top:calc(16px + env(safe-area-inset-top,0px));right:18px;z-index:4}",
+      ".wvc-call-surface{position:relative;z-index:2;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;padding:calc(14px + env(safe-area-inset-top,0px)) 20px calc(16px + env(safe-area-inset-bottom,0px));opacity:0;transform:translateY(10px);transition:opacity .55s ease, transform .55s cubic-bezier(.2,.75,.2,1);pointer-events:none}",
+      ".wvc-call-surface--visible{opacity:1;transform:none;pointer-events:auto}",
+      ".wvc-call-surface--leaving{opacity:0;transform:translateY(8px) scale(.985);pointer-events:none}",
+      ".wvc-call-top{flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
+      ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(244,249,255,.82)}",
+      ".wvc-stage{position:relative;flex:1 1 auto;min-height:150px;border-radius:28px;overflow:hidden;background:radial-gradient(85% 70% at 50% 45%,rgba(48,96,190,.28),rgba(8,16,32,0) 70%)}",
+      ".wvc-live2d-stage{position:absolute;inset:0;width:100%;height:100%}",
+      ".wvc-stage-fallback{position:absolute;inset:0;margin:auto;max-width:min(88%,392px);max-height:100%;width:auto;height:auto;object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 26px 42px rgba(0,0,0,.38));transition:opacity .45s ease}",
+      ".wvc-stage-fallback--hidden{opacity:0}",
+      ".wvc-live2d-host{position:absolute;inset:0;z-index:2;opacity:0;transition:opacity .5s ease}",
+      ".wvc-live2d-host--live{opacity:1}",
+      ".wvc-live2d-canvas{display:block;width:100%;height:100%}",
+      ".wvc-stage-empty{position:absolute;inset:0;z-index:0;background:radial-gradient(46% 38% at 50% 46%,rgba(95,151,255,.28),transparent 72%);filter:blur(2px)}",
+      ".wvc-stage-loading{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:rgba(6,12,24,.35)}",
+      ".wvc-stage-loading .wvc-spinner{width:15px;height:15px;border-width:1.5px}",
+      ".wvc-call-captions{position:relative;z-index:3;flex:0 0 auto;height:clamp(88px,21vh,156px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:8px 2px 4px;padding:6px 2px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%)}",
+      ".wvc-call-captions::-webkit-scrollbar{display:none}",
+      ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto}",
+      ".wvc-call-bubble--user{align-self:flex-end;background:linear-gradient(135deg,rgba(75,134,255,.97),rgba(39,93,214,.97));color:#fff;border-bottom-right-radius:5px}",
+      ".wvc-call-bubble--assistant{align-self:flex-start;background:rgba(255,255,255,.075);border:1px solid rgba(255,255,255,.07);color:rgba(244,248,255,.95);border-bottom-left-radius:5px}",
+      ".wvc-call-bubble--enter{animation:wvc-call-in .3s ease both}",
+      ".wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-send .46s cubic-bezier(.2,.75,.2,1) both}",
+      "@keyframes wvc-call-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}",
+      "@keyframes wvc-call-send{0%{opacity:0;transform:translateY(26px) scale(.94)}65%{opacity:1;transform:translateY(-2px) scale(1.01)}100%{opacity:1;transform:none}}",
+      ".wvc-call-controls{flex:0 0 auto;padding-top:2px}",
+      ".wvc-controls-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:start;justify-items:center;gap:8px}",
+      ".wvc-control-slot{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:0}",
+      ".wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:12px}",
+      ".wvc-control-label{font-size:11px;line-height:1.25;color:rgba(222,235,255,.58);white-space:nowrap}",
+      ".wvc-mode-btn{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;border:1px solid rgba(255,255,255,.11);background:rgba(255,255,255,.075);color:#eaf2ff;cursor:pointer;transition:transform .13s ease,background .16s ease}",
+      ".wvc-mode-btn:hover{background:rgba(255,255,255,.14)}",
+      ".wvc-mode-btn:active{transform:scale(.95)}",
+      ".wvc-mode-btn:disabled{opacity:.4;cursor:default}",
+      ".wvc-mode-btn svg{width:21px;height:21px;display:block}",
+      ".wvc-call-controls .wvc-primary{width:82px;height:82px;box-shadow:0 14px 36px rgba(18,61,164,.35),inset 0 1px 0 rgba(255,255,255,.18)}",
+      ".wvc-call-controls .wvc-primary--alive{background:rgba(86,140,255,.2)}",
+      ".wvc-call-controls .wvc-primary--interrupt{border-color:rgba(255,143,123,.27);background:rgba(255,111,88,.19);color:#ffd2c9}",
+      ".wvc-call-controls .wvc-hang-btn{width:62px;height:62px}",
+      ".wvc-call-controls .wvc-hang-btn svg{width:27px;height:27px}",
+      ".wvc-error--inline{flex:0 0 auto;margin:0 2px 6px;padding:7px 10px;border-radius:10px;font-size:11px;line-height:1.5}",
+      ".wvc-connecting-view{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;color:rgba(228,238,255,.8);font-size:13px;letter-spacing:.02em}",
+      ".wvc-connecting-ring{position:relative;display:grid;place-items:center;width:68px;height:68px;border-radius:50%;border:1px solid rgba(167,201,255,.25)}",
+      ".wvc-connecting-ring::after{content:\"\";position:absolute;inset:-11px;border-radius:50%;border:1px solid rgba(119,169,255,.22);animation:wvc-connect 1.9s ease-out infinite}",
+      "@keyframes wvc-connect{0%{transform:scale(.84);opacity:.85}100%{transform:scale(1.36);opacity:0}}",
+      ".wvc-fail{position:absolute;inset:0;z-index:3;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:32px;text-align:center}",
+      ".wvc-fail-title{font-size:17px;font-weight:650;color:#f6f9ff}",
+      ".wvc-fail-text{font-size:13px;line-height:1.7;color:rgba(231,240,255,.7);max-width:300px;white-space:pre-line}",
+      ".wvc-fail-actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}",
+      ".wvc-fail .wvc-btn{min-height:40px}",
+      ".wvc-portal--leaving{background:rgba(1,4,10,0);transition:background .5s ease}",
+      "@media(max-width:620px){.wvc-call-surface{padding-left:16px;padding-right:16px}.wvc-call-captions{height:clamp(86px,20vh,146px)}.wvc-call-controls .wvc-primary{width:84px;height:84px}}",
+      "@media(max-height:650px){.wvc-call-top .wvc-timer{font-size:22px}.wvc-call-captions{height:84px;margin-top:4px;margin-bottom:2px}.wvc-stage{min-height:120px}.wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:8px}.wvc-call-controls .wvc-primary{width:74px;height:74px}}",
+      "@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter{animation:none}.wvc-connecting-ring::after{animation:none}.wvc-call-surface{transition:none}}"
     ].join('\n');
 
     function iconBase(size, children, stroke) {
@@ -569,29 +876,9 @@ window.__ModuleLoader__.load({
     function HangupIcon(size) { return iconBase(size, [h('path', { key: 'p', d: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.37 1.9.73 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.36 1.85.61 2.81.73A2 2 0 0 1 22 16.92z', transform: 'rotate(135 12 12)' })]); }
     function MicIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z' }), h('path', { key: 'b', d: 'M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8' })]); }
     function WaveIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4' })]); }
-    function KeyboardIcon(size) { return iconBase(size, [h('rect', { key: 'r', x: 2, y: 5, width: 20, height: 14, rx: 2 }), h('path', { key: 'k', d: 'M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M9 16h6' })]); }
-    function MuteIcon(size) { return iconBase(size, [h('path', { key: 's', d: 'M11 5 6 9H2v6h4l5 4V5z' }), h('path', { key: 'a', d: 'M22 9l-6 6M16 9l6 6' })]); }
-    function VolumeIcon(size) { return iconBase(size, [h('path', { key: 's', d: 'M11 5 6 9H2v6h4l5 4V5z' }), h('path', { key: 'a', d: 'M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13' })]); }
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
     function StopIcon(size) { return h('svg', { viewBox: '0 0 24 24', width: size || 28, height: size || 28, 'aria-hidden': true }, h('rect', { x: 7, y: 7, width: 10, height: 10, rx: 2.5, fill: 'currentColor' })); }
-    function WhaleMark() {
-      return h('svg', { viewBox: '0 0 36 36', 'aria-hidden': true }
-        , h('defs', { key: 'd' }, h('linearGradient', { id: 'wvc-call-whale-gradient', x1: 7, y1: 8, x2: 29, y2: 28, gradientUnits: 'userSpaceOnUse' }, h('stop', { offset: 0, stopColor: '#eef5ff' }), h('stop', { offset: 1, stopColor: '#b9e8ff' })))
-        , h('path', { key: 'b', fill: 'url(#wvc-call-whale-gradient)', d: 'M4.5 21.1c0-5.7 4.1-9.7 10.2-9.7 4.8 0 8.4 1.9 10.9 5.4l4.6-4c.7-.6 1.8-.2 1.8.8v10.1c0 1-.9 1.5-1.8.9l-4.1-2.8c-1.5 5.1-5.8 8.4-11.7 8.4-6 0-9.9-3.7-9.9-9.1z' })
-        , h('circle', { key: 'e', cx: 11.4, cy: 20.2, r: 1.35, fill: '#2758c7' })
-        , h('path', { key: 'm', d: 'M15.9 22.2c1.4 1 3.2 1.2 5 .5', fill: 'none', stroke: '#2758c7', strokeWidth: 1.5, strokeLinecap: 'round' })
-      );
-    }
     function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
-
-    function HeaderCallAction(props) {
-      const sessionId = props && props.sessionId || '';
-      return h('button', { type: 'button', className: 'wvc-header-btn', 'aria-label': '语音通话', title: 'Whale Voice Call · 语音通话', onClick: () => openCall(sessionId) }, PhoneIcon(15), h('span', { className: 'wvc-header-label' }, '通话'));
-    }
-    function SidebarCallAction(props) {
-      const wide = Boolean(props && props.wide);
-      return h('button', { type: 'button', className: 'wvc-side-btn' + (wide ? ' wvc-side-btn--wide' : ''), title: 'Whale Voice Call', 'aria-label': 'Whale Voice Call 语音通话', onClick: () => openCall('') }, PhoneIcon(17), wide ? h('span', null, 'Whale Voice Call') : null);
-    }
 
     const COMPOSER_CALL_CSS = [
       '.wvc-composer-call{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;flex:0 0 auto}',
@@ -606,7 +893,13 @@ window.__ModuleLoader__.load({
         const getSnapshot = useCallback(() => sessions.list.getSnapshot().byId[sessionId] || null, [sessions, sessionId]);
         const summary = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
         const preset = summary && summary.projectionValues && summary.projectionValues.agentPreset;
-        if (!sessionId || preset !== 'whale-voice-call') return null;
+        const isWhale = Boolean(sessionId) && preset === 'whale-voice-call';
+        useEffect(() => {
+          if (!isWhale || typeof document === 'undefined' || !document.documentElement) return undefined;
+          document.documentElement.dataset.wvcWhale = '1';
+          return () => { try { if (document.documentElement && document.documentElement.dataset.wvcWhale === '1') delete document.documentElement.dataset.wvcWhale; } catch {} };
+        }, [isWhale, sessionId]);
+        if (!isWhale) return null;
         return h(React.Fragment, null,
           h('style', null, COMPOSER_CALL_CSS),
           h('button', { type: 'button', className: 'wvc-composer-call', style: { order: 1 }, title: '语音通话', 'aria-label': '语音通话', onClick: () => openCall(sessionId) }, PhoneIcon(18))
@@ -614,142 +907,471 @@ window.__ModuleLoader__.load({
       };
     }
 
+    let live2dLoaderPromise = null;
+    function loadLive2DScript(src, timeoutMs) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script'); let settled = false;
+        const finish = (error) => { if (settled) return; settled = true; clearTimeout(timer); script.onload = null; script.onerror = null; if (error) { try { script.remove(); } catch {} reject(error); } else resolve(); };
+        const timer = setTimeout(() => finish(new Error('Live2D 组件加载超时')), timeoutMs || 45000);
+        script.async = true; script.src = src; script.onload = () => finish(); script.onerror = () => finish(new Error('Live2D 组件加载失败'));
+        (document.head || document.documentElement).appendChild(script);
+      });
+    }
+    function loadLive2DScripts() {
+      if (window.__wvcLive2DVendor && window.Live2DCubismCore) return Promise.resolve(window.__wvcLive2DVendor);
+      if (live2dLoaderPromise) return live2dLoaderPromise;
+      live2dLoaderPromise = (async () => {
+        if (!window.Live2DCubismCore) await loadLive2DScript(assetUrl('live2d/core.js?v=1'));
+        if (!window.__wvcLive2DVendor) await loadLive2DScript(assetUrl('live2d/vendor.js?v=2'));
+        if (!window.Live2DCubismCore) throw new Error('Live2D Core 未就绪');
+        if (!window.__wvcLive2DVendor) throw new Error('Live2D 渲染组件未就绪');
+        return window.__wvcLive2DVendor;
+      })().catch(error => { live2dLoaderPromise = null; throw error; });
+      return live2dLoaderPromise;
+    }
+    async function fetchLive2DJson(url) {
+      const response = await fetch(url, { credentials: 'same-origin' });
+      if (!response.ok) throw new Error('Live2D 资源返回 HTTP ' + response.status);
+      return await response.json();
+    }
+    function rewriteLive2DModel(raw, cap) {
+      const json = JSON.parse(JSON.stringify(raw || {}));
+      const refs = json.FileReferences = json.FileReferences || {};
+      const fileUrl = rel => assetUrl('live2d/file?path=' + encodeURIComponent(String(rel)));
+      if (refs.Moc) refs.Moc = fileUrl(refs.Moc);
+      if (refs.Physics) refs.Physics = fileUrl(refs.Physics);
+      if (refs.DisplayInfo) refs.DisplayInfo = fileUrl(refs.DisplayInfo);
+      if (refs.Pose) refs.Pose = fileUrl(refs.Pose);
+      refs.Textures = (Array.isArray(refs.Textures) ? refs.Textures : []).map(rel => assetUrl('live2d/texture?cap=' + cap + '&file=' + encodeURIComponent(String(rel).split('/').pop())));
+      if (Array.isArray(refs.Expressions)) for (const item of refs.Expressions) if (item && item.File) item.File = fileUrl(item.File);
+      if (refs.Motions && typeof refs.Motions === 'object') for (const group of Object.values(refs.Motions)) if (Array.isArray(group)) for (const item of group) if (item && item.File) item.File = fileUrl(item.File);
+      json.url = assetUrl('live2d/model3');
+      return json;
+    }
+    function isMobileViewport() {
+      try {
+        if (window.matchMedia && window.matchMedia('(max-width: 767px), (pointer: coarse)').matches) return true;
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(String(navigator.userAgent || ''));
+      } catch { return false; }
+    }
+    function canUseLive2D(cap) {
+      if (typeof document === 'undefined' || typeof window === 'undefined') return false;
+      try {
+        const test = document.createElement('canvas'); const gl = test.getContext('webgl2');
+        if (!gl) return false;
+        const max = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 0;
+        try { const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); } catch {}
+        return max >= cap;
+      } catch { return false; }
+    }
+    const LIVE2D_EYE_NAMES = new Set(['dizzy', 'love_eyes', 'squeeze_eyes', 'smug_eyes']);
+    const LIVE2D_RECIPES = {
+      neutral: { low: {}, high: {} },
+      happy: { low: { blush: 0.5, fang: 0.7 }, high: { blush: 0.8, fang: 0.85 } },
+      excited: { low: { blush: 0.6, fang: 0.8 }, high: { love_eyes: 1, blush: 0.7, fang: 0.5 } },
+      shy: { low: { blush: 0.8 }, high: { blush: 1, squeeze_eyes: 1, sweat: 0.6 } },
+      sad: { low: { tears: 0.55 }, high: { tears: 1, squeeze_eyes: 1, black_face: 0.35 } },
+      angry: { low: { black_face: 0.6, squeeze_eyes: 1 }, high: { black_face: 1, squeeze_eyes: 1, fang: 0.4 } },
+      surprised: { low: { fang: 0.6, blush: 0.3 }, high: { squeeze_eyes: 1, sweat: 0.4 } },
+      confused: { low: { dizzy: 0.7 }, high: { dizzy: 1, sweat: 0.5 } },
+      thinking: { low: { loading: 0.75 }, high: { loading: 1 } },
+      playful: { low: { smug_eyes: 1, fang: 0.6 }, high: { smug_eyes: 1, fang: 0.8, blush: 0.4 } },
+    };
+    class Live2DDriver {
+      constructor({ vendor, model, engine, stageAssets }) {
+        this.vendor = vendor; this.model = model; this.engine = engine; this.stageAssets = stageAssets || {};
+        this.im = model.internalModel; this.cm = this.im.coreModel; this.expressions = this.stageAssets.expressions || {}; this.allNames = Object.keys(this.expressions);
+        this.weights = {}; for (const name of this.allNames) this.weights[name] = 0;
+        this.eyeValues = { key3: 0, key4: 0, key5: 0, key6: 0 }; this.movement = { Movement1: 0, Movement2: 0, Movement3: 0 };
+        this.present = new Set();
+        try { const count = this.cm.getParameterCount(); for (let i = 0; i < count; i++) { const id = this.cm.getParameterId(i); const name = id && typeof id.getString === 'function' ? id.getString().s : ''; if (name) this.present.add(name); } } catch {}
+        const idManager = vendor.CubismFramework && typeof vendor.CubismFramework.getIdManager === 'function' ? vendor.CubismFramework.getIdManager() : null;
+        const getHandle = name => { if (!idManager || !this.present.has(name)) return null; try { return idManager.getId(name); } catch { return null; } };
+        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamAngleZ']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
+        this.keyHandles = {}; for (let i = 1; i <= 13; i++) { const handle = getHandle('key' + i); if (handle) this.keyHandles['key' + i] = handle; }
+        this.moveHandles = {}; for (const name of ['Movement1', 'Movement2', 'Movement3']) { const handle = getHandle(name); if (handle) this.moveHandles[name] = handle; }
+        this.emotion = 'neutral'; this.intensity = 0; this.emotionUntil = 0; this.lastStageAt = 0; this.lastSpeakingAt = 0; this.gesture = 'none'; this.gestureUntil = 0; this.gestureCooldownUntil = 0; this.lastGestureAt = 0;
+        this.blinkStart = 0; this.nextBlinkAt = performance.now() + 2400 + Math.random() * 2800; this.blinkOpen = 1; this.writeState = null;
+        this.onBeforeModelUpdate = () => this.writeParameters();
+        this.im.on('beforeModelUpdate', this.onBeforeModelUpdate);
+      }
+      beginStage(stage, now) {
+        const emotion = stage && Object.prototype.hasOwnProperty.call(LIVE2D_RECIPES, stage.emotion) ? stage.emotion : 'neutral';
+        this.emotion = emotion; this.intensity = Math.max(0, Math.min(1, Number(stage && stage.intensity) || 0));
+        this.emotionUntil = now + (this.intensity >= 0.55 ? 4200 : 3200);
+        const desired = stage && stage.gesture;
+        if (desired && desired !== 'none' && this.gesture === 'none' && now >= this.gestureCooldownUntil && now - this.lastGestureAt > 3800) {
+          this.gesture = desired; this.gestureUntil = now + 4200; this.lastGestureAt = now; this.gestureCooldownUntil = now + 7500;
+        }
+      }
+      targetFor() {
+        const recipe = LIVE2D_RECIPES[this.emotion]; if (!recipe || this.intensity <= 0.01) return {};
+        const base = recipe[this.intensity >= 0.55 ? 'high' : 'low'] || {}; const scale = 0.68 + 0.32 * Math.max(0, Math.min(1, this.intensity)); const out = {};
+        for (const name of Object.keys(base)) out[name] = Math.min(1, Number(base[name]) * scale);
+        return out;
+      }
+      update(dtMs) {
+        const dt = Math.max(0.001, Math.min(0.08, (Number(dtMs) || 16.7) / 1000)); const now = performance.now();
+        const phase = this.engine && this.engine.phase; const stage = this.engine && this.engine.stage;
+        if (phase === 'speaking') this.lastSpeakingAt = now;
+        if (stage && Number(stage.at) && Number(stage.at) !== this.lastStageAt) { this.lastStageAt = Number(stage.at); if (phase === 'speaking') this.beginStage(stage, now); }
+        if (this.emotion !== 'neutral' && (now >= this.emotionUntil || (phase !== 'speaking' && now - this.lastSpeakingAt > 1600))) { this.emotion = 'neutral'; this.intensity = 0; }
+        if (this.gesture !== 'none' && (now >= this.gestureUntil || (phase !== 'speaking' && now - this.lastSpeakingAt > 450))) this.gesture = 'none';
+        const targets = this.targetFor(); const alpha = 1 - Math.exp(-dt / 0.22);
+        for (const name of this.allNames) { const current = this.weights[name] || 0; const goal = Number(targets[name]) || 0; this.weights[name] = current + (goal - current) * alpha; if (this.weights[name] < 0.001) this.weights[name] = 0; }
+        let eyeName = null, eyeWeight = 0; for (const name of LIVE2D_EYE_NAMES) { const weight = Number(targets[name]) || 0; if (weight > eyeWeight) { eyeWeight = weight; eyeName = name; } }
+        const eyeGoal = { key3: 0, key4: 0, key5: 0, key6: 0 };
+        if (eyeName) for (const param of this.expressions[eyeName] || []) if (param && Object.prototype.hasOwnProperty.call(eyeGoal, param.Id)) eyeGoal[param.Id] = Math.max(0, Math.min(1, (Number(param.Value) || 0) * eyeWeight));
+        for (const key of Object.keys(eyeGoal)) this.eyeValues[key] += (eyeGoal[key] - this.eyeValues[key]) * alpha;
+        const moveGoal = { Movement1: 0, Movement2: 0, Movement3: 0 };
+        if (this.gesture === 'grass') moveGoal.Movement1 = 1; else if (this.gesture === 'chest_hand') moveGoal.Movement2 = 1; else if (this.gesture === 'finger_up') moveGoal.Movement3 = 1;
+        for (const key of Object.keys(moveGoal)) this.movement[key] += (moveGoal[key] - this.movement[key]) * alpha;
+        const strongEyes = Math.max(this.eyeValues.key3, this.eyeValues.key4, this.eyeValues.key5, this.eyeValues.key6) > 0.08;
+        if (strongEyes) { this.blinkOpen = 1; this.blinkStart = 0; this.nextBlinkAt = now + 1800; }
+        else {
+          if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
+          if (this.blinkStart) {
+            const t = (now - this.blinkStart) / 230;
+            if (t >= 1) { this.blinkStart = 0; this.blinkOpen = 1; this.nextBlinkAt = now + 2600 + Math.random() * 3600; }
+            else this.blinkOpen = t < 0.3 ? 1 - 0.92 * (t / 0.3) : t < 0.45 ? 0.08 : 0.08 + 0.92 * ((t - 0.45) / 0.55);
+          } else this.blinkOpen = 1;
+        }
+        let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
+        const writes = {};
+        for (const name of this.allNames) {
+          if (LIVE2D_EYE_NAMES.has(name)) continue; const weight = this.weights[name]; if (!weight) continue;
+          for (const param of this.expressions[name] || []) { if (!param || !param.Id || Object.prototype.hasOwnProperty.call(eyeGoal, param.Id)) continue; writes[param.Id] = (writes[param.Id] || 0) + (Number(param.Value) || 0) * weight; }
+        }
+        for (const key of Object.keys(eyeGoal)) writes[key] = Math.max(0, Math.min(1, this.eyeValues[key]));
+        for (const key of Object.keys(moveGoal)) writes[key] = Math.max(0, Math.min(1, this.movement[key]));
+        this.writeState = { writes, eyeOpen: this.blinkOpen, mouth, breath: 0.5 + 0.5 * Math.sin((now / 4200) * Math.PI * 2), eyeX: Math.sin(now / 2300) * 0.16 + Math.sin(now / 700) * 0.04, eyeY: Math.sin(now / 3100) * 0.10, sway: Math.sin((now / 4200) * Math.PI * 2) * 0.35, swayZ: Math.sin(now / 5200) * 0.45 };
+      }
+      writeParameters() {
+        const state = this.writeState; if (!state) return; const cm = this.cm;
+        for (const [id, handle] of Object.entries(this.keyHandles)) { try { cm.setParameterValueById(handle, state.writes[id] || 0); } catch {} }
+        for (const [id, handle] of Object.entries(this.moveHandles)) { try { cm.setParameterValueById(handle, state.writes[id] || 0); } catch {} }
+        const set = (name, value) => { const handle = this.paramHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } };
+        set('ParamMouthOpenY', state.mouth); set('ParamEyeLOpen', state.eyeOpen); set('ParamEyeROpen', state.eyeOpen); set('ParamBreath', state.breath); set('ParamEyeBallX', state.eyeX); set('ParamEyeBallY', state.eyeY);
+        try { if (this.paramHandles.ParamBodyAngleX) cm.addParameterValueById(this.paramHandles.ParamBodyAngleX, state.sway); if (this.paramHandles.ParamAngleZ) cm.addParameterValueById(this.paramHandles.ParamAngleZ, state.swayZ); } catch {}
+      }
+      destroy() { try { this.im.off('beforeModelUpdate', this.onBeforeModelUpdate); } catch {} }
+    }
+    function Live2DStage({ engine, settings, live2dInfo }) {
+      const hostRef = useRef(null);
+      const [status, setStatus] = useState('static');
+      const mobile = isMobileViewport();
+      const live2d = settings && settings.live2d || {};
+      const previewAvailable = Boolean(live2dInfo && live2dInfo.available);
+      const previewUrl = previewAvailable ? assetUrl('live2d/preview?v=' + encodeURIComponent(live2dInfo.fingerprint || '1')) : '';
+      const cap = mobile ? 1024 : 2048;
+      const shouldLive = Boolean(engine && live2d.enabled !== false && previewAvailable && (!mobile || live2d.mobileEnabled === true));
+      useEffect(() => {
+        if (!shouldLive) { setStatus('static'); return undefined; }
+        let cancelled = false; let app = null; let model = null; let driver = null; let tickerCallback = null; let resizeObserver = null; let onVisibility = null; let onContextLost = null; let canvas = null;
+        setStatus('loading');
+        function cleanup() {
+          try { if (resizeObserver) resizeObserver.disconnect(); } catch {}
+          try { if (onVisibility) document.removeEventListener('visibilitychange', onVisibility); } catch {}
+          try { if (onContextLost && canvas) canvas.removeEventListener('webglcontextlost', onContextLost); } catch {}
+          try { if (driver) driver.destroy(); } catch {}
+          try { if (app && tickerCallback) app.ticker.remove(tickerCallback); } catch {}
+          try { if (model) { if (typeof model.removeFromParent === 'function') model.removeFromParent(); else if (model.parent) model.parent.removeChild(model); model.destroy({ texture: true, baseTexture: true }); } } catch {}
+          try { if (app) app.destroy(true, { children: true, texture: true, baseTexture: true }); } catch {}
+          try { if (canvas && canvas.parentNode) canvas.parentNode.removeChild(canvas); } catch {}
+          model = null; app = null; driver = null; canvas = null; tickerCallback = null; resizeObserver = null; onVisibility = null; onContextLost = null;
+        }
+        (async () => {
+          try {
+            if (!canUseLive2D(cap)) { if (!cancelled) setStatus('static'); return; }
+            const vendor = await loadLive2DScripts();
+            if (cancelled || !hostRef.current) return;
+            const PIXI = vendor.PIXI; if (!PIXI || !vendor.Live2DModel) throw new Error('Live2D 渲染组件不完整');
+            if (!vendor.__wvcPluginAdded) { PIXI.extensions.add(vendor.Live2DPlugin); vendor.__wvcPluginAdded = true; }
+            if (!vendor.__wvcConfigured) { if (typeof vendor.configureCubismSDK === 'function') vendor.configureCubismSDK({ memorySizeMB: 64 }); vendor.__wvcConfigured = true; }
+            const [raw, assets] = await Promise.all([fetchLive2DJson(assetUrl('live2d/model3')), fetchLive2DJson(assetUrl('live2d/stage'))]);
+            if (cancelled || !hostRef.current) return;
+            const Host = hostRef.current; const rect = Host.getBoundingClientRect(); const width = Math.max(120, Math.round(rect.width || 320)); const height = Math.max(160, Math.round(rect.height || 360));
+            app = new PIXI.Application();
+            await app.init({ preference: 'webgl', width, height, backgroundAlpha: 0, antialias: !mobile, autoDensity: true, resolution: Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2) });
+            if (cancelled) { cleanup(); return; }
+            app.ticker.maxFPS = mobile ? 30 : 60;
+            canvas = app.canvas; canvas.className = 'wvc-live2d-canvas'; Host.appendChild(canvas);
+            model = await vendor.Live2DModel.from(rewriteLive2DModel(raw, cap), { autoUpdate: false, autoHitTest: false, autoFocus: false, idleMotionGroup: '__wvc_no_idle__', motionPreload: 'NONE', anchorMode: 'canvas' });
+            if (cancelled) { cleanup(); return; }
+            const im = model.internalModel; im.lipSync = false; im.eyeBlink = undefined; im.breath = undefined;
+            model.anchor.set(0.5, 0.5); app.stage.addChild(model);
+            const fit = () => {
+              if (!model || !app) return; const w = app.screen.width, h = app.screen.height;
+              const mw = (model.internalModel && Number(model.internalModel.width)) || Number(model.width) || 852; const mh = (model.internalModel && Number(model.internalModel.height)) || Number(model.height) || 852;
+              if (!(w > 0 && h > 0 && mw > 0 && mh > 0)) return;
+              const scale = Math.min(w / mw, h / mh) * 0.98; model.scale.set(scale); model.position.set(w / 2, h / 2);
+            };
+            fit();
+            try {
+              if (typeof ResizeObserver === 'function') {
+                resizeObserver = new ResizeObserver(() => { if (!app || !model) return; const host = hostRef.current; if (!host) return; const r = host.getBoundingClientRect(); if (r.width < 10 || r.height < 10) return; app.renderer.resize(Math.round(r.width), Math.round(r.height)); fit(); });
+                resizeObserver.observe(Host);
+              }
+            } catch {}
+            driver = new Live2DDriver({ vendor, model, engine, stageAssets: assets });
+            tickerCallback = () => { if (!driver || !model || !app) return; driver.update(app.ticker.deltaMS); model.update(app.ticker.deltaMS); };
+            app.ticker.add(tickerCallback, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.HIGH) || 0);
+            onVisibility = () => { if (!app) return; try { if (document.hidden) app.ticker.stop(); else app.ticker.start(); } catch {} };
+            document.addEventListener('visibilitychange', onVisibility);
+            onContextLost = (event) => { try { event.preventDefault(); } catch {} try { if (app) app.ticker.stop(); } catch {} if (!cancelled) setStatus('static'); };
+            canvas.addEventListener('webglcontextlost', onContextLost);
+            if (!cancelled) setStatus('live');
+          } catch (error) {
+            try { console.warn('[whale-voice-call] Live2D unavailable', error && error.message || error); } catch {}
+            if (!cancelled) setStatus('static');
+            try { cleanup(); } catch {}
+          }
+        })();
+        return () => { cancelled = true; cleanup(); };
+      }, [shouldLive, cap, engine]);
+      return h('div', { className: 'wvc-live2d-stage' },
+        previewAvailable ? h('img', { className: 'wvc-stage-fallback' + (status === 'live' ? ' wvc-stage-fallback--hidden' : ''), src: previewUrl, alt: '', 'aria-hidden': true, draggable: false }) : h('div', { className: 'wvc-stage-empty', 'aria-hidden': true }),
+        h('div', { className: 'wvc-live2d-host' + (status === 'live' ? ' wvc-live2d-host--live' : ''), ref: hostRef, 'aria-hidden': true }),
+        status === 'loading' ? h('div', { className: 'wvc-stage-loading', role: 'status', 'aria-label': '角色载入中' }, Spinner()) : null
+      );
+    }
+
     function CallOverlay() {
       const ui = useStore();
-      const [boot, setBoot] = useState(null); const [sessions, setSessions] = useState([]); const [loadError, setLoadError] = useState('');
-      const [snap, setSnap] = useState(EMPTY_SNAPSHOT); const [hasEngine, setHasEngine] = useState(false); const [dialogError, setDialogError] = useState('');
-      const [textOpen, setTextOpen] = useState(false); const [textValue, setTextValue] = useState(''); const [busyAction, setBusyAction] = useState(false); const [nowTick, setNowTick] = useState(Date.now()); const [pickSessionId, setPickSessionId] = useState('');
+      const [boot, setBoot] = useState(null); const [snap, setSnap] = useState(EMPTY_SNAPSHOT); const [hasEngine, setHasEngine] = useState(false);
+      const [loadError, setLoadError] = useState(''); const [dialogError, setDialogError] = useState(''); const [busyAction, setBusyAction] = useState(false);
+      const [nowTick, setNowTick] = useState(Date.now()); const [leaving, setLeaving] = useState(false);
       const engineRef = useRef(null); const fileInputRef = useRef(null); const overlayRef = useRef(null); const captionsRef = useRef(null); const bootRef = useRef(null);
+      const autoStartedRef = useRef(false); const leavingRef = useRef(false); const closedRef = useRef(false); const pinnedRef = useRef(true); const closeTimerRef = useRef(null); const hangupAudioRef = useRef(null);
       bootRef.current = boot;
-      useEffect(() => {
-        if (!ui.open) return undefined; let cancelled = false;
-        setLoadError(''); setDialogError(''); setTextOpen(false); setTextValue(''); setPickSessionId(''); setNowTick(Date.now());
-        api('bootstrap', { includeSessions: false }).then((value) => { if (cancelled) return; setBoot(value); }).catch((error) => { if (!cancelled) setLoadError(error && error.message || String(error)); });
-        api('sessions.list').then((list) => { if (!cancelled) setSessions(sessionListItems(list)); }).catch(() => {});
-        const timer = setTimeout(() => { try { if (overlayRef.current) overlayRef.current.focus(); } catch {} }, 80);
-        return () => { cancelled = true; clearTimeout(timer); };
-      }, [ui.open]);
-      useEffect(() => { if (!ui.open) return undefined; const id = setInterval(() => setNowTick(Date.now()), 500); return () => clearInterval(id); }, [ui.open]);
-      useEffect(() => { return () => { if (engineRef.current) { try { engineRef.current.destroy(); } catch {} engineRef.current = null; } }; }, []);
-      useEffect(() => { const node = captionsRef.current; if (node) node.scrollTop = node.scrollHeight; }, [snap.captions.length, snap.phase, textOpen, ui.open]);
       const snapshot = snap || EMPTY_SNAPSHOT;
+      const enginePresent = Boolean(hasEngine && engineRef.current);
+      const call = snapshot.call || (boot && boot.activeCall) || null;
+      const ended = snapshot.phase === 'ended';
+      const errorText = loadError || dialogError || (enginePresent && !call && snapshot.error) || '';
+      const connecting = !errorText && (!boot || !enginePresent || snapshot.phase === 'connecting');
+      const inlineError = dialogError || (call ? snapshot.error : '') || '';
+      const connected = Boolean(enginePresent && call && !ended && !leaving && snapshot.phase !== 'connecting' && snapshot.phase !== 'ending');
+      const activeCall = Boolean(enginePresent && call && !ended && !leaving);
+      const hideCaptions = Boolean(boot && boot.settings && boot.settings.hideTranscriptInCall);
+      const captions = Array.isArray(snapshot.captions) ? snapshot.captions : [];
+      const visibleCaptions = captions.map(entry => {
+        const full = String(entry.text == null ? '' : entry.text);
+        const count = entry.visibleChars === undefined ? full.length : Math.max(0, Math.min(full.length, Number(entry.visibleChars) || 0));
+        return { id: entry.id || (entry.role + '-' + (entry.at || '') + '-' + full.slice(0, 8)), role: entry.role === 'user' ? 'user' : 'assistant', shown: full.slice(0, count), animate: entry.animate === true, fullLength: full.length };
+      }).filter(entry => entry.shown.length > 0);
+      const lastCaptionLength = visibleCaptions.length ? visibleCaptions[visibleCaptions.length - 1].shown.length : 0;
+      const elapsed = call ? Math.max(0, (ended || call.status === 'ended' ? (call.durationMs != null ? call.durationMs : Math.max(0, (call.endedAt || Date.now()) - call.startedAt)) : nowTick - call.startedAt)) : 0;
+      const timerText = call ? formatClock(elapsed) : '00:00';
+
+      function destroyEngine() {
+        const engine = engineRef.current; if (engine) { try { engine.destroy(); } catch {} engineRef.current = null; }
+        setHasEngine(false);
+      }
+      function closeOverlay() {
+        if (closedRef.current) return;
+        closedRef.current = true;
+        clearTimeout(closeTimerRef.current);
+        try { if (hangupAudioRef.current) hangupAudioRef.current.pause(); } catch {}
+        destroyEngine(); setSnap(EMPTY_SNAPSHOT); setBoot(null); setLoadError(''); setDialogError(''); setBusyAction(false); setLeaving(false); leavingRef.current = false;
+        closeCallStore();
+      }
       function makeEngine() {
         if (engineRef.current) return engineRef.current;
         const preferred = bootRef.current && bootRef.current.settings && bootRef.current.settings.callMode === 'tap' ? 'tap' : 'auto';
         const engine = new VoiceCallEngine({ preferredMode: preferred, onSnapshot: (value) => { if (!engine.destroyed) { setSnap(value); setHasEngine(true); } } });
         engineRef.current = engine; setHasEngine(true); setSnap(engine.snapshot()); return engine;
       }
-      function destroyEngine() { if (engineRef.current) { try { engineRef.current.destroy(); } catch {} engineRef.current = null; } setHasEngine(false); setSnap(EMPTY_SNAPSHOT); }
-      const call = snapshot.call || (boot && boot.activeCall) || null;
-      const enginePresent = Boolean(hasEngine && engineRef.current);
-      const ended = snapshot.phase === 'ended';
-      const connecting = snapshot.phase === 'connecting';
-      const activeCall = Boolean(enginePresent && call && !ended);
-      const inCallShell = Boolean(enginePresent && (activeCall || connecting || snapshot.phase === 'ending'));
-      const resumeAvailable = Boolean(boot && boot.activeCall && !enginePresent);
-      const selectedId = boot && boot.settings ? boot.settings.sessionId : '';
-      const selectedSession = (sessions || []).find(item => item.id === selectedId) || (boot && boot.sessions || []).find(item => item.id === selectedId) || null;
-      const requestedId = ui.requestedSessionId || ''; const requested = requestedId && requestedId !== selectedId ? (sessions || []).find(item => item.id === requestedId) || { id: requestedId, title: '当前会话' } : null;
-      const pendingBind = Boolean(requested && !enginePresent && !resumeAvailable);
-      const displaySession = call ? { id: call.sessionId, title: call.sessionTitle || sessionTitleFromList(sessions, call.sessionId) || '未命名会话' } : selectedSession;
-      const displayModel = call && call.model ? call.model : displaySession && displaySession.model || null;
-      const subtitle = displaySession ? '与 ' + modelText(displayModel) + ' · ' + displaySession.title : '还没有选定通话会话';
-      const elapsed = call ? (ended || call.status === 'ended' ? (call.durationMs != null ? call.durationMs : Math.max(0, (call.endedAt || Date.now()) - call.startedAt)) : Math.max(0, nowTick - call.startedAt)) : 0;
-      const captions = activeCall || ended ? snapshot.captions : (resumeAvailable ? (boot.activeCall.transcript || []).slice(-40) : []);
-      const timerText = call ? formatClock(elapsed) : (connecting ? '接通中…' : '未拨号');
-      const canClose = !activeCall && snapshot.phase !== 'ending';
-      async function closeOverlay() { if (!canClose) return; const engine = engineRef.current; if (engine && snapshot.phase === 'connecting') { try { await engine.cancelStart(); } catch {} } destroyEngine(); setBoot(null); setSessions([]); setTextOpen(false); setTextValue(''); setPickSessionId(''); setDialogError(''); setLoadError(''); closeCallStore(); }
+      function playHangupSound() {
+        try {
+          let audio = hangupAudioRef.current;
+          if (!audio) {
+            const name = bootRef.current && bootRef.current.settings && bootRef.current.settings.hangupSound === 'glass' ? 'glass' : 'wood';
+            audio = new Audio(hangupSoundUrl(name)); audio.preload = 'auto'; audio.volume = 0.9; hangupAudioRef.current = audio;
+          }
+          try { audio.pause(); audio.currentTime = 0; } catch {}
+          const play = audio.play(); if (play && typeof play.catch === 'function') play.catch(() => {});
+        } catch {}
+      }
+      async function startCall() {
+        if (busyAction || leavingRef.current) return;
+        const currentBoot = bootRef.current; if (!currentBoot) { setDialogError('设置还在读取，请稍候。'); return; }
+        setDialogError(''); setLoadError(''); setBusyAction(true);
+        const engine = engineRef.current || makeEngine();
+        try {
+          const sessionId = ui.requestedSessionId || (currentBoot.settings && currentBoot.settings.sessionId) || '';
+          await engine.start(sessionId ? { sessionId } : {});
+        } catch (error) { setDialogError(error && error.message || String(error)); }
+        finally { setBusyAction(false); }
+      }
+      async function retryOverlay() {
+        if (busyAction) return;
+        setLoadError(''); setDialogError(''); setBoot(null); autoStartedRef.current = false;
+        try { const value = await api('bootstrap', { includeSessions: false }); setBoot(value); }
+        catch (error) { setLoadError(error && error.message || String(error)); }
+      }
+      async function handleHangup() {
+        if (leavingRef.current) return;
+        const engine = engineRef.current;
+        playHangupSound();
+        leavingRef.current = true; setLeaving(true); setDialogError('');
+        const startedAt = Date.now();
+        try {
+          if (engine) {
+            const phase = engine.snapshot().phase;
+            const ending = engine.starting || phase === 'connecting' ? engine.cancelStart() : engine.end();
+            await Promise.race([Promise.resolve(ending).catch(() => {}), new Promise(resolve => setTimeout(resolve, 2600))]);
+          }
+        } catch {}
+        const remaining = 560 - (Date.now() - startedAt);
+        if (remaining > 0) await new Promise(resolve => setTimeout(resolve, remaining));
+        closeOverlay();
+      }
+      function handlePrimary() {
+        const engine = engineRef.current; if (!engine || leavingRef.current || busyAction) return;
+        const phase = snapshot.phase;
+        if (phase === 'speaking') { pinnedRef.current = true; engine.interrupt(); return; }
+        if (phase === 'transcribing' || phase === 'thinking' || phase === 'ending' || phase === 'connecting') return;
+        if (snapshot.lanFallback) {
+          if (fileInputRef.current) { fileInputRef.current.value = ''; pinnedRef.current = true; fileInputRef.current.click(); }
+          return;
+        }
+        if (snapshot.preferredMode === 'tap') {
+          if (phase === 'idle') { pinnedRef.current = true; engine.startTap(); }
+          else if (phase === 'recording') { pinnedRef.current = true; engine.stopTap(); }
+          return;
+        }
+        if (snapshot.preferredMode === 'auto' && phase === 'idle' && !snapshot.muted) { pinnedRef.current = true; engine.startAuto(); }
+      }
+      function handleToggleMode() {
+        if (snapshot.lanFallback) { setDialogError('局域网 HTTP 下只能用系统录音器；公网 HTTPS 或电脑本机可直接实时开麦。'); return; }
+        if (['thinking', 'transcribing', 'ending', 'connecting'].includes(snapshot.phase)) return;
+        const engine = engineRef.current; if (engine && !leavingRef.current) engine.togglePreferredMode();
+      }
+      function handleFileChange(event) {
+        const file = event.target.files && event.target.files[0]; event.target.value = '';
+        const engine = engineRef.current; if (!engine || !file || leavingRef.current) return;
+        setDialogError(''); pinnedRef.current = true;
+        engine.processRecorderBlob(file).catch(error => setDialogError(error && error.message || String(error)));
+      }
+      function handleScroll(event) {
+        const node = event.currentTarget; pinnedRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 36;
+      }
+
       useEffect(() => {
         if (!ui.open) return undefined;
-        const handler = (event) => { if (event.key === 'Escape' && canClose) closeOverlay(); };
+        let cancelled = false;
+        autoStartedRef.current = false; leavingRef.current = false; closedRef.current = false; pinnedRef.current = true;
+        setBoot(null); setSnap(EMPTY_SNAPSHOT); setHasEngine(false); setLoadError(''); setDialogError(''); setBusyAction(false); setLeaving(false); setNowTick(Date.now());
+        api('bootstrap', { includeSessions: false }).then(value => { if (!cancelled) setBoot(value); }).catch(error => { if (!cancelled) setLoadError(error && error.message || String(error)); });
+        const timer = setTimeout(() => { try { if (overlayRef.current) overlayRef.current.focus(); } catch {} }, 80);
+        const tick = setInterval(() => setNowTick(Date.now()), 500);
+        return () => { cancelled = true; clearTimeout(timer); clearInterval(tick); clearTimeout(closeTimerRef.current); };
+      }, [ui.open]);
+      useEffect(() => () => { clearTimeout(closeTimerRef.current); try { if (hangupAudioRef.current) hangupAudioRef.current.pause(); } catch {}; destroyEngine(); }, []);
+      useEffect(() => {
+        if (!ui.open || !boot || autoStartedRef.current) return;
+        autoStartedRef.current = true;
+        if (boot.activeCall) {
+          const engine = engineRef.current || makeEngine();
+          engine.attach(boot.activeCall).catch(error => setDialogError(error && error.message || String(error)));
+          return;
+        }
+        startCall();
+      }, [ui.open, boot]);
+      useEffect(() => {
+        if (!ui.open || !boot) return undefined;
+        try {
+          const name = boot.settings && boot.settings.hangupSound === 'glass' ? 'glass' : 'wood';
+          const audio = new Audio(hangupSoundUrl(name)); audio.preload = 'auto'; audio.volume = 0.9; hangupAudioRef.current = audio;
+        } catch {}
+        return () => { try { if (hangupAudioRef.current) hangupAudioRef.current.pause(); } catch {} };
+      }, [ui.open, boot && boot.settings && boot.settings.hangupSound]);
+      useEffect(() => {
+        const node = captionsRef.current; if (!node || hideCaptions) return;
+        if (pinnedRef.current) node.scrollTop = node.scrollHeight;
+      }, [visibleCaptions.length, lastCaptionLength, hideCaptions, ui.open]);
+      useEffect(() => {
+        if (!ui.open) return undefined;
+        const handler = (event) => {
+          if (event.key !== 'Escape' || leavingRef.current) return;
+          const engine = engineRef.current;
+          if (engine && engine.call && !engine.starting && engine.snapshot().phase !== 'connecting') return;
+          if (engine && (engine.starting || engine.snapshot().phase === 'connecting')) handleHangup(); else closeOverlay();
+        };
         document.addEventListener('keydown', handler); return () => document.removeEventListener('keydown', handler);
-      }, [ui.open, canClose]);
-      async function startCall() {
-        if (busyAction) return; if (!boot) { setDialogError('设置还在读取，请稍候。'); return; }
-        setDialogError(''); setTextOpen(false); setBusyAction(true); const engine = engineRef.current || makeEngine();
-        try { await engine.start({ sessionId: boot.settings.sessionId || '' }); } finally { setBusyAction(false); }
-      }
-      async function resumeActiveCall() { if (busyAction || !boot || !boot.activeCall) return; setBusyAction(true); setDialogError(''); const engine = makeEngine(); try { await engine.attach(boot.activeCall); } finally { setBusyAction(false); } }
-      async function endHostCall() { if (busyAction || !boot || !boot.activeCall) return; setBusyAction(true); setDialogError(''); try { await api('call.end', { callId: boot.activeCall.id }); const fresh = await api('bootstrap', { includeSessions: false }); setBoot(fresh); } catch (error) { setDialogError(error && error.message || String(error)); } finally { setBusyAction(false); } }
-      async function bindSession(id) { if (!id || busyAction) return; setBusyAction(true); setDialogError(''); try { const result = await api('settings.save', { sessionId: id }); setBoot(prev => prev ? Object.assign({}, prev, { settings: result.settings, memory: result.memory || prev.memory, speech: result.speech || prev.speech, tts: result.tts || prev.tts }) : prev); if (result.selectedSession) setSessions(list => { const exists = list.some(item => item.id === result.selectedSession.id); return exists ? list.map(item => item.id === result.selectedSession.id ? Object.assign({}, item, result.selectedSession) : item) : [result.selectedSession].concat(list); }); } catch (error) { setDialogError(error && error.message || String(error)); } finally { setBusyAction(false); } }
-      async function handlePrimary() { const engine = engineRef.current; if (!engine) return; if (snapshot.phase === 'speaking') { engine.interrupt(); return; } if (snapshot.lanFallback) { if (snapshot.phase === 'idle' && fileInputRef.current) fileInputRef.current.click(); return; } if (snapshot.preferredMode === 'tap') { if (snapshot.phase === 'idle') engine.startTap(); else if (snapshot.phase === 'recording') engine.stopTap(); return; } if (snapshot.preferredMode === 'auto' && snapshot.phase === 'idle' && !snapshot.muted) engine.startAuto(); }
-      async function handleTextSend() { const engine = engineRef.current; const value = textValue.trim(); if (!engine || !value || snapshot.processing) return; const ok = await engine.sendText(value); if (ok) { setTextOpen(false); setTextValue(''); } }
-      async function handleFileChange(event) { const file = event.target.files && event.target.files[0]; event.target.value = ''; const engine = engineRef.current; if (!engine || !file) return; setDialogError(''); setTextOpen(false); await engine.processRecorderBlob(file); }
-      function handleToggleText() { if (snapshot.phase === 'thinking' || snapshot.phase === 'transcribing' || snapshot.phase === 'ending' || snapshot.phase === 'connecting' || !activeCall) return; setTextOpen(value => !value); }
-      function handleToggleMode() { if (snapshot.lanFallback) { setDialogError('局域网 HTTP 下只能用系统录音器；公网 HTTPS 或电脑本机可直接实时开麦。'); return; } if (engineRef.current) engineRef.current.togglePreferredMode(); }
-      function handleToggleMute() { if (engineRef.current) { setDialogError(''); engineRef.current.toggleMute(); } }
-      function handleEnd() { const engine = engineRef.current; if (!engine) return; if (snapshot.phase === 'connecting') engine.cancelStart(); else engine.end(); }
+      }, [ui.open]);
+      useEffect(() => {
+        if (!ui.open || !hasEngine || leavingRef.current) return;
+        if (snapshot.phase === 'ended') {
+          leavingRef.current = true; setLeaving(true); playHangupSound();
+          clearTimeout(closeTimerRef.current);
+          closeTimerRef.current = setTimeout(() => closeOverlay(), 620);
+        }
+      }, [ui.open, hasEngine, snapshot.phase]);
+
       const waveActive = ['listening', 'recording', 'speaking'].includes(snapshot.phase);
-      function renderWave() { return h('span', { className: 'wvc-wave' + (waveActive ? '' : ' wvc-wave--quiet'), 'aria-hidden': true }, [0, 1, 2, 3, 4].map(i => h('span', { key: i }))); }
-      let phaseText = '';
-      if (snapshot.status) phaseText = snapshot.status;
-      else if (connecting) phaseText = '正在接通…'; else if (snapshot.phase === 'listening') phaseText = '我在听…'; else if (snapshot.phase === 'recording') phaseText = '正在听，再点一下结束'; else if (snapshot.phase === 'transcribing') phaseText = '正在听懂你的话…'; else if (snapshot.phase === 'thinking') phaseText = '我在想怎么回答…'; else if (snapshot.phase === 'speaking') phaseText = '正在说话…'; else if (snapshot.phase === 'ending') phaseText = '正在挂断…';
-      function renderCaptions() {
-        if (!captions || captions.length === 0) {
-          let hint = '接通后，你和我的每一句话都会出现在这里。\n对话也会同步写进所选会话。';
-          if (!boot) hint = loadError ? '读取设置失败。' : '正在读取通话设置…';
-          else if (resumeAvailable) hint = '有一通正在进行的通话，点击“回到通话”继续。';
-          else if (inCallShell && connecting) hint = '正在把电话接通，请稍候…';
-          else if (inCallShell) hint = '电话已接通，说句话吧。\n你的语音转写与我的回答会一起写进所选通话会话。';
-          else if (pendingBind) hint = '把当前会话设为通话会话后，绿色拨打键就可以使用了。';
-          else if (!selectedId && !call) hint = '还没有选定通话会话。\n在下方选择一个会话，或到 DSH 设置里的 Whale Voice Call 里选择。';
-          return h('div', { className: 'wvc-empty' }, hint);
-        }
-        return captions.map((entry, index) => h('div', { key: index + '-' + (entry.at || '') + '-' + (entry.role || ''), className: 'wvc-bubble ' + (entry.role === 'user' ? 'wvc-bubble--user' : 'wvc-bubble--assistant') }, h('span', { className: 'wvc-bubble-meta' }, entry.role === 'user' ? '你' : 'DEEPSEEK'), entry.text));
+      function renderConnecting() {
+        return h('div', { className: 'wvc-connecting-view' },
+          h('div', { className: 'wvc-connecting-ring' }, Spinner()),
+          h('div', { role: 'status' }, '接通中…'),
+          h('button', { type: 'button', className: 'wvc-close-btn wvc-close-btn--floating', 'aria-label': '关闭语音通话', title: '关闭', onClick: () => { const engine = engineRef.current; if (engine && (engine.starting || engine.snapshot().phase === 'connecting')) handleHangup(); else closeOverlay(); } }, CloseIcon(16))
+        );
       }
-      function renderActions() {
-        if (snapshot.muted) return h('div', { className: 'wvc-action' }, h('div', { className: 'wvc-action-label' }, '已静音 · 点上方取消静音'));
-        if (snapshot.phase === 'speaking') return h('div', { className: 'wvc-action' }, h('button', { type: 'button', className: 'wvc-primary wvc-primary--interrupt', onClick: handlePrimary, 'aria-label': '打断 AI 说话', title: '打断' }, StopIcon(26)), h('div', { className: 'wvc-action-label' }, '点一下打断'));
-        if (snapshot.phase === 'listening') return h('div', { className: 'wvc-action' }, h('div', { className: 'wvc-primary wvc-primary--listening', role: 'status', 'aria-label': '正在听' }, WaveIcon(30)), h('div', { className: 'wvc-action-label' }, '说完我会自动回应'));
-        if (snapshot.phase === 'recording') return h('div', { className: 'wvc-action' }, h('button', { type: 'button', className: 'wvc-primary wvc-primary--record', onClick: handlePrimary, 'aria-label': '结束录音并发送', title: '结束并发送' }, StopIcon(26)), h('div', { className: 'wvc-action-label' }, '再点一下结束并发送'));
-        if (snapshot.phase === 'idle' || snapshot.phase === 'listening' || snapshot.phase === 'recording') {
-          if (snapshot.lanFallback) return h('div', { className: 'wvc-action' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, 'aria-label': '录音并发送', title: '录音并发送' }, MicIcon(29)), h('div', { className: 'wvc-action-label' }, '录音并发送'));
-          return h('div', { className: 'wvc-action' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, 'aria-label': '开始说话', title: '开始说话' }, MicIcon(29)), h('div', { className: 'wvc-action-label' }, snapshot.preferredMode === 'tap' ? '点一下说话' : '重新开始听'));
-        }
-        if (['connecting', 'transcribing', 'thinking', 'ending'].includes(snapshot.phase)) return h('div', { className: 'wvc-action' }, h('div', { className: 'wvc-primary', 'aria-hidden': true }, Spinner()), h('div', { className: 'wvc-action-label' }, snapshot.phase === 'ending' ? '正在挂断…' : snapshot.phase === 'connecting' ? '正在接通…' : snapshot.phase === 'transcribing' ? '正在听懂你的话…' : '正在想怎么回答…'));
-        return null;
+      function renderFailure() {
+        return h('div', { className: 'wvc-fail' },
+          h('div', { className: 'wvc-fail-title' }, '没能接通这通电话'),
+          h('div', { className: 'wvc-fail-text' }, errorText || '请稍后重试。'),
+          h('div', { className: 'wvc-fail-actions' },
+            h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: retryOverlay, disabled: busyAction, style: { color: '#0c1322' } }, '重试'),
+            h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: closeOverlay, style: { color: '#f2f7ff', borderColor: 'rgba(255,255,255,.2)' } }, '关闭')
+          )
+        );
+      }
+      function renderStage() {
+        return h('div', { className: 'wvc-stage' }, h(Live2DStage, { engine: engineRef.current, settings: boot && boot.settings, live2dInfo: boot && boot.live2d }));
+      }
+      function renderCaptions() {
+        if (hideCaptions) return null;
+        return h('div', { className: 'wvc-call-captions', ref: captionsRef, onScroll: handleScroll, role: 'log', 'aria-label': '通话文字' },
+          visibleCaptions.map(entry => h('div', { key: entry.id, className: 'wvc-call-bubble wvc-call-bubble--' + entry.role + (entry.animate ? ' wvc-call-bubble--enter' : '') }, entry.shown))
+        );
       }
       function renderControls() {
-        if (!boot && !enginePresent) return h('div', { className: 'wvc-controls' }, h('div', { className: 'wvc-action' }, h('div', { className: 'wvc-primary' }, Spinner()), h('div', { className: 'wvc-action-label' }, '正在准备通话…')));
-        if (resumeAvailable) return h('div', { className: 'wvc-controls' }, h('div', { className: 'wvc-action-label' }, '继续之前的电话，或把它挂断'));
-        if (ended) return h('div', { className: 'wvc-controls' }, h('div', { className: 'wvc-ended-bar' }, h('div', { className: 'wvc-ended-title' }, '通话已结束 · ' + formatDurationText(call && call.durationMs || 0)), h('div', { className: 'wvc-resume-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: startCall, disabled: busyAction, style: { color: '#0c1322' } }, '再次拨打'), h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: closeOverlay, style: { color: '#f2f7ff', borderColor: 'rgba(255,255,255,.2)' } }, '关闭'))));
-        if (!inCallShell) {
-          const noSession = !selectedId; const blockedByBind = pendingBind;
-          return h('div', { className: 'wvc-controls' }, h('div', { className: 'wvc-action' }, h('button', { type: 'button', className: 'wvc-dial-btn', onClick: startCall, disabled: busyAction || !boot || noSession || blockedByBind, 'aria-label': blockedByBind ? '请先确认通话会话' : '拨打语音通话', title: blockedByBind ? '请先确认使用哪个通话会话' : noSession ? '请先选择通话会话' : '拨打' }, PhoneIcon(31)), h('div', { className: 'wvc-action-label' }, blockedByBind ? '先确认通话会话' : noSession ? '请先选定通话会话' : (busyAction ? '正在接通…' : '拨打'))));
-        }
-        return h('div', { className: 'wvc-controls' },
-          h('div', { className: 'wvc-tool-row' },
-            h('button', { type: 'button', className: 'wvc-tool', 'aria-pressed': snapshot.muted, onClick: handleToggleMute, disabled: snapshot.phase === 'ending' || connecting }, h('span', { className: 'wvc-tool-icon' }, snapshot.muted ? MuteIcon(22) : VolumeIcon(22)), h('span', null, snapshot.muted ? '取消静音' : '静音')),
-            h('button', { type: 'button', className: 'wvc-tool', 'aria-pressed': snapshot.preferredMode === 'auto' && !snapshot.lanFallback, onClick: handleToggleMode, disabled: snapshot.lanFallback || snapshot.phase === 'ending' || connecting, title: snapshot.lanFallback ? '局域网 HTTP 只能使用系统录音器' : '切换自动免提 / 点按说话' }, h('span', { className: 'wvc-tool-icon' }, snapshot.lanFallback ? MicIcon(22) : snapshot.preferredMode === 'auto' ? WaveIcon(22) : MicIcon(22)), h('span', null, snapshot.lanFallback ? '系统录音器' : snapshot.preferredMode === 'auto' ? '自动免提' : '点按说话')),
-            h('button', { type: 'button', className: 'wvc-tool', 'aria-pressed': textOpen, onClick: handleToggleText, disabled: snapshot.phase === 'ending' || connecting || snapshot.phase === 'thinking' || snapshot.phase === 'transcribing' }, h('span', { className: 'wvc-tool-icon' }, KeyboardIcon(22)), h('span', null, '文字'))
-          ),
-          renderActions(),
-          h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleEnd, disabled: snapshot.phase === 'ending', 'aria-label': connecting ? '取消接通' : '挂断', title: connecting ? '取消接通' : '挂断' }, HangupIcon(29))
+        const phase = snapshot.phase;
+        const speaking = phase === 'speaking';
+        const busyPhase = ['transcribing', 'thinking', 'connecting', 'ending'].includes(phase);
+        const modeLabel = snapshot.lanFallback ? '系统录音' : (snapshot.preferredMode === 'tap' ? '点按说话' : '自动免提');
+        const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
+        const centerLabel = speaking ? '打断' : '说话';
+        return h('div', { className: 'wvc-call-controls' },
+          h('div', { className: 'wvc-controls-row' },
+            h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
+            h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary' + (speaking ? ' wvc-primary--interrupt' : '') + (waveActive && !busyPhase ? ' wvc-primary--alive' : ''), onClick: handlePrimary, 'aria-disabled': busyPhase ? 'true' : undefined, 'aria-label': speaking ? '打断 AI 说话' : '说话', title: speaking ? '打断' : '说话' }, speaking ? StopIcon(27) : MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
+            h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-mode-btn', onClick: handleToggleMode, disabled: snapshot.lanFallback || busyPhase, 'aria-label': '切换说话方式：' + modeLabel, title: '切换说话方式' }, modeIcon), h('span', { className: 'wvc-control-label' }, modeLabel))
+          )
         );
       }
       let portal = null;
       if (ui.open) {
-        const errorText = dialogError || loadError;
-        const content = h('div', { className: 'wvc-phone' },
-          h('div', { className: 'wvc-phone-top' }, h('div', { className: 'wvc-brand' }, 'WHALE VOICE CALL'), canClose ? h('button', { type: 'button', className: 'wvc-close-btn', 'aria-label': '关闭语音通话', title: '关闭', onClick: closeOverlay }, CloseIcon(16)) : null),
-          h('div', { className: 'wvc-hero' },
-            h('div', { className: 'wvc-avatar' }, WhaleMark()),
-            h('div', { className: 'wvc-name' }, 'DeepSeek'),
-            h('div', { className: 'wvc-sub', title: subtitle }, subtitle),
-            h('div', { className: 'wvc-timer', style: call ? undefined : { fontSize: 22, fontWeight: 500, opacity: 0.68, marginTop: 18, marginBottom: 8 }, 'aria-label': call ? '通话计时' : '尚未拨号' }, timerText),
-            h('div', { className: 'wvc-phase', 'aria-live': 'polite' }, phaseText, inCallShell || resumeAvailable || ended ? renderWave() : null),
-            snapshot.memoryNotice && snapshot.memoryNotice.added && snapshot.memoryNotice.added.length ? h('div', { className: 'wvc-memory-pill', title: snapshot.memoryNotice.added.map(item => item.replace(/[。.!！;；]+$/, '')).join('；') }, '已记住 · ' + snapshot.memoryNotice.added.map(item => item.replace(/[。.!！;；]+$/, '')).join('；')) : null,
-          ),
-          pendingBind ? h('div', { className: 'wvc-bind-banner' }, h('span', null, '把《' + requested.title + '》设为通话会话？'), h('button', { type: 'button', onClick: () => bindSession(requested.id), disabled: busyAction }, busyAction ? '处理中…' : '设为通话会话')) : null,
-          !pendingBind && boot && !selectedId && !requested && !call && !enginePresent && !resumeAvailable && !ended ? h('div', { className: 'wvc-bind-banner' }, h('select', { 'aria-label': '选择通话会话', value: pickSessionId, onChange: event => setPickSessionId(event.target.value), style: { flex: '1 1 160px', minWidth: 0, height: 34, borderRadius: 10, border: '1px solid rgba(255,255,255,.16)', background: 'rgba(10,18,34,.82)', color: '#f0f5ff', padding: '0 8px', fontSize: 12 } }, h('option', { value: '' }, (sessions || []).length ? '选择一个会话…' : '正在读取会话…'), (sessions || []).map(item => h('option', { key: item.id, value: item.id }, (item.title || '未命名会话') + ' · ' + modelText(item.model)))), h('button', { type: 'button', onClick: () => bindSession(pickSessionId), disabled: busyAction || !pickSessionId }, busyAction ? '处理中…' : '设为通话会话')) : null,
-          resumeAvailable ? h('div', { className: 'wvc-resume-card' }, h('strong', { style: { fontSize: 14, fontWeight: 650 } }, '有一通正在进行的通话'), h('p', null, '与 ' + modelText(boot.activeCall.model) + ' · ' + (boot.activeCall.sessionTitle || '未命名会话') + ' · 已进行 ' + formatClock(Math.max(0, Date.now() - boot.activeCall.startedAt))), h('div', { className: 'wvc-resume-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: resumeActiveCall, disabled: busyAction, style: { color: '#0c1322' } }, busyAction ? '处理中…' : '回到通话'), h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: endHostCall, disabled: busyAction, style: { color: '#f2f7ff', borderColor: 'rgba(255,255,255,.2)' } }, '挂断这通')) ) : null,
-          errorText ? h('div', { className: 'wvc-error', role: 'alert' }, errorText) : null,
-          h('div', { className: 'wvc-captions', ref: captionsRef, 'aria-live': 'polite', 'aria-label': '通话字幕' }, renderCaptions()),
-          activeCall && textOpen ? h('div', { className: 'wvc-keyboard' }, h('input', { type: 'text', value: textValue, onChange: event => setTextValue(event.target.value), onKeyDown: event => { if (event.key === 'Enter' && !event.nativeEvent?.isComposing) { event.preventDefault(); handleTextSend(); } }, placeholder: '输入一句想说的话', 'aria-label': '键盘代说', autoFocus: true, disabled: snapshot.phase === 'thinking' || snapshot.phase === 'transcribing' }), h('button', { type: 'button', onClick: handleTextSend, disabled: !textValue.trim() || snapshot.phase === 'thinking' || snapshot.phase === 'transcribing' || snapshot.phase === 'speaking' }, '发送')) : null,
-          renderControls(),
-          h('input', { type: 'file', accept: 'audio/*', capture: 'microphone', ref: fileInputRef, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
+        let body;
+        if (errorText && !call && !leaving) body = renderFailure();
+        else if (connecting) body = renderConnecting();
+        else {
+          body = h(React.Fragment, null,
+            h('div', { className: 'wvc-call-surface' + (connected || leaving ? ' wvc-call-surface--visible' : '') + (leaving ? ' wvc-call-surface--leaving' : '') },
+              h('div', { className: 'wvc-call-top' }, h('div', { className: 'wvc-timer', 'aria-label': '通话计时' }, timerText)),
+              renderStage(),
+              renderCaptions(),
+              inlineError && connected ? h('div', { className: 'wvc-error wvc-error--inline', role: 'alert' }, inlineError) : null,
+              renderControls(),
+              h('input', { type: 'file', accept: 'audio/*', capture: 'microphone', ref: fileInputRef, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
+            )
+          );
+        }
+        portal = h('div', { className: 'wvc-portal' + (leaving ? ' wvc-portal--leaving' : ''), ref: overlayRef, role: 'dialog', 'aria-modal': 'true', 'aria-label': '语音通话', tabIndex: -1 },
+          h('div', { className: 'wvc-phone wvc-phone--call' }, body)
         );
-        portal = h('div', { className: 'wvc-portal', ref: overlayRef, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Whale Voice Call 语音通话', tabIndex: -1, onMouseDown: event => { if (event.target === event.currentTarget && canClose) closeOverlay(); } }, content);
       }
       return h(React.Fragment, null, h('style', null, CSS), portal && typeof document !== 'undefined' && document.body ? createPortal(portal, document.body) : portal);
     }
@@ -767,13 +1389,23 @@ window.__ModuleLoader__.load({
       const [ttsReasonOpen, setTtsReasonOpen] = useState(false); const [ttsRecheckNote, setTtsRecheckNote] = useState(''); const [personaRestoring, setPersonaRestoring] = useState(false);
       const [workspacesOpen, setWorkspacesOpen] = useState(false); const [workspaces, setWorkspaces] = useState([]); const [workspacesLoading, setWorkspacesLoading] = useState(false); const [workspacesError, setWorkspacesError] = useState('');
       const [pendingWorkspace, setPendingWorkspace] = useState(null); const [creatingWhale, setCreatingWhale] = useState(false); const [createWhaleError, setCreateWhaleError] = useState('');
+      const previewAudioRef = useRef(null);
       const liveSpeechPhase = deploymentPhase(boot && boot.speech);
       const liveSpeechBusy = DEPLOY_BUSY_PHASES.includes(liveSpeechPhase);
       const liveSpeechReady = Boolean(boot && boot.speech && boot.speech.ready);
       const liveTtsReady = Boolean(boot && boot.tts && boot.tts.ready);
       const noticeTimer = useRef(null);
       useEffect(() => () => clearTimeout(noticeTimer.current), []);
+      useEffect(() => () => { try { if (previewAudioRef.current) previewAudioRef.current.pause(); } catch {} }, []);
       function flash(message) { setNotice(message); clearTimeout(noticeTimer.current); noticeTimer.current = setTimeout(() => setNotice(''), 3500); }
+      function previewHangupSound() {
+        try {
+          const name = draft && draft.hangupSound === 'glass' ? 'glass' : 'wood';
+          if (previewAudioRef.current) { try { previewAudioRef.current.pause(); } catch {} }
+          const audio = new Audio(hangupSoundUrl(name)); audio.preload = 'auto'; previewAudioRef.current = audio;
+          const play = audio.play(); if (play && typeof play.catch === 'function') play.catch(() => {});
+        } catch {}
+      }
       async function loadEverything() {
         setLoading(true); setLoadError(''); setNotice(''); setSaveError(''); setDeployError(''); setDeployAttempted(false); setDeploying(false); setTtsReasonOpen(false); setWorkspacesOpen(false); setPendingWorkspace(null); setCreateWhaleError('');
         try {
@@ -806,9 +1438,10 @@ window.__ModuleLoader__.load({
       }, [deploying, liveSpeechPhase]);
       useEffect(() => { if (liveTtsReady) { setTtsReasonOpen(false); setTtsRecheckNote(''); } }, [liveTtsReady]);
       function patchDraft(patch) { setDraft(value => value ? Object.assign({}, value, patch) : value); }
+      function patchLive2d(patch) { setDraft(value => value ? Object.assign({}, value, { live2d: Object.assign({}, value.live2d || {}, patch) }) : value); }
       function patchPersona(key, value) { setDraft(current => current ? Object.assign({}, current, { persona: Object.assign({}, current.persona, { [key]: value }) }) : current); }
       function applySettingsResult(result) {
-        setBoot(previous => previous ? Object.assign({}, previous, { settings: result.settings, memory: result.memory || previous.memory, speech: result.speech || previous.speech, tts: result.tts || previous.tts, activeCall: result.activeCall === undefined ? previous.activeCall : result.activeCall, personaUndoAvailable: typeof result.personaUndoAvailable === 'boolean' ? result.personaUndoAvailable : previous.personaUndoAvailable, defaultPersonaPrompt: typeof result.defaultPersonaPrompt === 'string' ? result.defaultPersonaPrompt : previous.defaultPersonaPrompt, lastSessionsRefreshAt: result.lastSessionsRefreshAt || previous.lastSessionsRefreshAt }) : previous);
+        setBoot(previous => previous ? Object.assign({}, previous, { settings: result.settings, live2d: result.live2d || previous.live2d, memory: result.memory || previous.memory, speech: result.speech || previous.speech, tts: result.tts || previous.tts, activeCall: result.activeCall === undefined ? previous.activeCall : result.activeCall, personaUndoAvailable: typeof result.personaUndoAvailable === 'boolean' ? result.personaUndoAvailable : previous.personaUndoAvailable, defaultPersonaPrompt: typeof result.defaultPersonaPrompt === 'string' ? result.defaultPersonaPrompt : previous.defaultPersonaPrompt, lastSessionsRefreshAt: result.lastSessionsRefreshAt || previous.lastSessionsRefreshAt }) : previous);
         setDraft(cloneSettings(result.settings));
         if (result.selectedSession) setSessions(list => { const exists = list.some(item => item.id === result.selectedSession.id); return exists ? list.map(item => item.id === result.selectedSession.id ? Object.assign({}, item, result.selectedSession) : item) : [result.selectedSession].concat(list); });
       }
@@ -897,6 +1530,11 @@ window.__ModuleLoader__.load({
       }
       function renderCallTab() {
         const selectedMissing = draft.sessionId && !(sessions || []).some(item => item.id === draft.sessionId);
+        const live2dDraft = draft.live2d || { enabled: true, mobileEnabled: false, modelDir: '' };
+        const live2dStatus = boot.live2d || {};
+        const live2dHint = live2dStatus.available
+          ? '已找到模型「大肥鱼」' + (live2dStatus.modelDir ? '：' + live2dStatus.modelDir : '') + (live2dStatus.coreCached ? ' · Core 已缓存' : ' · Core 将在首次加载时获取')
+          : '未找到模型：' + (live2dStatus.error || '请填写模型目录；留空时会尝试在工作区中自动查找。');
         return h(React.Fragment, null,
           h('div', { className: 'wvc-save-reminder', role: 'note' }, '记得在最下方保存通话设置'),
           h('section', { className: 'wvc-section' },
@@ -921,16 +1559,28 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wvc-grid2' },
               h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-language-select' }, '合成输出的语言'), h('select', { id: 'wvc-language-select', className: 'wvc-select', value: draft.language, onChange: event => patchDraft({ language: event.target.value }) }, (boot.languages || []).map(item => h('option', { key: item.code, value: item.code }, item.label + (item.code === 'auto' ? '' : ' · ' + item.native)))), h('p', { className: 'wvc-hint' }, '若单独选定其中一种语言, 则AI仅能回答该限定语言')),
               h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-voice-select' }, 'TA 的声音'), h('select', { id: 'wvc-voice-select', className: 'wvc-select', value: draft.voice, onChange: event => patchDraft({ voice: event.target.value }) }, (boot.voices || []).map(item => h('option', { key: item.id, value: item.id }, item.label))), h('p', { className: 'wvc-hint' }, 'DeepSeek 合成目前提供两种音色'))
-            )
+            ),
+            h('div', { className: 'wvc-field', style: { marginTop: 14 } }, h('label', { className: 'wvc-label', htmlFor: 'wvc-nickname' }, 'TA 怎么称呼你'), h('input', { id: 'wvc-nickname', className: 'wvc-input', value: draft.nickname || '', maxLength: 40, onChange: event => patchDraft({ nickname: event.target.value }), placeholder: '例如：阿澄（留空时提示用“对方”）' }), h('p', { className: 'wvc-hint' }, '用于沉默提示里对你的称呼；留空时提示写“对方”，TA 仍可从记忆里判断怎么叫你。'))
           ),
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '通话能力'))),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '允许联网搜索并打开结果网页'), h('div', { className: 'wvc-row-desc' }, '通话里只允许联网搜索和打开结果网页。文件读写、终端、桌面控制、浏览器操作、子代理与其他插件工具始终禁止，不能在这里打开；高级技术细节见插件说明。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(draft.allowSearch), 'aria-label': '允许联网搜索并打开结果网页', onClick: () => patchDraft({ allowSearch: !draft.allowSearch }) })),
-            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '默认说话方式'), h('div', { className: 'wvc-row-desc' }, '自动免提会等你说完后自动提交；点按说话则每句由你点按开始和结束。通话界面里随时可以切换。')), h('select', { className: 'wvc-select', style: { width: 142, flex: '0 0 auto' }, 'aria-label': '默认说话方式', value: draft.callMode, onChange: event => patchDraft({ callMode: event.target.value }) }, h('option', { value: 'auto' }, '自动免提'), h('option', { value: 'tap' }, '点按说话')))
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '通话中隐藏说话内容'), h('div', { className: 'wvc-row-desc' }, '开启后通话时不显示任何对话文字，只保留角色、声音与按钮，更接近真实聊天；记录仍会写入会话。默认关闭。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(draft.hideTranscriptInCall), 'aria-label': '通话中隐藏说话内容', onClick: () => patchDraft({ hideTranscriptInCall: !draft.hideTranscriptInCall }) })),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '挂断音'), h('div', { className: 'wvc-row-desc' }, '默认「暖木轻扣」；也可以换成「玻璃风铃」。保存后挂断电话时播放。')), h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' } }, h('select', { className: 'wvc-select', style: { width: 174, flex: '0 0 auto' }, 'aria-label': '挂断音', value: draft.hangupSound || 'wood', onChange: event => patchDraft({ hangupSound: event.target.value }) }, HANGUP_SOUND_OPTIONS.map(item => h('option', { key: item.id, value: item.id }, item.label))), h('button', { type: 'button', className: 'wvc-btn wvc-btn--small', onClick: previewHangupSound }, '试听'))),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '默认说话方式'), h('div', { className: 'wvc-row-desc' }, '自动免提会等你说完后自动提交；点按说话则每句由你点按开始和结束。通话界面里随时可以切换。')), h('select', { className: 'wvc-select', style: { width: 142, flex: '0 0 auto' }, 'aria-label': '默认说话方式', value: draft.callMode, onChange: event => patchDraft({ callMode: event.target.value }) }, h('option', { value: 'auto' }, '自动免提'), h('option', { value: 'tap' }, '点按说话'))),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '思考档位固定为关闭（off）'), h('div', { className: 'wvc-row-desc' }, '鲸语来电模式下，模型始终以 off 档运行，降低回应延迟并减少通用助手口吻。若在模型菜单里改档，宿主会立即改回 off；当前所选模型需支持 off（DeepSeek 账号与官方路由支持）。')), h('span', { className: 'wvc-badge' }, '固定 off'))
           ),
-          h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving || selectedMissing, onClick: () => saveSettings({ sessionId: draft.sessionId, language: draft.language, voice: draft.voice, allowSearch: draft.allowSearch, callMode: draft.callMode }, '通话设置已保存') }, saving ? '保存中…' : '保存通话设置'))
+          h('section', { className: 'wvc-section' },
+            h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, 'Live2D 角色'), h('p', { className: 'wvc-hint' }, '在通话里显示大肥鱼；模型与 Live2D Core 不随插件分发。'))),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '启用 Live2D 动画'), h('div', { className: 'wvc-row-desc' }, '关闭或加载失败时显示静态立绘，不影响通话。桌面使用 2048 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': live2dDraft.enabled !== false, 'aria-label': '启用 Live2D 动画', onClick: () => patchLive2d({ enabled: !(live2dDraft.enabled !== false) }) })),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '手机上允许 Live2D'), h('div', { className: 'wvc-row-desc' }, '手机默认不加载 Live2D；开启后会先检测 WebGL2 与纹理上限，不满足时自动回退静态立绘。手机使用 1024 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(live2dDraft.mobileEnabled), 'aria-label': '手机上允许 Live2D', onClick: () => patchLive2d({ mobileEnabled: !live2dDraft.mobileEnabled }) })),
+            h('div', { className: 'wvc-field', style: { marginTop: 12 } }, h('label', { className: 'wvc-label', htmlFor: 'wvc-live2d-dir' }, 'Live2D 模型目录'), h('input', { id: 'wvc-live2d-dir', className: 'wvc-input', value: live2dDraft.modelDir || '', onChange: event => patchLive2d({ modelDir: event.target.value }), placeholder: '例如 C:\\Users\\你\\Documents\\...\\DeepSeek' }), h('p', { className: 'wvc-hint', style: { color: live2dStatus.available ? undefined : 'var(--dsw-alias-state-error-primary)' } }, live2dHint)),
+            h('p', { className: 'wvc-hint' }, '模型「大肥鱼」署名：原画及拆分 神宫凉子；Live2D 建模 霓虹猫_NeonNeko。请勿再分发完整模型文件。Live2D Core 首次加载时由宿主从 Live2D 官方站点获取并缓存，模型文件只读。')
+          ),
+          h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving || selectedMissing, onClick: () => saveSettings({ sessionId: draft.sessionId, language: draft.language, voice: draft.voice, allowSearch: draft.allowSearch, callMode: draft.callMode, nickname: draft.nickname || '', hideTranscriptInCall: Boolean(draft.hideTranscriptInCall), hangupSound: draft.hangupSound || 'wood', live2d: live2dDraft }, '通话设置已保存') }, saving ? '保存中…' : '保存通话设置'))
         );
       }
+
       function renderMemoryTab() {
         return h(React.Fragment, null,
           h('section', { className: 'wvc-section' },
@@ -1069,6 +1719,7 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
+      installReasoningLockUi();
       const sessions = ctx.sessions;
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'whale-voice-call-overlay', order: 80 }, CallOverlay));
       ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'whale-voice-call', order: 80, label: () => 'Whale Voice Call' }, SettingsPage));
