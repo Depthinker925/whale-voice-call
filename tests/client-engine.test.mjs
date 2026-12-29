@@ -251,7 +251,7 @@ test('reply gestures are chosen from context and vary across replies', () => {
 
 test('release timing config and motion helpers stay smooth', () => {
   const { mod } = makeHarness();
-  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 600);
+  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 700);
   assert.ok(mod.__test.VAD_CONFIG.pollMs <= 40);
   const noise = mod.__test.smoothNoise; const ease = mod.__test.smootherStep;
   assert.ok(Math.abs(noise(1.2, 3.4)) <= 1); assert.ok(Math.abs(noise(7.7, 0.2)) <= 1);

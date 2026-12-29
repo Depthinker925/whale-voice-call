@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
       return '本地语音模型部署没有完成，请检查网络连接和磁盘空间后重试。';
     }
     function cloneSettings(settings) { return JSON.parse(JSON.stringify(settings)); }
-    const VAD_CONFIG = Object.freeze({ silenceMs: 600, pollMs: 40, calibrateMs: 350, startGateMs: 320 });
+    const VAD_CONFIG = Object.freeze({ silenceMs: 700, pollMs: 40, calibrateMs: 350, startGateMs: 320 });
     function modelText(model) { return model && model.model ? model.model : '未知模型'; }
     function pcm16ToBase64(pcm) {
       const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength); let binary = ''; const chunk = 0x8000;
