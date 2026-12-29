@@ -247,5 +247,20 @@
       "previous": "c64b429",
       "feature": "f41f2ea"
     }
+  },
+  "round6": {
+    "recordedAt": "2026-12-29T14:20:00.000Z",
+    "tests": {
+      "passed": 52,
+      "total": 52
+    },
+    "checks": [
+      "定位最可能噪音源为第五轮流式 TTS 将 PCM 切成约 43ms 小块连续调度；已完整撤回流式播放与 call.speak-stream 路由，恢复整句 PCM 单 AudioBuffer、多句并发缓冲播放；保留 480ms 停顿与其它延迟优化",
+      "新增回归测试确认 speakSegments 只调用 call.speak 整句缓冲，不再出现 call.speak-stream；自动测试 52 项通过",
+      "移除通话中“打断”功能与按钮状态：中间语音键固定为灰色麦克风“说话”，AI 说话时禁用；真实通话截图/无障碍树确认无“打断”按钮，仅保留挂断电话、说话、切换说话方式：自动免提"
+    ],
+    "limitations": [
+      "自动测试无法替代听觉验证；若仍有噪音，下一步需排查 DeepSeek TTS 返回 PCM 或系统音频链路"
+    ]
   }
 }

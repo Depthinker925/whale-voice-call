@@ -203,7 +203,7 @@ window.__ModuleLoader__.load({
         this.onSnapshot = options.onSnapshot; this.preferredMode = options.preferredMode === 'tap' ? 'tap' : 'auto';
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
         this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null;
-        this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.playbackAborts = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
+        this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
         this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
         this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
         this.silenceTimers = []; this.silenceEpoch = 0; this.nudgeBusy = false; this.lastUserSpeechAt = 0;
@@ -525,52 +525,15 @@ window.__ModuleLoader__.load({
       finishReveal() { this.stopReveal(true); this.emit(); }
       stopPlayback() {
         this.stopReveal(false);
-        this.playbackGen++; const aborts = this.playbackAborts || []; this.playbackAborts = []; for (const controller of aborts) { try { controller.abort(); } catch {} }
+        this.playbackGen++;
         const sources = this.playbackSources; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.activeSources = 0; this.mouthEnv = 0; this.audioStartedAt = 0;
         for (const source of sources) { try { source.stop(); } catch {} }
       }
-      async streamSpeakPiece(ctx, text, callId, gen, options = {}) {
-        const controller = new AbortController(); this.playbackAborts.push(controller);
-        try {
-          let response;
-          try {
-            response = await fetch(new URL('whale-voice-call/api/call.speak-stream', document.baseURI).toString(), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: callId || this.call.id, text }), signal: controller.signal });
-          } catch (error) { if (error && error.name === 'AbortError') throw error; throw new Error('连接 DSH 主机失败：' + (error && error.message || error)); }
-          if (!response || !response.ok) throw new Error('DSH 主机返回 HTTP ' + (response && response.status || 'unknown'));
-          const getHeader = name => response.headers && typeof response.headers.get === 'function' ? response.headers.get(name) : '';
-          const contentType = String(getHeader('content-type') || '');
-          if (contentType.includes('application/json')) { const envelope = await response.json(); const info = envelope && envelope.error || {}; const error = new Error(info.message || '语音合成失败'); error.code = info.code || 'TTS_FAILED'; throw error; }
-          const sampleRate = Number(getHeader('x-wvc-sample-rate')) || 24000;
-          if (!response.body || typeof response.body.getReader !== 'function') throw new Error('当前环境不支持流式语音');
-          const reader = response.body.getReader(); let pending = new Uint8Array(0); let firstAt = 0; let duration = 0; let chunks = 0; let firstNotified = false;
-          const flush = (force) => {
-            const usable = pending.length - (pending.length % 2);
-            if (usable >= 2 && (force || usable >= 2048)) {
-              const samples = pcmBytesToInt16(pending.subarray(0, usable)); pending = pending.slice(usable);
-              if (samples.length) {
-                const info = this.enqueuePcmInt16(ctx, samples, sampleRate);
-                if (!firstAt) { firstAt = info.startAt; if (!firstNotified) { firstNotified = true; if (typeof options.onFirstChunk === 'function') { try { options.onFirstChunk(firstAt); } catch {} } } }
-                duration += info.duration; chunks++;
-              }
-            }
-            if (force && pending.length === 1) pending = new Uint8Array(0);
-          };
-          while (true) {
-            const { done, value } = await reader.read();
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) { try { controller.abort(); } catch {} return { startAt: firstAt, duration, chunks, aborted: true }; }
-            if (done) break;
-            if (value && value.length) { const merged = new Uint8Array(pending.length + value.length); merged.set(pending); merged.set(value, pending.length); pending = merged; flush(false); }
-          }
-          flush(true);
-          return { startAt: firstAt, duration, chunks, aborted: false };
-        } finally { this.removePlaybackAbort(controller); }
-      }
-      removePlaybackAbort(controller) { const list = this.playbackAborts; if (!Array.isArray(list)) return; const index = list.indexOf(controller); if (index >= 0) list.splice(index, 1); }
       async speakSegments(segments, callId, options = {}) {
         const ctx = this.ensurePlayCtx(); if (!ctx) { this.error = '当前环境不能播放音频。'; this.emit(); return; }
         try { await ctx.resume(); } catch {}
         this.stopPlayback();
-        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.playbackAborts = []; this.nextPlayAt = ctx.currentTime + 0.04; this.activeSources = 0; this.audioStartedAt = 0;
+        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.04; this.activeSources = 0; this.audioStartedAt = 0;
         this.phase = 'speaking'; this.status = '正在说话…';
         if (options.stage) this.stage = Object.assign({}, options.stage, { at: Date.now() });
         const entry = options.entry || null;
@@ -585,57 +548,27 @@ window.__ModuleLoader__.load({
             if (cut >= 4 && cut < first.length - 1) { pieces.push(first.slice(0, cut)); pieces.push(first.slice(cut)); for (const rest of raw.slice(1)) pieces.push(rest); }
             else pieces.push(...raw);
           }
-          const addCue = (segment, info) => {
-            const reveal = this.reveal; if (!reveal) return;
-            let start = reveal.text.indexOf(segment, reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
-            const end = Math.min(reveal.text.length, start + String(segment).length);
-            reveal.cues.push({ start, end, startAt: info.startAt, duration: Math.max(0.08, info.duration) });
-            reveal.searchFrom = end; this.ensureRevealTimer();
-          };
-          const runTask = async (task, segment) => {
-            const response = await task; if (response && response.__error) throw response.__error;
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return false;
-            const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000); addCue(segment, info); return true;
-          };
-          const canStream = typeof fetch === 'function' && typeof AbortController === 'function' && typeof ReadableStream !== 'undefined';
-          if (pieces.length && canStream) {
-            // Start the first clause as a PCM stream and prefetch the rest concurrently.
-            const restTasks = pieces.slice(1).map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
-            let streamStarted = false; let firstCue = null; let firstInfo = null;
-            try {
-              firstInfo = await this.streamSpeakPiece(ctx, pieces[0], callId, gen, {
-                onFirstChunk: (startAt) => {
-                  streamStarted = true; const reveal = this.reveal; if (!reveal) return;
-                  let start = reveal.text.indexOf(pieces[0], reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
-                  const end = Math.min(reveal.text.length, start + pieces[0].length);
-                  firstCue = { start, end, startAt, duration: Math.max(0.08, pieces[0].length * 0.16) };
-                  reveal.cues.push(firstCue); reveal.searchFrom = end; this.ensureRevealTimer();
-                }
-              });
-            } catch (error) {
-              if (error && error.name === 'AbortError') return;
-              if (streamStarted || gen !== this.playbackGen) throw error;
-            }
+          // Synthesize all clauses in parallel, then play each complete clause as one AudioBuffer.
+          const tasks = pieces.map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
+          for (let index = 0; index < pieces.length; index++) {
+            const segment = pieces[index];
             if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            if (firstInfo && firstInfo.duration > 0 && !firstInfo.aborted) {
-              if (firstCue) firstCue.duration = Math.max(0.08, firstInfo.duration || firstCue.duration);
-              for (let index = 0; index < restTasks.length; index++) { const ok = await runTask(restTasks[index], pieces[index + 1]); if (!ok) return; }
-            } else {
-              // Stream failed before any audio arrived: fall back to buffered synthesis for the first clause.
-              const first = await api('call.speak', { callId: callId || this.call.id, text: pieces[0] });
-              if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-              addCue(pieces[0], this.enqueuePcm(ctx, first.audioBase64, first.sampleRate || 24000));
-              for (let index = 0; index < restTasks.length; index++) { const ok = await runTask(restTasks[index], pieces[index + 1]); if (!ok) return; }
+            const response = await tasks[index];
+            if (response && response.__error) throw response.__error;
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+            const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
+            const reveal = this.reveal;
+            if (reveal) {
+              let start = reveal.text.indexOf(segment, reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
+              const end = Math.min(reveal.text.length, start + String(segment).length);
+              reveal.cues.push({ start, end, startAt: info.startAt, duration: Math.max(0.08, info.duration) });
+              reveal.searchFrom = end; this.ensureRevealTimer();
             }
-          } else {
-            // Buffered fallback (also used by the lightweight test sandbox).
-            const tasks = pieces.map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
-            for (let index = 0; index < pieces.length; index++) { const ok = await runTask(tasks[index], pieces[index]); if (!ok) return; }
           }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
           if (gen === this.playbackGen) this.finishReveal();
         } catch (error) {
-          if (!this.destroyed && gen === this.playbackGen && !(error && error.name === 'AbortError')) { this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
+          if (!this.destroyed && gen === this.playbackGen) { this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
         }
       }
       enqueuePcm(ctx, audioBase64, sampleRate) {
@@ -656,10 +589,6 @@ window.__ModuleLoader__.load({
         const promise = new Promise(resolve => { source.onended = () => { if (!settled) { settled = true; if (source.__wvcGen === this.playbackGen && this.activeSources > 0) this.activeSources--; } resolve(); }; });
         this.playbackSources.push(source); this.playbackPromises.push(promise);
         return { startAt, duration: buffer.duration };
-      }
-      interrupt() {
-        if (!this.call || this.ended) return;
-        if (this.phase === 'speaking') { this.stopPlayback(); this.phase = 'listening'; this.status = '你打断了我，我在听。'; this.emit(); }
       }
       togglePreferredMode() {
         if (this.lanFallback) { this.error = '局域网 HTTP 下只能用系统录音器；公网 HTTPS 或电脑本机可直接实时开麦。'; this.emit(); return; }
@@ -960,7 +889,7 @@ window.__ModuleLoader__.load({
       ".wvc-primary{display:grid;place-items:center;width:74px;height:74px;border-radius:50%;border:1px solid rgba(255,255,255,.16);background:rgba(255,255,255,.11);color:#f4f8ff;cursor:pointer;box-shadow:0 10px 32px rgba(18,61,164,.28),inset 0 1px 0 rgba(255,255,255,.16);transition:transform .13s ease,background .16s ease}",
       ".wvc-primary:hover{background:rgba(255,255,255,.17)}",
       ".wvc-primary:active{transform:scale(.95)}",
-      ".wvc-primary--interrupt{border-color:rgba(255,143,123,.27);background:rgba(255,111,88,.19);color:#ffd2c9}",
+      ".wvc-primary:disabled{opacity:.55;cursor:default}",
       ".wvc-primary--record{background:#eef4ff;color:#0a1220;border-color:transparent}",
       ".wvc-primary svg{width:29px;height:29px;display:block}",
       ".wvc-primary--listening{position:relative;cursor:default;background:rgba(92,146,255,.17);border-color:rgba(132,176,255,.25);color:#dbe8ff;animation:wvc-pulse 1.8s ease-out infinite}",
@@ -1038,8 +967,6 @@ window.__ModuleLoader__.load({
       ".wvc-mode-btn:disabled{opacity:.4;cursor:default}",
       ".wvc-mode-btn svg{width:21px;height:21px;display:block}",
       ".wvc-call-controls .wvc-primary{width:82px;height:82px;box-shadow:0 14px 36px rgba(18,61,164,.35),inset 0 1px 0 rgba(255,255,255,.18)}",
-      ".wvc-call-controls .wvc-primary--alive{background:rgba(86,140,255,.2)}",
-      ".wvc-call-controls .wvc-primary--interrupt{border-color:rgba(255,143,123,.27);background:rgba(255,111,88,.19);color:#ffd2c9}",
       ".wvc-call-controls .wvc-hang-btn{width:62px;height:62px}",
       ".wvc-call-controls .wvc-hang-btn svg{width:27px;height:27px}",
       ".wvc-error--inline{flex:0 0 auto;margin:0 2px 6px;padding:7px 10px;border-radius:10px;font-size:11px;line-height:1.5}",
@@ -1068,7 +995,6 @@ window.__ModuleLoader__.load({
     function MicIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z' }), h('path', { key: 'b', d: 'M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8' })]); }
     function WaveIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4' })]); }
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
-    function StopIcon(size) { return h('svg', { viewBox: '0 0 24 24', width: size || 28, height: size || 28, 'aria-hidden': true }, h('rect', { x: 7, y: 7, width: 10, height: 10, rx: 2.5, fill: 'currentColor' })); }
     function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
 
     const COMPOSER_CALL_CSS = [
@@ -1509,7 +1435,7 @@ window.__ModuleLoader__.load({
       function handlePrimary() {
         const engine = engineRef.current; if (!engine || leavingRef.current || busyAction) return;
         const phase = snapshot.phase;
-        if (phase === 'speaking') { pinnedRef.current = true; engine.interrupt(); return; }
+        if (phase === 'speaking') return;
         if (phase === 'transcribing' || phase === 'thinking' || phase === 'ending' || phase === 'connecting') return;
         if (snapshot.lanFallback) {
           if (fileInputRef.current) { fileInputRef.current.value = ''; pinnedRef.current = true; fileInputRef.current.click(); }
@@ -1589,7 +1515,6 @@ window.__ModuleLoader__.load({
         }
       }, [ui.open, hasEngine, snapshot.phase]);
 
-      const waveActive = ['listening', 'recording', 'speaking'].includes(snapshot.phase);
       function renderConnecting() {
         return h('div', { className: 'wvc-connecting-view' },
           h('div', { className: 'wvc-connecting-ring' }, Spinner()),
@@ -1622,11 +1547,11 @@ window.__ModuleLoader__.load({
         const busyPhase = ['transcribing', 'thinking', 'connecting', 'ending'].includes(phase);
         const modeLabel = snapshot.lanFallback ? '系统录音' : (snapshot.preferredMode === 'tap' ? '点按说话' : '自动免提');
         const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
-        const centerLabel = speaking ? '打断' : '说话';
+        const centerLabel = '说话';
         return h('div', { className: 'wvc-call-controls' },
           h('div', { className: 'wvc-controls-row' },
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
-            h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary' + (speaking ? ' wvc-primary--interrupt' : '') + (waveActive && !busyPhase ? ' wvc-primary--alive' : ''), onClick: handlePrimary, 'aria-disabled': busyPhase ? 'true' : undefined, 'aria-label': speaking ? '打断 AI 说话' : '说话', title: speaking ? '打断' : '说话' }, speaking ? StopIcon(27) : MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
+            h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, disabled: speaking || busyPhase, 'aria-label': '说话', title: '说话' }, MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-mode-btn', onClick: handleToggleMode, disabled: snapshot.lanFallback || busyPhase, 'aria-label': '切换说话方式：' + modeLabel, title: '切换说话方式' }, modeIcon), h('span', { className: 'wvc-control-label' }, modeLabel))
           )
         );

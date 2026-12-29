@@ -28,7 +28,6 @@ function makeHarness(options = {}) {
   let hostStarted = false;
   async function fetchStub(input, init) {
     const url = new URL(String(input)); const action = url.pathname.split('/').pop(); const body = init && init.body ? JSON.parse(init.body) : {}; calls.push({ action, body }); let value = {};
-    if (action === 'call.speak-stream' && options.streamTts) { let sent = false; const bytes = new Uint8Array([1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0]); return { ok: true, status: 200, headers: { get(name) { return name === 'content-type' ? 'application/octet-stream' : name === 'x-wvc-sample-rate' ? '24000' : ''; } }, body: { getReader() { return { async read() { if (sent) return { done: true }; sent = true; return { done: false, value: bytes }; } }; } } }; }
     if (action === 'call.start' && options.slowStart) { return await new Promise((resolve, reject) => { const signal = init && init.signal; if (signal) signal.addEventListener('abort', () => { hostStarted = true; const error = new Error('aborted'); error.name = 'AbortError'; reject(error); }, { once: true }); }); }
     if (action === 'call.start') value = { attached: false, call: callInfo };
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
@@ -41,7 +40,6 @@ function makeHarness(options = {}) {
     return { ok: true, status: 200, json: async () => ({ ok: true, value }) };
   }
   const sandbox = { window: { __ModuleLoader__: { load(m) { loaded = m; } }, AudioContext: FakeAudioContext }, navigator: {}, document: { baseURI: 'http://192.168.1.10:3081/' }, fetch: fetchStub, URL, URLSearchParams, Blob, atob, btoa, TextEncoder, performance, setTimeout, clearTimeout, setInterval, clearInterval, console, Promise, Uint8Array, Float32Array, Int16Array, ArrayBuffer, DataView, MediaRecorder: FakeMediaRecorder, DOMException, AbortController, Error };
-  if (options.streamTts) sandbox.ReadableStream = globalThis.ReadableStream;
   if (options.secureMic) sandbox.navigator.mediaDevices = { getUserMedia: async () => { getUserMediaCount++; return { getTracks: () => [{ stop() {} }] }; } };
   vm.createContext(sandbox); vm.runInContext(fs.readFileSync(path.join(here, '..', 'src', 'client.js'), 'utf8'), sandbox, { filename: 'client.js' });
   const fakeReact = { createElement() {}, Fragment: 'Fragment', useState() {}, useEffect() {}, useRef() {}, useMemo() {}, useCallback() {}, useSyncExternalStore() {} };
@@ -221,14 +219,15 @@ test('auto mode captures raw PCM without waiting for MediaRecorder decoding', as
   } finally { engine.destroy(); }
 });
 
-test('first TTS clause streams and remaining clauses prefetch', async () => {
-  const { mod, calls } = makeHarness({ streamTts: true });
+test('TTS playback buffers whole clauses and never uses streamed PCM chunks', async () => {
+  const { mod, calls } = makeHarness();
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
   try {
     await engine.start({ sessionId: 's1' });
     await engine.speakSegments(['你好呀，今天怎么样？'], 'call_1', { entry: { id: 'e1', text: '你好呀，今天怎么样？', visibleChars: 0 } });
-    assert.ok(calls.some(c => c.action === 'call.speak-stream' && c.body.text === '你好呀，'), 'first clause uses the streaming endpoint');
-    assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '今天怎么样？'), 'remaining clause is prefetched through the buffered endpoint');
+    assert.ok(!calls.some(c => c.action === 'call.speak-stream'), 'no streamed chunks');
+    assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '你好呀，'), 'first clause is buffered');
+    assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '今天怎么样？'), 'remaining clause is prefetched as a complete buffer');
     assert.equal(engine.snapshot().error, '');
   } finally { engine.destroy(); }
 });
