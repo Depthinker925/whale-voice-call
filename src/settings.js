@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { LANGUAGE_CODES, VOICE_IDS } from './languages.js';
 import { DEFAULT_PERSONA_PROMPT } from './default-persona.js';
+import { CARD_STYLE_IDS, DEFAULT_CARD_STYLE, normalizeCardStyle } from './card-styles.js';
 
 export { DEFAULT_PERSONA_PROMPT };
 export class SettingsError extends Error {
@@ -11,7 +12,7 @@ export class SettingsError extends Error {
 export const PERSONA_FIELDS = [
   { key: 'prompt', label: '人设提示词', max: 12000 },
 ];
-export const DEFAULT_PERSONA = Object.freeze({ prompt: DEFAULT_PERSONA_PROMPT });
+export const DEFAULT_PERSONA = Object.freeze({ prompt: DEFAULT_PERSONA_PROMPT, colloquial: true });
 export const HANGUP_SOUND_IDS = Object.freeze(['wood', 'glass']);
 export const DEFAULT_LIVE2D = Object.freeze({ enabled: true, mobileEnabled: false, modelDir: '' });
 
@@ -29,7 +30,7 @@ export function defaultSettings(dataDir) {
     hangupSound: 'wood',
     persona: { ...DEFAULT_PERSONA },
     memoryPath: defaultMemoryPath(dataDir),
-    cards: { enabled: true },
+    cards: { enabled: true, style: DEFAULT_CARD_STYLE },
     live2d: { ...DEFAULT_LIVE2D },
   };
 }
@@ -67,8 +68,14 @@ export function mergeSettings(current, patch, dataDir) {
   const oldLive2d = current && current.live2d && typeof current.live2d === 'object' && !Array.isArray(current.live2d) ? current.live2d : {};
   const base = {
     ...defaultSettings(dataDir), ...current,
-    persona: { prompt: typeof oldPersona.prompt === 'string' ? oldPersona.prompt : DEFAULT_PERSONA_PROMPT },
-    cards: { ...(current?.cards ?? {}) },
+      persona: {
+        prompt: typeof oldPersona.prompt === 'string' ? oldPersona.prompt : DEFAULT_PERSONA_PROMPT,
+        colloquial: typeof oldPersona.colloquial === 'boolean' ? oldPersona.colloquial : DEFAULT_PERSONA.colloquial,
+      },
+    cards: {
+      enabled: typeof current?.cards?.enabled === 'boolean' ? current.cards.enabled : true,
+      style: normalizeCardStyle(current?.cards?.style),
+    },
     live2d: {
       enabled: typeof oldLive2d.enabled === 'boolean' ? oldLive2d.enabled : DEFAULT_LIVE2D.enabled,
       mobileEnabled: typeof oldLive2d.mobileEnabled === 'boolean' ? oldLive2d.mobileEnabled : DEFAULT_LIVE2D.mobileEnabled,
@@ -98,14 +105,19 @@ export function mergeSettings(current, patch, dataDir) {
   }
   if ('persona' in patch) {
     if (patch.persona === null || typeof patch.persona !== 'object' || Array.isArray(patch.persona)) throw new SettingsError('人设内容格式不正确');
-    const persona = { prompt: base.persona.prompt };
+    const persona = { prompt: base.persona.prompt, colloquial: base.persona.colloquial };
     for (const field of PERSONA_FIELDS) if (field.key in patch.persona) persona[field.key] = text(patch.persona[field.key] ?? '', field.label, field.max).trimEnd();
+    if ('colloquial' in patch.persona) persona.colloquial = bool(patch.persona.colloquial, '像人类一样说口语化的短句');
     next.persona = persona;
   }
   if ('memoryPath' in patch) next.memoryPath = resolveMemoryPath(patch.memoryPath, dataDir);
   if ('cards' in patch) {
     if (patch.cards === null || typeof patch.cards !== 'object' || Array.isArray(patch.cards)) throw new SettingsError('卡片设置格式不正确');
     if ('enabled' in patch.cards) next.cards = { ...base.cards, enabled: bool(patch.cards.enabled, '每日卡片开关') };
+    if ('style' in patch.cards) {
+      if (!CARD_STYLE_IDS.includes(patch.cards.style)) throw new SettingsError('不支持所选的卡片风格');
+      next.cards = { ...next.cards, style: patch.cards.style };
+    }
   }
   if ('live2d' in patch) {
     if (patch.live2d === null || typeof patch.live2d !== 'object' || Array.isArray(patch.live2d)) throw new SettingsError('Live2D 设置格式不正确');

@@ -682,6 +682,32 @@ window.__ModuleLoader__.load({
       ".wvc-card-tile img{width:100%;height:auto;display:block;border-radius:11px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);box-shadow:0 8px 24px rgba(0,0,0,.08)}",
       ".wvc-card-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}",
       ".wvc-card-info{font-size:11px;line-height:1.55;color:var(--dsw-alias-label-secondary);word-break:break-word}",
+      ".wvc-cards-view{position:relative}",
+      ".wvc-cards-track{position:relative;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch;scrollbar-width:none;border-radius:18px;touch-action:pan-x pan-y}",
+      ".wvc-cards-track::-webkit-scrollbar{display:none}",
+      ".wvc-card-slide{flex:0 0 100%;min-width:0;scroll-snap-align:center;scroll-snap-stop:always;display:flex;flex-direction:column;align-items:center;gap:9px;padding:4px 0 6px}",
+      ".wvc-card-frame{width:min(360px,84vw)}",
+      ".wvc-card-frame img{width:100%;height:auto;display:block;border-radius:16px;border:1px solid var(--dsw-alias-border-l2);box-shadow:0 14px 40px rgba(0,0,0,.14);background:var(--dsw-alias-bg-base)}",
+      ".wvc-card-caption{width:min(360px,84vw);display:flex;flex-direction:column;gap:8px;padding:0 2px}",
+      ".wvc-card-date-row{display:flex;align-items:baseline;justify-content:space-between;gap:10px}",
+      ".wvc-card-date{font-size:15px;font-weight:650;letter-spacing:.02em;color:var(--dsw-alias-label-primary);font-variant-numeric:tabular-nums}",
+      ".wvc-card-meta{font-size:11px;color:var(--dsw-alias-label-secondary);line-height:1.5}",
+      ".wvc-card-nav{display:flex;align-items:center;justify-content:center;gap:12px;margin-top:8px}",
+      ".wvc-card-counter{font-size:12px;color:var(--dsw-alias-label-secondary);font-variant-numeric:tabular-nums;min-width:76px;text-align:center}",
+      ".wvc-card-nav-btn{width:36px;height:36px;border-radius:50%;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:18px;line-height:1;cursor:pointer;display:grid;place-items:center;padding:0}",
+      ".wvc-card-nav-btn:disabled{opacity:.32;cursor:default}",
+      ".wvc-card-hint{text-align:center;margin-top:8px;font-size:11px;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-btn--danger{border-color:#dc2626;background:#dc2626;color:#fff}",
+      ".wvc-style-gallery{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:12px}",
+      ".wvc-style-option{min-width:0;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:14px;border:1.5px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);cursor:pointer;text-align:left;color:inherit;font:inherit;transition:border-color .16s ease,transform .16s ease,box-shadow .16s ease}",
+      ".wvc-style-option:hover{transform:translateY(-1px)}",
+      ".wvc-style-option--active{border-color:#2563eb;box-shadow:0 0 0 2px rgba(37,99,235,.22)}",
+      ".wvc-style-option img{width:100%;height:auto;display:block;border-radius:9px;border:1px solid var(--dsw-alias-border-l2);background:#111}",
+      ".wvc-style-name{display:flex;flex-direction:column;gap:2px;font-size:13px;font-weight:650;color:var(--dsw-alias-label-primary)}",
+      ".wvc-style-name small{font-size:11px;font-weight:500;letter-spacing:.02em;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-style-desc{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-style-selected{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-style-selected strong{color:var(--dsw-alias-label-primary)}",
       ".wvc-recent-list{display:flex;flex-direction:column;gap:0}",
       ".wvc-recent-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:12px;line-height:1.5}",
       ".wvc-recent-row:last-child{border-bottom:0}",
@@ -802,7 +828,7 @@ window.__ModuleLoader__.load({
       "@media(max-height:650px){.wvc-phone{height:100dvh;min-height:0}.wvc-hero{padding-top:12px}.wvc-avatar{width:62px;height:62px}.wvc-avatar svg{width:37px;height:37px}.wvc-name{margin-top:8px;font-size:19px}.wvc-timer{margin-top:5px;font-size:31px}.wvc-captions{margin-top:7px}.wvc-controls{gap:7px;padding-top:2px}.wvc-action{min-height:82px}}",
       ".wvc-switch::before{content:\"\";position:absolute;inset:-9px -2px}",
       ".wvc-btn--small{min-height:36px}",
-      "@media(max-width:720px){.wvc-btn--small{min-height:40px}}",
+      "@media(max-width:720px){.wvc-btn--small{min-height:40px}.wvc-style-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}",
       "@media(prefers-reduced-motion:reduce){.wvc-wave span{animation:none;height:8px}.wvc-primary--listening{animation:none}.wvc-bubble{animation:none}.wvc-spinner{animation-duration:2.4s}.wvc-progress-fill,.wvc-progress--indeterminate .wvc-progress-fill,.wvc-progress--error .wvc-progress-fill,.wvc-badge--busy .wvc-badge__dot,.wvc-step--running .wvc-step-marker{animation:none}.wvc-progress--indeterminate .wvc-progress-fill{width:55%;min-width:55%}}",
       ".wvc-header-btn:focus-visible,.wvc-side-btn:focus-visible{outline:2px solid var(--dsw-alias-border-selected);outline-offset:2px}",
       ".wvc-settings button:focus-visible,.wvc-settings a:focus-visible,.wvc-settings input:focus-visible,.wvc-settings select:focus-visible,.wvc-settings textarea:focus-visible{outline:2px solid var(--dsw-alias-border-selected);outline-offset:2px}",
@@ -810,33 +836,38 @@ window.__ModuleLoader__.load({
       ".wvc-phone::-webkit-scrollbar{display:none}",
       "@media(max-width:620px){.wvc-close-btn{width:44px;height:44px}.wvc-keyboard input,.wvc-keyboard button{height:44px}}",
       "@media(max-width:720px){.wvc-refresh-time{white-space:normal}.wvc-deploy{padding:14px}.wvc-deploy-head{align-items:stretch}}",
-      ".wvc-phone--call{overflow:hidden}",
-      ".wvc-close-btn--floating{position:absolute;top:calc(16px + env(safe-area-inset-top,0px));right:18px;z-index:4}",
-      ".wvc-call-surface{position:relative;z-index:2;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;padding:calc(14px + env(safe-area-inset-top,0px)) 20px calc(16px + env(safe-area-inset-bottom,0px));opacity:0;transform:translateY(10px);transition:opacity .55s ease, transform .55s cubic-bezier(.2,.75,.2,1);pointer-events:none}",
+      ".wvc-phone--call{overflow:hidden;background:#04060b}",
+      ".wvc-phone--call::before{display:none}",
+      ".wvc-close-btn--floating{position:absolute;top:calc(16px + env(safe-area-inset-top,0px));right:18px;z-index:6}",
+      ".wvc-call-surface{position:relative;z-index:2;display:flex;flex-direction:column;flex:1 1 auto;min-height:0;padding:calc(14px + env(safe-area-inset-top,0px)) 20px calc(16px + env(safe-area-inset-bottom,0px));opacity:0;transform:translateY(10px);transition:opacity .55s ease, transform .55s cubic-bezier(.2,.75,.2,1);pointer-events:none;overflow:hidden}",
       ".wvc-call-surface--visible{opacity:1;transform:none;pointer-events:auto}",
       ".wvc-call-surface--leaving{opacity:0;transform:translateY(8px) scale(.985);pointer-events:none}",
-      ".wvc-call-top{flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
-      ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(244,249,255,.82)}",
-      ".wvc-stage{position:relative;flex:1 1 auto;min-height:150px;border-radius:28px;overflow:hidden;background:radial-gradient(85% 70% at 50% 45%,rgba(48,96,190,.28),rgba(8,16,32,0) 70%)}",
-      ".wvc-live2d-stage{position:absolute;inset:0;width:100%;height:100%}",
-      ".wvc-stage-fallback{position:absolute;inset:0;margin:auto;max-width:min(88%,392px);max-height:100%;width:auto;height:auto;object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;filter:drop-shadow(0 26px 42px rgba(0,0,0,.38));transition:opacity .45s ease}",
+      ".wvc-call-scrim{position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(180deg,rgba(3,6,12,.58) 0%,rgba(3,6,12,.18) 12%,rgba(3,6,12,0) 26%,rgba(3,6,12,0) 46%,rgba(3,6,12,.6) 68%,rgba(3,6,12,.9) 100%)}",
+      ".wvc-call-top{position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
+      ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(248,251,255,.92);text-shadow:0 2px 18px rgba(0,0,0,.6)}",
+      ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
+      ".wvc-stage{position:absolute;inset:0;z-index:0;min-height:0;border-radius:0;overflow:hidden;background:radial-gradient(120% 64% at 50% 16%,#2c4e8f 0%,#172744 38%,#080d17 74%,#04060b 100%)}",
+      ".wvc-live2d-stage{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}",
+      ".wvc-stage-fallback{position:absolute;left:50%;top:1.4%;width:88%;max-width:none;height:auto;transform:translateX(-50%);object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;opacity:0;transition:opacity .65s ease;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%)}",
+      ".wvc-stage-fallback--ready{opacity:1}",
       ".wvc-stage-fallback--hidden{opacity:0}",
-      ".wvc-live2d-host{position:absolute;inset:0;z-index:2;opacity:0;transition:opacity .5s ease}",
+      ".wvc-live2d-host{position:absolute;inset:0;z-index:2;opacity:0;transition:opacity .7s ease}",
       ".wvc-live2d-host--live{opacity:1}",
       ".wvc-live2d-canvas{display:block;width:100%;height:100%}",
       ".wvc-stage-empty{position:absolute;inset:0;z-index:0;background:radial-gradient(46% 38% at 50% 46%,rgba(95,151,255,.28),transparent 72%);filter:blur(2px)}",
-      ".wvc-stage-loading{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:30px;height:30px;border-radius:50%;background:rgba(6,12,24,.35)}",
-      ".wvc-stage-loading .wvc-spinner{width:15px;height:15px;border-width:1.5px}",
+      ".wvc-stage-loading{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:rgba(6,12,24,.4)}",
+      ".wvc-stage-loading .wvc-spinner{width:16px;height:16px;border-width:1.5px}",
+      ".wvc-stage-debug{position:absolute;left:50%;top:8%;transform:translateX(-50%);z-index:5;padding:5px 10px;border-radius:9px;background:rgba(0,0,0,.62);color:#fff;font-size:11px;line-height:1.4;white-space:nowrap;pointer-events:none}",
       ".wvc-call-captions{position:relative;z-index:3;flex:0 0 auto;height:clamp(88px,21vh,156px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:8px 2px 4px;padding:6px 2px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%)}",
       ".wvc-call-captions::-webkit-scrollbar{display:none}",
       ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto}",
       ".wvc-call-bubble--user{align-self:flex-end;background:linear-gradient(135deg,rgba(75,134,255,.97),rgba(39,93,214,.97));color:#fff;border-bottom-right-radius:5px}",
-      ".wvc-call-bubble--assistant{align-self:flex-start;background:rgba(255,255,255,.075);border:1px solid rgba(255,255,255,.07);color:rgba(244,248,255,.95);border-bottom-left-radius:5px}",
+      ".wvc-call-bubble--assistant{align-self:flex-start;background:rgba(10,17,31,.62);border:1px solid rgba(255,255,255,.12);color:rgba(248,251,255,.97);border-bottom-left-radius:5px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-shadow:0 1px 8px rgba(0,0,0,.35)}",
       ".wvc-call-bubble--enter{animation:wvc-call-in .3s ease both}",
       ".wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-send .46s cubic-bezier(.2,.75,.2,1) both}",
       "@keyframes wvc-call-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}",
       "@keyframes wvc-call-send{0%{opacity:0;transform:translateY(26px) scale(.94)}65%{opacity:1;transform:translateY(-2px) scale(1.01)}100%{opacity:1;transform:none}}",
-      ".wvc-call-controls{flex:0 0 auto;padding-top:2px}",
+      ".wvc-call-controls{position:relative;z-index:3;flex:0 0 auto;padding-top:2px}",
       ".wvc-controls-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:start;justify-items:center;gap:8px}",
       ".wvc-control-slot{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:0}",
       ".wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:12px}",
@@ -863,7 +894,7 @@ window.__ModuleLoader__.load({
       ".wvc-fail .wvc-btn{min-height:40px}",
       ".wvc-portal--leaving{background:rgba(1,4,10,0);transition:background .5s ease}",
       "@media(max-width:620px){.wvc-call-surface{padding-left:16px;padding-right:16px}.wvc-call-captions{height:clamp(86px,20vh,146px)}.wvc-call-controls .wvc-primary{width:84px;height:84px}}",
-      "@media(max-height:650px){.wvc-call-top .wvc-timer{font-size:22px}.wvc-call-captions{height:84px;margin-top:4px;margin-bottom:2px}.wvc-stage{min-height:120px}.wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:8px}.wvc-call-controls .wvc-primary{width:74px;height:74px}}",
+      "@media(max-height:650px){.wvc-call-top .wvc-timer{font-size:22px}.wvc-call-captions{height:84px;margin-top:4px;margin-bottom:2px}.wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:8px}.wvc-call-controls .wvc-primary{width:74px;height:74px}}",
       "@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter{animation:none}.wvc-connecting-ring::after{animation:none}.wvc-call-surface{transition:none}}"
     ].join('\n');
 
@@ -933,6 +964,13 @@ window.__ModuleLoader__.load({
       const response = await fetch(url, { credentials: 'same-origin' });
       if (!response.ok) throw new Error('Live2D 资源返回 HTTP ' + response.status);
       return await response.json();
+    }
+    function withTimeout(promise, ms, label) {
+      return new Promise((resolve, reject) => {
+        let settled = false; const done = (fn, value) => { if (settled) return; settled = true; clearTimeout(timer); fn(value); };
+        const timer = setTimeout(() => done(reject, new Error(label + '超时')), ms);
+        Promise.resolve(promise).then(value => done(resolve, value), error => done(reject, error));
+      });
     }
     function rewriteLive2DModel(raw, cap) {
       const json = JSON.parse(JSON.stringify(raw || {}));
@@ -1059,6 +1097,8 @@ window.__ModuleLoader__.load({
     function Live2DStage({ engine, settings, live2dInfo }) {
       const hostRef = useRef(null);
       const [status, setStatus] = useState('static');
+      const [previewReady, setPreviewReady] = useState(false);
+      const [stageNote, setStageNote] = useState('');
       const mobile = isMobileViewport();
       const live2d = settings && settings.live2d || {};
       const previewAvailable = Boolean(live2dInfo && live2dInfo.available);
@@ -1066,9 +1106,19 @@ window.__ModuleLoader__.load({
       const cap = mobile ? 1024 : 2048;
       const shouldLive = Boolean(engine && live2d.enabled !== false && previewAvailable && (!mobile || live2d.mobileEnabled === true));
       useEffect(() => {
+        if (!previewAvailable) { setPreviewReady(false); return undefined; }
+        let cancelled = false; let done = false; setPreviewReady(false);
+        const finish = () => { if (done || cancelled) return; done = true; setPreviewReady(true); };
+        const img = new Image();
+        img.onload = () => { if (typeof img.decode === 'function') img.decode().then(finish, finish); else finish(); };
+        img.onerror = finish;
+        img.src = previewUrl;
+        return () => { cancelled = true; img.onload = null; img.onerror = null; };
+      }, [previewAvailable, previewUrl]);
+      useEffect(() => {
         if (!shouldLive) { setStatus('static'); return undefined; }
         let cancelled = false; let app = null; let model = null; let driver = null; let tickerCallback = null; let resizeObserver = null; let onVisibility = null; let onContextLost = null; let canvas = null;
-        setStatus('loading');
+        setStatus('loading'); setStageNote('');
         function cleanup() {
           try { if (resizeObserver) resizeObserver.disconnect(); } catch {}
           try { if (onVisibility) document.removeEventListener('visibilitychange', onVisibility); } catch {}
@@ -1082,7 +1132,7 @@ window.__ModuleLoader__.load({
         }
         (async () => {
           try {
-            if (!canUseLive2D(cap)) { if (!cancelled) setStatus('static'); return; }
+            if (!canUseLive2D(cap)) { if (!cancelled) { setStageNote('「大肥鱼」暂不可用：WebGL2 未就绪，已显示静态立绘'); setStatus('static'); } return; }
             const vendor = await loadLive2DScripts();
             if (cancelled || !hostRef.current) return;
             const PIXI = vendor.PIXI; if (!PIXI || !vendor.Live2DModel) throw new Error('Live2D 渲染组件不完整');
@@ -1090,13 +1140,19 @@ window.__ModuleLoader__.load({
             if (!vendor.__wvcConfigured) { if (typeof vendor.configureCubismSDK === 'function') vendor.configureCubismSDK({ memorySizeMB: 64 }); vendor.__wvcConfigured = true; }
             const [raw, assets] = await Promise.all([fetchLive2DJson(assetUrl('live2d/model3')), fetchLive2DJson(assetUrl('live2d/stage'))]);
             if (cancelled || !hostRef.current) return;
+            const rewritten = rewriteLive2DModel(raw, cap);
+            try { await withTimeout(fetchLive2DJson(assetUrl('live2d/warm?cap=' + cap)), 5000, '纹理预热'); } catch (error) { try { console.warn('[whale-voice-call] Live2D texture warm skipped', error && error.message || error); } catch {} }
+            if (cancelled || !hostRef.current) return;
+            const textureUrls = Array.isArray(rewritten.FileReferences && rewritten.FileReferences.Textures) ? rewritten.FileReferences.Textures : [];
+            try { await withTimeout(Promise.all(textureUrls.map(url => new Promise((resolve, reject) => { const img = new Image(); img.onload = () => resolve(); img.onerror = () => reject(new Error('Live2D 贴图加载失败')); img.src = url; }))), 7000, '贴图预加载'); } catch (error) { try { console.warn('[whale-voice-call] Live2D texture preload skipped', error && error.message || error); } catch {} }
+            if (cancelled || !hostRef.current) return;
             const Host = hostRef.current; const rect = Host.getBoundingClientRect(); const width = Math.max(120, Math.round(rect.width || 320)); const height = Math.max(160, Math.round(rect.height || 360));
             app = new PIXI.Application();
             await app.init({ preference: 'webgl', width, height, backgroundAlpha: 0, antialias: !mobile, autoDensity: true, resolution: Math.min(window.devicePixelRatio || 1, mobile ? 1.5 : 2) });
             if (cancelled) { cleanup(); return; }
             app.ticker.maxFPS = mobile ? 30 : 60;
             canvas = app.canvas; canvas.className = 'wvc-live2d-canvas'; Host.appendChild(canvas);
-            model = await vendor.Live2DModel.from(rewriteLive2DModel(raw, cap), { autoUpdate: false, autoHitTest: false, autoFocus: false, idleMotionGroup: '__wvc_no_idle__', motionPreload: 'NONE', anchorMode: 'canvas' });
+            model = await vendor.Live2DModel.from(rewritten, { autoUpdate: false, autoHitTest: false, autoFocus: false, idleMotionGroup: '__wvc_no_idle__', motionPreload: 'NONE', anchorMode: 'canvas' });
             if (cancelled) { cleanup(); return; }
             const im = model.internalModel; im.lipSync = false; im.eyeBlink = undefined; im.breath = undefined;
             model.anchor.set(0.5, 0.5); app.stage.addChild(model);
@@ -1104,7 +1160,11 @@ window.__ModuleLoader__.load({
               if (!model || !app) return; const w = app.screen.width, h = app.screen.height;
               const mw = (model.internalModel && Number(model.internalModel.width)) || Number(model.width) || 852; const mh = (model.internalModel && Number(model.internalModel.height)) || Number(model.height) || 852;
               if (!(w > 0 && h > 0 && mw > 0 && mh > 0)) return;
-              const scale = Math.min(w / mw, h / mh) * 0.98; model.scale.set(scale); model.position.set(w / 2, h / 2);
+              // Full-bleed knee-up framing: head near the top, cropped around the knees, feet never shown.
+              const scale = Math.max(h / (mh * 0.64), (w / mw) * 2.85);
+              model.scale.set(scale);
+              const canvasH = mh * scale;
+              model.position.set(w / 2, h * 0.055 + canvasH * 0.46);
             };
             fit();
             try {
@@ -1120,19 +1180,29 @@ window.__ModuleLoader__.load({
             document.addEventListener('visibilitychange', onVisibility);
             onContextLost = (event) => { try { event.preventDefault(); } catch {} try { if (app) app.ticker.stop(); } catch {} if (!cancelled) setStatus('static'); };
             canvas.addEventListener('webglcontextlost', onContextLost);
-            if (!cancelled) setStatus('live');
+            try { app.renderer.render(app.stage); } catch {}
+            await new Promise(resolve => {
+              let settled = false; const finish = () => { if (settled) return; settled = true; resolve(); };
+              const timer = setTimeout(finish, 400);
+              if (typeof requestAnimationFrame !== 'function') { finish(); return; }
+              requestAnimationFrame(() => requestAnimationFrame(() => { clearTimeout(timer); finish(); }));
+            });
+            if (cancelled) { cleanup(); return; }
+            try { app.renderer.render(app.stage); } catch {}
+            if (!cancelled) { setStageNote(''); setStatus('live'); }
           } catch (error) {
             try { console.warn('[whale-voice-call] Live2D unavailable', error && error.message || error); } catch {}
-            if (!cancelled) setStatus('static');
+            if (!cancelled) { setStageNote('Live2D 未能加载：' + (error && error.message || String(error))); setStatus('static'); }
             try { cleanup(); } catch {}
           }
         })();
         return () => { cancelled = true; cleanup(); };
       }, [shouldLive, cap, engine]);
       return h('div', { className: 'wvc-live2d-stage' },
-        previewAvailable ? h('img', { className: 'wvc-stage-fallback' + (status === 'live' ? ' wvc-stage-fallback--hidden' : ''), src: previewUrl, alt: '', 'aria-hidden': true, draggable: false }) : h('div', { className: 'wvc-stage-empty', 'aria-hidden': true }),
+        previewAvailable ? h('img', { className: 'wvc-stage-fallback' + (previewReady ? ' wvc-stage-fallback--ready' : '') + (status === 'live' ? ' wvc-stage-fallback--hidden' : ''), src: previewUrl, alt: '', 'aria-hidden': true, draggable: false }) : h('div', { className: 'wvc-stage-empty', 'aria-hidden': true }),
         h('div', { className: 'wvc-live2d-host' + (status === 'live' ? ' wvc-live2d-host--live' : ''), ref: hostRef, 'aria-hidden': true }),
-        status === 'loading' ? h('div', { className: 'wvc-stage-loading', role: 'status', 'aria-label': '角色载入中' }, Spinner()) : null
+        status === 'loading' && !previewReady ? h('div', { className: 'wvc-stage-loading', role: 'status', 'aria-label': '角色载入中' }, Spinner()) : null,
+        stageNote ? h('div', { className: 'wvc-stage-debug', role: 'status' }, stageNote) : null
       );
     }
 
@@ -1360,8 +1430,10 @@ window.__ModuleLoader__.load({
         else {
           body = h(React.Fragment, null,
             h('div', { className: 'wvc-call-surface' + (connected || leaving ? ' wvc-call-surface--visible' : '') + (leaving ? ' wvc-call-surface--leaving' : '') },
-              h('div', { className: 'wvc-call-top' }, h('div', { className: 'wvc-timer', 'aria-label': '通话计时' }, timerText)),
               renderStage(),
+              h('div', { className: 'wvc-call-scrim', 'aria-hidden': true }),
+              h('div', { className: 'wvc-call-top' }, h('div', { className: 'wvc-timer', 'aria-label': '通话计时' }, timerText)),
+              h('div', { className: 'wvc-call-spacer', 'aria-hidden': true }),
               renderCaptions(),
               inlineError && connected ? h('div', { className: 'wvc-error wvc-error--inline', role: 'alert' }, inlineError) : null,
               renderControls(),
@@ -1390,6 +1462,10 @@ window.__ModuleLoader__.load({
       const [workspacesOpen, setWorkspacesOpen] = useState(false); const [workspaces, setWorkspaces] = useState([]); const [workspacesLoading, setWorkspacesLoading] = useState(false); const [workspacesError, setWorkspacesError] = useState('');
       const [pendingWorkspace, setPendingWorkspace] = useState(null); const [creatingWhale, setCreatingWhale] = useState(false); const [createWhaleError, setCreateWhaleError] = useState('');
       const previewAudioRef = useRef(null);
+      const [styleSamples, setStyleSamples] = useState(null); const [styleSamplesError, setStyleSamplesError] = useState(''); const [styleSamplesLoading, setStyleSamplesLoading] = useState(false);
+      const [deleteTarget, setDeleteTarget] = useState(''); const [deleting, setDeleting] = useState(false); const [cardIndex, setCardIndex] = useState(0);
+      const cardsTrackRef = useRef(null);
+      const cardCount = boot && Array.isArray(boot.cards) ? boot.cards.length : 0;
       const liveSpeechPhase = deploymentPhase(boot && boot.speech);
       const liveSpeechBusy = DEPLOY_BUSY_PHASES.includes(liveSpeechPhase);
       const liveSpeechReady = Boolean(boot && boot.speech && boot.speech.ready);
@@ -1418,6 +1494,18 @@ window.__ModuleLoader__.load({
       useEffect(() => { loadEverything(); }, []);
       useEffect(() => { if (tab === 'memory' && boot && !memLoaded && !memLoading) loadMemory(memPath || boot.settings.memoryPath); }, [tab, boot]);
       useEffect(() => {
+        if (tab !== 'cards' || styleSamples || styleSamplesLoading || styleSamplesError) return;
+        setStyleSamplesLoading(true);
+        api('cards.preview').then(result => setStyleSamples(result && Array.isArray(result.styles) ? result.styles : []))
+          .catch(error => setStyleSamplesError(error && error.message || String(error)))
+          .finally(() => setStyleSamplesLoading(false));
+      }, [tab, styleSamples, styleSamplesLoading, styleSamplesError]);
+      useEffect(() => {
+        if (tab !== 'cards') return undefined;
+        const timer = setTimeout(() => { const node = cardsTrackRef.current; if (!node) return; node.scrollLeft = node.scrollWidth; setCardIndex(Math.max(0, cardCount - 1)); }, 40);
+        return () => clearTimeout(timer);
+      }, [tab, cardCount]);
+      useEffect(() => {
         if (!deploying && !liveSpeechBusy) return undefined;
         let cancelled = false; let timer = null; let quietAttempts = 0;
         async function pollDeploy() {
@@ -1441,7 +1529,7 @@ window.__ModuleLoader__.load({
       function patchLive2d(patch) { setDraft(value => value ? Object.assign({}, value, { live2d: Object.assign({}, value.live2d || {}, patch) }) : value); }
       function patchPersona(key, value) { setDraft(current => current ? Object.assign({}, current, { persona: Object.assign({}, current.persona, { [key]: value }) }) : current); }
       function applySettingsResult(result) {
-        setBoot(previous => previous ? Object.assign({}, previous, { settings: result.settings, live2d: result.live2d || previous.live2d, memory: result.memory || previous.memory, speech: result.speech || previous.speech, tts: result.tts || previous.tts, activeCall: result.activeCall === undefined ? previous.activeCall : result.activeCall, personaUndoAvailable: typeof result.personaUndoAvailable === 'boolean' ? result.personaUndoAvailable : previous.personaUndoAvailable, defaultPersonaPrompt: typeof result.defaultPersonaPrompt === 'string' ? result.defaultPersonaPrompt : previous.defaultPersonaPrompt, lastSessionsRefreshAt: result.lastSessionsRefreshAt || previous.lastSessionsRefreshAt }) : previous);
+        setBoot(previous => previous ? Object.assign({}, previous, { settings: result.settings, live2d: result.live2d || previous.live2d, memory: result.memory || previous.memory, speech: result.speech || previous.speech, tts: result.tts || previous.tts, activeCall: result.activeCall === undefined ? previous.activeCall : result.activeCall, personaUndoAvailable: typeof result.personaUndoAvailable === 'boolean' ? result.personaUndoAvailable : previous.personaUndoAvailable, defaultPersonaPrompt: typeof result.defaultPersonaPrompt === 'string' ? result.defaultPersonaPrompt : previous.defaultPersonaPrompt, cards: Array.isArray(result.cards) ? result.cards : previous.cards, lastSessionsRefreshAt: result.lastSessionsRefreshAt || previous.lastSessionsRefreshAt }) : previous);
         setDraft(cloneSettings(result.settings));
         if (result.selectedSession) setSessions(list => { const exists = list.some(item => item.id === result.selectedSession.id); return exists ? list.map(item => item.id === result.selectedSession.id ? Object.assign({}, item, result.selectedSession) : item) : [result.selectedSession].concat(list); });
       }
@@ -1502,7 +1590,7 @@ window.__ModuleLoader__.load({
       function restoreDefaultPersona() {
         if (saving || personaRestoring) return;
         const prompt = typeof boot.defaultPersonaPrompt === 'string' ? boot.defaultPersonaPrompt : '';
-        setDraft(current => current ? Object.assign({}, current, { persona: Object.assign({}, current.persona, { prompt }) }) : current);
+        setDraft(current => current ? Object.assign({}, current, { persona: Object.assign({}, current.persona, { prompt, colloquial: true }) }) : current);
         flash('已填入默认人设，点“保存人设”后生效');
       }
       async function restorePreviousPersona() {
@@ -1519,14 +1607,36 @@ window.__ModuleLoader__.load({
       async function saveMemory() { if (memSaving) return; setMemSaving(true); setSaveError(''); try { const result = await api('memory.save', { path: memPath, content: memContent, baseHash: memHash }); setMemContent(result.content); setMemHash(result.baseHash); setMemPath(result.path); setMemExists(true); setMemAutoCount(result.autoEntries || 0); setBoot(previous => { if (!previous) return previous; const next = Object.assign({}, previous); next.settings = Object.assign({}, previous.settings, { memoryPath: result.path }); next.memory = Object.assign({}, previous.memory, { path: result.path, exists: true, bytes: new TextEncoder().encode(result.content).length, autoEntries: result.autoEntries || 0, undoAvailable: false }); return next; }); setDraft(current => current ? Object.assign({}, current, { memoryPath: result.path }) : current); flash('记忆已保存'); } catch (error) { if (error && error.code === 'MEMORY_CONFLICT' && error.extra) { setMemContent(error.extra.content || ''); setMemHash(error.extra.baseHash || ''); setMemPath(error.extra.path || memPath); setMemLoaded(true); } setNotice(''); setSaveError(error && error.message || String(error)); } finally { setMemSaving(false); } }
       async function undoMemory() { if (memSaving) return; setMemSaving(true); setSaveError(''); try { const result = await api('memory.undo'); setMemContent(result.content); setMemHash(result.baseHash); setMemPath(result.path); setMemAutoCount(result.autoEntries || 0); setBoot(previous => previous ? Object.assign({}, previous, { memory: Object.assign({}, previous.memory, { undoAvailable: false, autoEntries: result.autoEntries || 0, path: result.path }) }) : previous); flash('已撤销最近一次自动记忆更新'); } catch (error) { setSaveError(error && error.message || String(error)); } finally { setMemSaving(false); } }
       async function generateTodayCard() { setCardBusy(true); setSaveError(''); try { await api('cards.generate', {}); const cards = await api('cards.list'); setBoot(previous => previous ? Object.assign({}, previous, { cards }) : previous); flash('今日卡片已生成'); } catch (error) { setNotice(''); setSaveError(error && error.message || String(error)); } finally { setCardBusy(false); } }
+      function selectCardStyle(styleId) { setDraft(current => current ? Object.assign({}, current, { cards: Object.assign({}, current.cards, { style: styleId }) }) : current); }
+      function retryStyleSamples() { setStyleSamplesError(''); }
+      function syncCardIndex() {
+        const node = cardsTrackRef.current; if (!node) return;
+        const slides = Array.from(node.querySelectorAll('.wvc-card-slide')); if (!slides.length) { setCardIndex(0); return; }
+        let best = 0, bestDist = Infinity;
+        slides.forEach((slide, index) => { const dist = Math.abs(slide.offsetLeft - node.scrollLeft); if (dist < bestDist) { bestDist = dist; best = index; } });
+        setCardIndex(best);
+      }
+      function scrollCards(direction) {
+        const node = cardsTrackRef.current; if (!node) return;
+        const width = node.clientWidth || 320;
+        try { node.scrollBy({ left: direction * width, behavior: 'smooth' }); } catch { node.scrollLeft += direction * width; }
+      }
+      async function confirmDeleteCard() {
+        if (deleting || !deleteTarget) return;
+        setDeleting(true); setSaveError('');
+        const date = deleteTarget;
+        try { const result = await api('cards.delete', { date }); setBoot(previous => previous ? Object.assign({}, previous, { cards: Array.isArray(result.cards) ? result.cards : (previous.cards || []).filter(card => card.date !== date) }) : previous); setDeleteTarget(''); flash('卡片已删除'); }
+        catch (error) { setDeleteTarget(''); setSaveError(error && error.message || String(error)); }
+        finally { setDeleting(false); }
+      }
       function changeTab(nextTab) { setSaveError(''); setNotice(''); setTab(nextTab); }
-      if (loading) return h('div', { className: 'wvc-settings' }, h('style', null, CSS), h('div', { className: 'wvc-loading' }, Spinner(), '正在读取 Whale Voice Call 设置…'));
-      if (loadError || !boot || !draft) return h('div', { className: 'wvc-settings' }, h('style', null, CSS), h('div', { className: 'wvc-kicker' }, 'WHALE VOICE CALL'), h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-retry' }, h('div', { className: 'wvc-banner-error' }, '读取设置失败：' + (loadError || '未知错误')), h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: loadEverything }, '重试')));
+      if (loading) return h('div', { className: 'wvc-settings' }, h('style', null, CSS), h('div', { className: 'wvc-loading' }, Spinner(), '正在读取鲸语来电设置…'));
+      if (loadError || !boot || !draft) return h('div', { className: 'wvc-settings' }, h('style', null, CSS), h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-retry' }, h('div', { className: 'wvc-banner-error' }, '读取设置失败：' + (loadError || '未知错误')), h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: loadEverything }, '重试')));
       const speechReady = liveSpeechReady; const ttsReady = liveTtsReady;
       const speechBusyNow = deploying || liveSpeechBusy;
       const tabs = [['call', '通话与声音'], ['memory', '记忆'], ['persona', '人设'], ['cards', '卡片']];
       function renderTabs() {
-        return h('div', { className: 'wvc-tabs', role: 'tablist', 'aria-label': 'Whale Voice Call 设置' }, tabs.map(item => h('button', { key: item[0], type: 'button', role: 'tab', 'aria-selected': tab === item[0], className: 'wvc-tab' + (tab === item[0] ? ' wvc-tab--active' : ''), onClick: () => changeTab(item[0]) }, item[1])));
+        return h('div', { className: 'wvc-tabs', role: 'tablist', 'aria-label': '鲸语来电设置' }, tabs.map(item => h('button', { key: item[0], type: 'button', role: 'tab', 'aria-selected': tab === item[0], className: 'wvc-tab' + (tab === item[0] ? ' wvc-tab--active' : ''), onClick: () => changeTab(item[0]) }, item[1])));
       }
       function renderCallTab() {
         const selectedMissing = draft.sessionId && !(sessions || []).some(item => item.id === draft.sessionId);
@@ -1598,6 +1708,7 @@ window.__ModuleLoader__.load({
         return h(React.Fragment, null,
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '只给 TA 的人设'))),
+            h('div', { className: 'wvc-row', style: { marginBottom: 14 } }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '像人类一样说口语化的短句'), h('div', { className: 'wvc-row-desc' }, '开启后，TA 会用更像真人的口语短句和你聊天，文字与通话都生效；随“保存人设”一起保存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': draft.persona.colloquial !== false, 'aria-label': '像人类一样说口语化的短句', onClick: () => patchPersona('colloquial', draft.persona.colloquial === false) })),
             PERSONA_FIELDS.map(field => h('div', { key: field.key, className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-persona-' + field.key }, field.label), h('textarea', { id: 'wvc-persona-' + field.key, className: 'wvc-textarea wvc-textarea--persona', value: draft.persona[field.key] || '', onChange: event => patchPersona(field.key, event.target.value), placeholder: field.placeholder, spellCheck: false })))
           ),
           h('div', { className: 'wvc-inline-actions' },
@@ -1662,15 +1773,53 @@ window.__ModuleLoader__.load({
         );
       }
       function renderCardsTab() {
-        const cards = boot.cards || [];
+        const cards = Array.isArray(boot.cards) ? boot.cards : [];
+        const ordered = cards.slice().sort((a, b) => String(a.date).localeCompare(String(b.date)));
+        const currentStyleId = draft.cards && draft.cards.style || 'corporate';
+        const styles = Array.isArray(styleSamples) ? styleSamples : [];
+        const selectedStyle = styles.find(item => item.id === currentStyleId) || { label: '企业简洁风', english: 'Corporate Clean' };
+        const safeIndex = ordered.length ? Math.max(0, Math.min(ordered.length - 1, cardIndex)) : 0;
         return h(React.Fragment, null,
           h('section', { className: 'wvc-section' },
-            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '每天 22:00 生成黑白杂志卡片'), h('div', { className: 'wvc-row-desc' }, '开启后，只为有已结束通话的日期生成，不给空白一天做卡。每天 22:00（Asia/Shanghai）执行；电脑不在线时下次启动补做，并标注计划与实际补做时间。22:00 之后的当日通话在挂断后会刷新当天卡片。每张卡始终是纯黑白编辑风。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(draft.cards.enabled), 'aria-label': '开启每天 22:00 卡片', onClick: () => patchDraft({ cards: Object.assign({}, draft.cards, { enabled: !draft.cards.enabled }) }) })),
-            h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving, onClick: () => saveSettings({ cards: { enabled: draft.cards.enabled } }, draft.cards.enabled ? '已开启每日卡片' : '已关闭每日卡片') }, saving ? '保存中…' : '保存卡片开关'), h('button', { type: 'button', className: 'wvc-btn', disabled: cardBusy || saving, onClick: generateTodayCard }, cardBusy ? '正在写 Diary…' : '生成或刷新今日卡片'))
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '卡片生成'), h('div', { className: 'wvc-row-desc' }, '开启后，为有对话的日期生成艺术卡片。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(draft.cards.enabled), 'aria-label': '开启卡片生成', onClick: () => patchDraft({ cards: Object.assign({}, draft.cards, { enabled: !draft.cards.enabled }) }) })),
+            h('p', { className: 'wvc-hint', style: { marginTop: 10 } }, '每天 22:00（电脑本地时间）为鲸语来电预设下有真实交流的日期生成；离线时下次启动补做。切换风格会重绘已有卡片画面，Diary 不会重写。'),
+            h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving, onClick: () => saveSettings({ cards: { enabled: draft.cards.enabled, style: currentStyleId } }, '卡片设置已保存') }, saving ? '保存中…' : '保存卡片设置'), h('button', { type: 'button', className: 'wvc-btn', disabled: cardBusy || saving, onClick: generateTodayCard }, cardBusy ? '正在写 Diary…' : '生成或刷新今日卡片'))
           ),
           h('section', { className: 'wvc-section' },
-            h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '卡片库'), h('p', { className: 'wvc-hint' }, '每张卡片都在本机保存 PNG 与 SVG；点击下方按钮即可下载。Diary 由所选会话实际使用的模型根据人设与当天通话写成。'))),
-            cards.length === 0 ? h('div', { className: 'wvc-empty-state' }, '还没有卡片。当天有已结束的通话后，22:00 会自动生成第一张；也可以先直接点上面的“生成或刷新今日卡片”。') : h('div', { className: 'wvc-gallery' }, cards.map(card => h('div', { key: card.date, className: 'wvc-card-tile' }, h('img', { src: cardUrl(card.date, 'png', false, card.generatedAt), alt: card.date + ' 黑白杂志卡片', loading: 'lazy' }), h('div', { className: 'wvc-card-actions' }, h('a', { className: 'wvc-btn wvc-btn--small', href: cardUrl(card.date, 'png', true, card.generatedAt), download: 'whale-voice-call-' + card.date + '.png' }, '下载 PNG'), h('a', { className: 'wvc-btn wvc-btn--small wvc-btn--ghost', href: cardUrl(card.date, 'svg', true, card.generatedAt), download: 'whale-voice-call-' + card.date + '.svg' }, '下载 SVG')), h('div', { className: 'wvc-card-info' }, card.date + ' · ' + (card.modelLabels || []).join(' / ') + ' · ' + card.durationText + ' · ' + (card.timingLabel || '') + (card.diaryPending ? ' · Diary 待补' : '')))))
+            h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '卡片风格'), h('p', { className: 'wvc-hint' }, '六种原创风格，用固定样例数据预览；选好并保存后，新卡会使用所选风格。'))),
+            h('div', { className: 'wvc-style-selected' }, '当前预览风格：', h('strong', null, selectedStyle.label + ' · ' + selectedStyle.english)),
+            styleSamplesError ? h('div', { className: 'wvc-inline-actions' }, h('span', { className: 'wvc-muted' }, '风格预览加载失败：' + styleSamplesError), h('button', { type: 'button', className: 'wvc-btn wvc-btn--small', onClick: retryStyleSamples }, '重试')) :
+              (!styles.length ? h('div', { className: 'wvc-loading' }, Spinner(), '正在生成风格预览…') :
+                h('div', { className: 'wvc-style-gallery', role: 'radiogroup', 'aria-label': '卡片风格' }, styles.map(style => h('button', { key: style.id, type: 'button', role: 'radio', 'aria-checked': currentStyleId === style.id, className: 'wvc-style-option' + (currentStyleId === style.id ? ' wvc-style-option--active' : ''), onClick: () => selectCardStyle(style.id) },
+                  style.sampleSvg ? h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(style.sampleSvg), alt: style.label + ' 样例预览', loading: 'lazy' }) : null,
+                  h('span', { className: 'wvc-style-name' }, style.label, h('small', null, style.english)),
+                  h('span', { className: 'wvc-style-desc' }, style.description || '')
+                ))))
+          ),
+          h('section', { className: 'wvc-section' },
+            h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '卡片库'), h('p', { className: 'wvc-hint' }, '左右滑动查看之前的卡片；桌面可用下方箭头。每张卡片都在本机保存 PNG 与 SVG。'))),
+            cards.length === 0 ? h('div', { className: 'wvc-empty-state' }, '还没有卡片。当天有真实对话后，22:00 会自动生成第一张；也可以点上面的“生成或刷新今日卡片”。') :
+              h('div', { className: 'wvc-cards-view' },
+                h('div', { className: 'wvc-cards-track', ref: cardsTrackRef, onScroll: syncCardIndex, 'aria-label': '卡片浏览' },
+                  ordered.map(card => h('div', { key: card.date, className: 'wvc-card-slide' },
+                    h('div', { className: 'wvc-card-frame' }, h('img', { src: cardUrl(card.date, 'png', false, (card.generatedAt || '') + '-' + (card.revision || '') + '-' + (card.style || '')), alt: card.date + ' 艺术卡片', loading: 'lazy', draggable: false })),
+                    h('div', { className: 'wvc-card-caption' },
+                      h('div', { className: 'wvc-card-date-row' }, h('span', { className: 'wvc-card-date' }, card.date), h('span', { className: 'wvc-card-meta' }, (card.callCount ? card.callCount + ' 通电话' : '纯文字') + ' · ' + (card.messageCount || 0) + ' 条消息' + (card.diaryPending ? ' · Diary 待补' : ''))),
+                      h('div', { className: 'wvc-card-actions' },
+                        h('a', { className: 'wvc-btn wvc-btn--small', href: cardUrl(card.date, 'png', true, (card.generatedAt || '') + '-' + (card.revision || '')), download: 'whale-voice-call-' + card.date + '.png' }, '下载 PNG'),
+                        h('a', { className: 'wvc-btn wvc-btn--small wvc-btn--ghost', href: cardUrl(card.date, 'svg', true, (card.generatedAt || '') + '-' + (card.revision || '')), download: 'whale-voice-call-' + card.date + '.svg' }, '下载 SVG'),
+                        h('button', { type: 'button', className: 'wvc-btn wvc-btn--small wvc-btn--ghost', style: { color: '#dc2626', borderColor: 'rgba(220,38,38,.35)' }, onClick: () => setDeleteTarget(card.date), 'aria-label': '删除 ' + card.date + ' 的卡片' }, '删除')
+                      )
+                    )
+                  ))
+                ),
+                h('div', { className: 'wvc-card-nav' },
+                  h('button', { type: 'button', className: 'wvc-card-nav-btn', onClick: () => scrollCards(-1), disabled: safeIndex <= 0, 'aria-label': '上一张（更早）', title: '上一张' }, '‹'),
+                  h('span', { className: 'wvc-card-counter' }, ordered.length ? (safeIndex + 1) + ' / ' + ordered.length : '0 / 0'),
+                  h('button', { type: 'button', className: 'wvc-card-nav-btn', onClick: () => scrollCards(1), disabled: safeIndex >= ordered.length - 1, 'aria-label': '下一张（更新）', title: '下一张' }, '›')
+                ),
+                h('div', { className: 'wvc-card-hint' }, '向右滑或按 ‹ 查看更早的卡片')
+              )
           )
         );
       }
@@ -1699,10 +1848,24 @@ window.__ModuleLoader__.load({
         );
         return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
       }
+      function renderDeleteDialog() {
+        if (!deleteTarget) return null;
+        const dialog = h('div', { className: 'wvc-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget && !deleting) setDeleteTarget(''); } },
+          h('div', { className: 'wvc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '确认删除卡片' },
+            h('div', { className: 'wvc-modal-head' }, h('h3', { className: 'wvc-modal-title' }, '删除 ' + deleteTarget + ' 的卡片？'), h('p', { className: 'wvc-modal-hint' }, '删除前请确认')),
+            h('div', { className: 'wvc-modal-body' }, h('p', { className: 'wvc-modal-confirm' }, '会同时删除这张卡片的 PNG 与 SVG 文件，之后不会自动重新生成；今天的卡片仍可点“生成或刷新今日卡片”手动恢复。删除后无法恢复。')),
+            h('div', { className: 'wvc-modal-foot' },
+              h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: () => setDeleteTarget(''), disabled: deleting }, '取消'),
+              h('button', { type: 'button', className: 'wvc-btn wvc-btn--danger', onClick: confirmDeleteCard, disabled: deleting }, deleting ? '正在删除…' : '确认删除')
+            )
+          )
+        );
+        return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
+      }
       return h('div', { className: 'wvc-settings' },
         h('style', null, CSS),
         h('div', { className: 'wvc-toolbar' },
-          h('div', null, h('div', { className: 'wvc-kicker' }, 'WHALE VOICE CALL'), h('h2', { className: 'wvc-title' }, '鲸语来电'), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
+          h('div', null, h('h2', { className: 'wvc-title' }, '鲸语来电'), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
           h('div', { className: 'wvc-toolbar-right' }, h('div', { className: 'wvc-status-row' },
             speechReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 就绪') : (speechBusyNow ? h('span', { className: 'wvc-badge wvc-badge--busy', role: 'status' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 准备中…') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: startDeploy, disabled: deploying, 'aria-controls': 'wvc-deploy-panel', title: '点击部署本地 SenseVoice 模型' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 未就绪 | 点击部署')),
             ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因')
@@ -1714,7 +1877,8 @@ window.__ModuleLoader__.load({
         notice ? h('div', { className: 'wvc-toast', role: 'status' }, notice) : null,
         saveError ? h('div', { className: 'wvc-banner-error', role: 'alert' }, saveError) : null,
         tab === 'call' ? renderCallTab() : tab === 'memory' ? renderMemoryTab() : tab === 'persona' ? renderPersonaTab() : renderCardsTab(),
-        renderNewSessionDialog()
+        renderNewSessionDialog(),
+        renderDeleteDialog()
       );
     }
 
@@ -1722,7 +1886,7 @@ window.__ModuleLoader__.load({
       installReasoningLockUi();
       const sessions = ctx.sessions;
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'whale-voice-call-overlay', order: 80 }, CallOverlay));
-      ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'whale-voice-call', order: 80, label: () => 'Whale Voice Call' }, SettingsPage));
+      ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'whale-voice-call', order: 80, label: () => '鲸语来电' }, SettingsPage));
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 

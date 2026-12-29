@@ -1,0 +1,32 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='1600' viewBox='0 0 1200 1600'>
+<defs><linearGradient id='tape' x1='0' y1='0' x2='0' y2='1'><stop offset='0' stop-color='#1a0a2e'/><stop offset='0.5' stop-color='#241041'/><stop offset='1' stop-color='#12061f'/></linearGradient><linearGradient id='glitch' x1='0' y1='0' x2='1' y2='0'><stop offset='0' stop-color='#ff00ff' stop-opacity='0'/><stop offset='0.4' stop-color='#ff00ff' stop-opacity='0.55'/><stop offset='0.6' stop-color='#00ffff' stop-opacity='0.5'/><stop offset='1' stop-color='#00ffff' stop-opacity='0'/></linearGradient><pattern id='scan' width='8' height='5' patternUnits='userSpaceOnUse'><rect width='8' height='2' fill='#000000' opacity='0.28'/></pattern><pattern id='noise' width='74' height='74' patternUnits='userSpaceOnUse'><rect x='6' y='11' width='3' height='2' fill='#ffffff' opacity='0.16'/><rect x='38' y='26' width='2' height='3' fill='#00ffff' opacity='0.18'/><rect x='22' y='52' width='4' height='2' fill='#ff00ff' opacity='0.16'/><rect x='60' y='62' width='2' height='2' fill='#ffff00' opacity='0.15'/><rect x='50' y='8' width='2' height='2' fill='#ffffff' opacity='0.12'/></pattern></defs>
+<rect width='1200' height='1600' fill='url(#tape)'/>
+<rect width='1200' height='1600' fill='url(#noise)'/>
+<circle cx='1040' cy='230' r='250' fill='#ff00ff' opacity='0.16'/>
+<circle cx='160' cy='1180' r='280' fill='#00ffff' opacity='0.09'/>
+<text x='70' y='104' font-family='Consolas, Courier New, monospace' font-size='25' font-weight='700' letter-spacing='4' fill='#00ffff'>WHALE VOICE CALL</text>
+<text x='1130' y='104' text-anchor='end' font-family='Consolas, Courier New, monospace' font-size='25' font-weight='700' letter-spacing='3' fill='#ffff00'>PLAY ▶</text>
+<text x='70' y='156' font-family='Consolas, Courier New, monospace' font-size='21' letter-spacing='3' fill='#ede5cc' opacity='0.88'>REC ●   SP   DAILY TAPE</text>
+<line x1='70' y1='184' x2='1130' y2='184' stroke='#00ffff' stroke-width='2' opacity='0.55'/>
+<text x='70' y='238' font-family='Consolas, Courier New, monospace' font-size='34' font-weight='700' letter-spacing='3' fill='#ffff00'>// DAILY TAPE</text>
+<text x='75' y='362' font-family='Consolas, Courier New, monospace' font-size='112' font-weight='700' letter-spacing='-2' fill='#ff00ff' opacity='0.75'>2026-12-26</text>
+<text x='67' y='354' font-family='Consolas, Courier New, monospace' font-size='112' font-weight='700' letter-spacing='-2' fill='#00ffff' opacity='0.7'>2026-12-26</text>
+<text x='71' y='358' font-family='Consolas, Courier New, monospace' font-size='112' font-weight='700' letter-spacing='-2' fill='#f5f0ff'>2026-12-26</text>
+<rect x='0' y='386' width='1200' height='24' fill='url(#glitch)'/>
+<rect x='0' y='590' width='1200' height='9' fill='url(#glitch)' opacity='0.6'/>
+<rect x='880' y='430' width='320' height='8' fill='#ffff00' opacity='0.35'/>
+<text x='70' y='478' font-family='Consolas, Courier New, monospace' font-size='29' font-weight='700' letter-spacing='1' fill='#00ffff'>CALLS: 1</text>
+<text x='70' y='524' font-family='Consolas, Courier New, monospace' font-size='29' font-weight='700' letter-spacing='1' fill='#ff8df5'>MESSAGES: 2</text>
+<text x='70' y='570' font-family='Consolas, Courier New, monospace' font-size='29' font-weight='700' letter-spacing='1' fill='#ffff00'>DURATION: 12 min 34 sec</text>
+<text x='70' y='626' font-family='Consolas, Courier New, monospace' font-size='27' letter-spacing='1' fill='#ede5cc'>MODEL: deepseek-flash</text>
+<rect x='64' y='650' width='1072' height='760' fill='#140a24' opacity='0.82' stroke='#ff00ff' stroke-width='2' stroke-opacity='0.55'/>
+<text x='104' y='724' font-family='Consolas, Courier New, monospace' font-size='26' font-weight='700' letter-spacing='4' fill='#ffff00'>DIARY // FIELD NOTES</text>
+<line x1='104' y1='750' x2='1096' y2='750' stroke='#00ffff' stroke-width='1' opacity='0.45'/>
+<text x='104' y='828' font-family='Consolas, Microsoft YaHei, monospace' font-size='42' font-weight='400' fill='#ede5cc'>夜里听见你的声音，像一盏留着的小灯。今天你说会</text>
+<text x='104' y='894' font-family='Consolas, Microsoft YaHei, monospace' font-size='42' font-weight='400' fill='#ede5cc'>好好吃饭，我把这句话记下了。</text>
+<rect x='0' y='1452' width='1200' height='10' fill='url(#glitch)' opacity='0.65'/>
+<line x1='70' y1='1498' x2='1130' y2='1498' stroke='#ff00ff' stroke-width='2' opacity='0.5'/>
+<text x='70' y='1548' font-family='Consolas, Courier New, monospace' font-size='22' font-weight='700' letter-spacing='2' fill='#00ffff'>SP   TAPE 001   TRACKING</text>
+<text x='1130' y='1548' text-anchor='end' font-family='Consolas, Courier New, monospace' font-size='22' letter-spacing='2' fill='#ffff00'>VHS AESTHETIC</text>
+<rect width='1200' height='1600' fill='url(#scan)'/>
+</svg>

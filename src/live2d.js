@@ -204,6 +204,11 @@ export class Live2DHostService {
       if (rel === 'live2d/stage') {
         jsonResponse(res, await this.stageAssets()); return;
       }
+      if (rel === 'live2d/warm') {
+        const model = await this.resolveModel(); const cap = Number(url.searchParams.get('cap')) || 2048;
+        await this.ensureTextures(cap, model);
+        jsonResponse(res, { ok: true, cap, fingerprint: model.fingerprint, textures: model.textures.length }); return;
+      }
       if (rel === 'live2d/preview') {
         const model = await this.resolveModel();
         const bytes = await fs.readFile(path.join(model.dir, LIVE2D_PREVIEW_FILE));

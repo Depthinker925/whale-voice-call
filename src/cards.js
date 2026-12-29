@@ -1,30 +1,41 @@
-/** Time, aggregation, editorial card layout and PNG rasterization. */
+/** Local-time card scheduling, conversation aggregation, style dispatch and PNG rasterization. */
 import fs from 'node:fs';
 import path from 'node:path';
+import { CARD_STYLES, CARD_STYLE_IDS, DEFAULT_CARD_STYLE, normalizeCardStyle, CARD_WIDTH, CARD_HEIGHT, escapeXml, wrapSvgText, renderStyledCardSvg, durationLabel, sampleCardData } from './card-styles.js';
+
+export { CARD_STYLES, CARD_STYLE_IDS, DEFAULT_CARD_STYLE, normalizeCardStyle, CARD_WIDTH, CARD_HEIGHT, escapeXml, wrapSvgText, sampleCardData };
+/** Used for the settings "last refreshed" display; cards themselves follow the computer's local time. */
 export const TIME_ZONE = 'Asia/Shanghai';
 export const CARD_HOUR = 22;
-export const CARD_WIDTH = 1200;
-export const CARD_HEIGHT = 1600;
 
-const partsFmt = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
-export function zonedParts(ms = Date.now()) {
-  const p = Object.fromEntries(partsFmt.formatToParts(new Date(ms)).filter(x => x.type !== 'literal').map(x => [x.type, x.value]));
-  return { year: Number(p.year), month: Number(p.month), day: Number(p.day), hour: Number(p.hour), minute: Number(p.minute), second: Number(p.second) };
+function pad2(value) { return String(value).padStart(2, '0'); }
+function pad4(value) { return String(value).padStart(4, '0'); }
+
+/** Calendar fields in the computer's local time zone. */
+export function localParts(ms = Date.now()) {
+  const d = new Date(ms);
+  return { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate(), hour: d.getHours(), minute: d.getMinutes(), second: d.getSeconds() };
 }
-export function dateKeyOf(ms = Date.now()) { const p = zonedParts(ms); return `${String(p.year).padStart(4, '0')}-${String(p.month).padStart(2, '0')}-${String(p.day).padStart(2, '0')}`; }
-export function timeOf(ms = Date.now()) { const p = zonedParts(ms); return `${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`; }
+export function dateKeyOf(ms = Date.now()) {
+  const p = localParts(ms);
+  return pad4(p.year) + '-' + pad2(p.month) + '-' + pad2(p.day);
+}
+export function timeOf(ms = Date.now()) {
+  const p = localParts(ms);
+  return pad2(p.hour) + ':' + pad2(p.minute);
+}
+/** Local 22:00 on that calendar date (follows the computer's time zone and DST rules). */
 export function scheduledAtForDate(dateKey) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('日期格式应为 YYYY-MM-DD');
-  // Asia/Shanghai is a fixed UTC+08:00 zone. Keeping the explicit offset makes the schedule independent of host TZ.
-  const ms = Date.parse(`${dateKey}T${String(CARD_HOUR).padStart(2, '0')}:00:00+08:00`);
-  if (!Number.isFinite(ms)) throw new Error('无效日期');
-  return ms;
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const dt = new Date(y, m - 1, d, CARD_HOUR, 0, 0, 0);
+  if (dt.getFullYear() !== y || dt.getMonth() !== m - 1 || dt.getDate() !== d) throw new Error('无效日期');
+  return dt.getTime();
 }
 export function addDays(dateKey, days) {
   const [y, m, d] = dateKey.split('-').map(Number);
-  const base = Date.UTC(y, m - 1, d) + days * 86400000;
-  const dt = new Date(base);
-  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+  const dt = new Date(y, m - 1, d + days);
+  return pad4(dt.getFullYear()) + '-' + pad2(dt.getMonth() + 1) + '-' + pad2(dt.getDate());
 }
 export function nextCardTime(now = Date.now()) {
   const today = dateKeyOf(now);
@@ -35,40 +46,83 @@ export function nextCardTime(now = Date.now()) {
 export function formatClock(ms) {
   const sec = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  return h > 0 ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return h > 0 ? h + ':' + pad2(m) + ':' + pad2(s) : pad2(m) + ':' + pad2(s);
 }
 export function formatDuration(ms) {
   const sec = Math.max(0, Math.round(Number(ms || 0) / 1000));
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-  if (h > 0) return `${h} 小时 ${m} 分`;
-  return `${m} 分 ${String(s).padStart(2, '0')} 秒`;
+  if (h > 0) return h + ' 小时 ' + m + ' 分';
+  return m + ' 分 ' + pad2(s) + ' 秒';
 }
+export function formatDurationEn(ms) { return durationLabel(ms); }
 
-function modelOf(call) {
-  const raw = call?.model;
+function modelOf(entry) {
+  const raw = entry && entry.model;
   if (typeof raw === 'string') return { provider: '', model: raw };
   if (raw && typeof raw === 'object') return { provider: String(raw.provider ?? ''), model: String(raw.model ?? raw.id ?? raw.label ?? '') };
   return { provider: '', model: '' };
 }
-export function modelDisplay(model) { const m = modelOf({ model }); return m.model || m.provider || '未知模型'; }
+export function modelDisplay(model) { const m = modelOf({ model }); return m.model || m.provider || 'Unknown model'; }
 
-export function aggregateDay(calls, dateKey) {
-  const list = (Array.isArray(calls) ? calls : []).filter(c => c && c.startedAt && (c.endedAt || c.status === 'ended') && dateKeyOf(c.startedAt) === dateKey).sort((a, b) => a.startedAt - b.startedAt);
-  const durationMs = list.reduce((sum, c) => sum + Math.max(0, Number(c.durationMs ?? ((c.endedAt ?? c.lastActivityAt ?? c.startedAt) - c.startedAt))), 0);
+function callEntriesOf(call) {
+  const entries = Array.isArray(call && call.transcript) ? call.transcript : [];
+  return entries.filter(entry => entry && (entry.role === 'user' || entry.role === 'assistant') && String(entry.text || '').trim())
+    .map(entry => ({ role: entry.role, text: String(entry.text), at: Number(entry.at) || Number(call.startedAt) || 0 }));
+}
+
+/**
+ * Aggregate one local calendar day from ended calls and persisted text dialogues.
+ * A call only counts when the user actually spoke; an opener-only call is treated as blank.
+ */
+export function aggregateDay(calls, dateKey, dialogues = []) {
+  const endedCalls = (Array.isArray(calls) ? calls : [])
+    .filter(call => call && call.startedAt && (call.endedAt || call.status === 'ended') && dateKeyOf(call.startedAt) === dateKey)
+    .sort((a, b) => a.startedAt - b.startedAt);
+  const callsWithEntries = endedCalls.map(call => ({ call, entries: callEntriesOf(call) }));
+  const qualifying = callsWithEntries.filter(item => item.entries.some(entry => entry.role === 'user'));
+  const textEntries = (Array.isArray(dialogues) ? dialogues : [])
+    .filter(entry => entry && entry.at && String(entry.text || '').trim() && dateKeyOf(entry.at) === dateKey)
+    .map(entry => ({
+      id: entry.id || '',
+      role: entry.role === 'assistant' ? 'assistant' : 'user',
+      text: String(entry.text),
+      at: Number(entry.at),
+      source: 'text',
+      sessionId: String(entry.sessionId || ''),
+      model: modelOf(entry),
+    }))
+    .sort((a, b) => a.at - b.at);
   const models = []; const seen = new Set();
-  for (const c of list) {
-    const m = modelOf(c); const key = `${m.provider}\0${m.model}`;
-    if (!seen.has(key) && (m.provider || m.model)) { seen.add(key); models.push(m); }
+  const addModel = raw => {
+    const m = modelOf({ model: raw });
+    if (!m.provider && !m.model) return;
+    const key = m.provider + '\0' + m.model;
+    if (!seen.has(key)) { seen.add(key); models.push(m); }
+  };
+  for (const item of qualifying) addModel(item.call.model);
+  for (const entry of textEntries) addModel(entry.model);
+  const combined = [];
+  for (const item of qualifying) {
+    for (const entry of item.entries) combined.push({ ...entry, source: 'call' });
   }
+  for (const entry of textEntries) combined.push(entry);
+  combined.sort((a, b) => a.at - b.at);
+  const durationMs = qualifying.reduce((sum, item) => sum + Math.max(0, Number(item.call.durationMs ?? ((item.call.endedAt ?? item.call.lastActivityAt ?? item.call.startedAt) - item.call.startedAt))), 0);
+  const firstCall = qualifying[0] && qualifying[0].call;
+  const firstAt = combined.length ? combined[0].at : (firstCall ? firstCall.startedAt : null);
   return {
     date: dateKey,
-    calls: list,
-    callCount: list.length,
-    firstStartedAt: list[0]?.startedAt ?? null,
-    firstCallTime: list[0] ? timeOf(list[0].startedAt) : '',
+    calls: qualifying.map(item => item.call),
+    dialogues: textEntries,
+    callCount: qualifying.length,
+    messageCount: combined.length,
+    firstStartedAt: firstAt,
+    firstCallTime: firstCall ? timeOf(firstCall.startedAt) : '',
     durationMs,
     models,
     modelLabels: models.map(m => m.model || m.provider),
+    transcript: combined.map(entry => ({ role: entry.role, text: entry.text, at: entry.at, source: entry.source })),
+    hasInteraction: combined.length > 0,
   };
 }
 
@@ -76,109 +130,38 @@ export function timingLabel(date, generatedAt) {
   const due = scheduledAtForDate(date);
   const gk = dateKeyOf(generatedAt);
   if (gk === date && Math.abs(generatedAt - due) <= 120000) return '准点 22:00';
-  if (gk === date) return generatedAt < due ? `计划 22:00 · 手动成稿 ${timeOf(generatedAt)}` : `计划 22:00 · 成稿 ${timeOf(generatedAt)}`;
-  return `计划 22:00 · 补做 ${gk.slice(5)} ${timeOf(generatedAt)}`;
+  if (gk === date) return generatedAt < due ? '计划 22:00 · 手动成稿 ' + timeOf(generatedAt) : '计划 22:00 · 成稿 ' + timeOf(generatedAt);
+  return '计划 22:00 · 补做 ' + gk.slice(5) + ' ' + timeOf(generatedAt);
 }
 
-export function buildCardData({ aggregate, generatedAt, diary = '', diaryPending = false }) {
-  if (!aggregate || aggregate.callCount <= 0) throw new Error('当天没有可写入卡片的通话');
+export function buildCardData({ aggregate, generatedAt, diary = '', diaryPending = false, style } = {}) {
+  if (!aggregate || !aggregate.hasInteraction) throw new Error('当天没有可写入卡片的真实对话');
+  const chosenStyle = normalizeCardStyle(style || aggregate.style);
+  const pendingText = diaryPending ? 'Diary is still on its way.' : 'No entry was written today.';
   return {
     ...aggregate,
+    style: chosenStyle,
     generatedAt,
     generatedDate: dateKeyOf(generatedAt),
     generatedTime: timeOf(generatedAt),
     catchUp: dateKeyOf(generatedAt) !== aggregate.date,
     timingLabel: timingLabel(aggregate.date, generatedAt),
-    durationText: formatDuration(aggregate.durationMs),
-    diary: diary || (diaryPending ? '今日 Diary 还在路上。' : '今天没有写下什么，但你的声音来过。'),
+    durationText: formatDurationEn(aggregate.durationMs),
+    diary: String(diary || '').trim() || pendingText,
     diaryPending,
   };
 }
 
-export function escapeXml(value) {
-  return String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
-}
-function glyphUnits(ch) {
-  if (/\s/.test(ch)) return 0.32;
-  if (/[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6]/u.test(ch)) return 1;
-  if (/[A-Z]/.test(ch)) return 0.66;
-  if (/[a-z0-9]/.test(ch)) return 0.55;
-  if (/[.,:;'!|ilI1]/.test(ch)) return 0.28;
-  return 0.42;
-}
-function unitsOf(text) { let u = 0; for (const ch of Array.from(String(text))) u += glyphUnits(ch); return u; }
-
-/** Wrap by visual width with Latin words kept whole when possible. */
-export function wrapSvgText(text, maxUnits) {
-  const normalized = String(text ?? '').replace(/\r\n?/g, '\n').replace(/[ \t]+/g, ' ').trim();
-  if (!normalized) return [''];
-  const lines = [];
-  for (const paragraph of normalized.split(/\n+/)) {
-    const tokens = paragraph.match(/\s+|[A-Za-z0-9À-ỹ]+(?:['’\-][A-Za-z0-9À-ỹ]+)*|./gu) ?? [];
-    let line = '', width = 0;
-    for (const token of tokens) {
-      if (/^\s+$/.test(token)) { if (line && !line.endsWith(' ')) { line += ' '; width += 0.32; } continue; }
-      const w = unitsOf(token);
-      if (line.trim() && width + w > maxUnits) { lines.push(line.trimEnd()); line = ''; width = 0; }
-      if (w > maxUnits) {
-        for (const ch of Array.from(token)) {
-          const cw = glyphUnits(ch);
-          if (line && width + cw > maxUnits) { lines.push(line.trimEnd()); line = ''; width = 0; }
-          line += ch; width += cw;
-        }
-      } else { line += token; width += w; }
-    }
-    if (line.trim()) lines.push(line.trimEnd());
-    if (tokens.length === 0) lines.push('');
-  }
-  return lines;
-}
-
-/** Render the pure black-and-white editorial card. No gradients, stars, gems, IP data or external images. */
-export function renderCardSvg(data) {
-  const d = { callCount: 1, models: [], modelLabels: [], durationText: formatDuration(data?.durationMs ?? 0), firstCallTime: '--:--', timingLabel: timingLabel(data.date, data.generatedAt ?? Date.now()), diary: '', ...data };
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(d.date ?? ''))) throw new Error('卡片日期格式不正确');
-  const modelText = (Array.isArray(d.models) && d.models.length ? d.models.map(m => modelDisplay(m)) : (d.modelLabels?.length ? d.modelLabels : ['未知模型'])).join(' / ');
-  const modelLines = wrapSvgText(modelText, 26).slice(0, 2);
-  let diarySize = 46, diaryLineHeight = 70, diaryUnits = 21.6;
-  let diaryLines = wrapSvgText(d.diary, diaryUnits);
-  if (diaryLines.length > 8) { diarySize = 40; diaryLineHeight = 62; diaryUnits = 25; diaryLines = wrapSvgText(d.diary, diaryUnits); }
-  if (diaryLines.length > 8) { diaryLines = diaryLines.slice(0, 8); diaryLines[7] = diaryLines[7].replace(/[\s.…]*$/, '') + '…'; }
-  while (diaryLines.length < 1) diaryLines.push('');
-  const out = [];
-  out.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${CARD_WIDTH}" height="${CARD_HEIGHT}" viewBox="0 0 ${CARD_WIDTH} ${CARD_HEIGHT}">`);
-  out.push('  <rect width="1200" height="1600" fill="#f6f6f3"/>');
-  out.push('  <rect x="0" y="0" width="1200" height="18" fill="#0b0b0c"/>');
-  out.push('  <rect x="0" y="1582" width="1200" height="18" fill="#0b0b0c"/>');
-  out.push('  <g fill="#0b0b0c">');
-  out.push('    <text x="80" y="88" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" letter-spacing="5">WHALE VOICE CALL</text>');
-  out.push('    <text x="1120" y="88" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="600" letter-spacing="3">DAILY CALL EDITION</text>');
-  out.push('    <line x1="80" y1="122" x2="1120" y2="122" stroke="#0b0b0c" stroke-width="2"/>');
-  out.push(`    <text x="74" y="352" font-family="Times New Roman, Georgia, serif" font-size="156" font-weight="700" letter-spacing="-3">${escapeXml(d.date)}</text>`);
-  out.push(`    <text x="80" y="422" font-family="Microsoft YaHei, Arial, sans-serif" font-size="28" font-weight="600">首通 ${escapeXml(d.firstCallTime)}  ·  ${escapeXml(d.timingLabel)}</text>`);
-  out.push(`    <text x="1120" y="422" text-anchor="end" font-family="Microsoft YaHei, Arial, sans-serif" font-size="24" font-weight="500">${escapeXml(d.callCount)} 通电话</text>`);
-  out.push('    <line x1="80" y1="462" x2="1120" y2="462" stroke="#0b0b0c" stroke-width="1.5"/>');
-  out.push('    <text x="80" y="526" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="3" fill="#555555">MODEL / 对话模型</text>');
-  if (modelLines.length === 1) out.push(`    <text x="80" y="592" font-family="Microsoft YaHei, Arial, sans-serif" font-size="44" font-weight="700">${escapeXml(modelLines[0])}</text>`);
-  else out.push(...modelLines.map((line, i) => `    <text x="80" y="${572 + i * 52}" font-family="Microsoft YaHei, Arial, sans-serif" font-size="36" font-weight="700">${escapeXml(line)}</text>`));
-  out.push('    <text x="650" y="526" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" letter-spacing="3" fill="#555555">DURATION / 对话时长</text>');
-  out.push(`    <text x="646" y="594" font-family="SimSun, Songti SC, Georgia, serif" font-size="58" font-weight="700">${escapeXml(d.durationText)}</text>`);
-  out.push('    <line x1="80" y1="694" x2="1120" y2="694" stroke="#0b0b0c" stroke-width="1.5"/>');
-  out.push('    <text x="80" y="770" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700" letter-spacing="8">DIARY</text>');
-  out.push('    <text x="1120" y="769" text-anchor="end" font-family="SimSun, Songti SC, serif" font-size="25" fill="#333333">今日手记 · 写给屏幕那一边的你</text>');
-  diaryLines.forEach((line, i) => { out.push(`    <text x="80" y="${854 + i * diaryLineHeight}" font-family="SimSun, Songti SC, Georgia, serif" font-size="${diarySize}" font-weight="500">${escapeXml(line)}</text>`); });
-  out.push('    <line x1="80" y1="1488" x2="1120" y2="1488" stroke="#0b0b0c" stroke-width="1.5"/>');
-  out.push('    <text x="80" y="1540" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="600" letter-spacing="3">22:00 · ASIA / SHANGHAI</text>');
-  out.push('    <text x="1120" y="1540" text-anchor="end" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="600" letter-spacing="3">WHALE VOICE CALL</text>');
-  out.push('  </g>');
-  out.push('</svg>');
-  return out.join('\n');
+/** Render the selected original art style. Defaults to Corporate Clean. */
+export function renderCardSvg(data, style) {
+  const chosen = normalizeCardStyle(style || (data && data.style));
+  return renderStyledCardSvg({ ...(data || {}), style: chosen }, chosen);
 }
 
 function candidateFontFiles() {
   const dir = process.env.WINDIR ? path.join(process.env.WINDIR, 'Fonts') : '';
   if (!dir || !fs.existsSync(dir)) return [];
-  return ['msyh.ttc', 'msyhbd.ttc', 'simsun.ttc', 'simhei.ttf', 'georgia.ttf', 'georgiai.ttf', 'arial.ttf', 'arialbd.ttf', 'times.ttf', 'timesi.ttf'].map(n => path.join(dir, n)).filter(p => fs.existsSync(p));
+  return ['msyh.ttc', 'msyhbd.ttc', 'simsun.ttc', 'simhei.ttf', 'georgia.ttf', 'georgiai.ttf', 'arial.ttf', 'arialbd.ttf', 'times.ttf', 'timesi.ttf', 'segoeui.ttf', 'segoeuib.ttf', 'consola.ttf', 'consolab.ttf'].map(name => path.join(dir, name)).filter(file => fs.existsSync(file));
 }
 
 /** Rasterize an SVG string to PNG bytes with resvg. Font files are loaded from this computer; nothing is redistributed. */

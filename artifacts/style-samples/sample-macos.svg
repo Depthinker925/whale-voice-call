@@ -1,0 +1,33 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1200' height='1600' viewBox='0 0 1200 1600'>
+<defs><linearGradient id='desk' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#17171c'/><stop offset='0.55' stop-color='#0d0d10'/><stop offset='1' stop-color='#131318'/></linearGradient><radialGradient id='glow1' cx='0.5' cy='0.5' r='0.5'><stop offset='0' stop-color='#0a84ff' stop-opacity='0.45'/><stop offset='1' stop-color='#0a84ff' stop-opacity='0'/></radialGradient><radialGradient id='glow2' cx='0.5' cy='0.5' r='0.5'><stop offset='0' stop-color='#bf5af2' stop-opacity='0.28'/><stop offset='1' stop-color='#bf5af2' stop-opacity='0'/></radialGradient><linearGradient id='glass' x1='0' y1='0' x2='1' y2='1'><stop offset='0' stop-color='#ffffff' stop-opacity='0.09'/><stop offset='0.5' stop-color='#ffffff' stop-opacity='0.035'/><stop offset='1' stop-color='#ffffff' stop-opacity='0.06'/></linearGradient></defs>
+<rect width='1200' height='1600' fill='url(#desk)'/>
+<circle cx='240' cy='260' r='420' fill='url(#glow1)'/>
+<circle cx='1000' cy='1180' r='460' fill='url(#glow2)'/>
+<rect x='56' y='56' width='1088' height='1488' rx='38' fill='url(#glass)' stroke='#ffffff' stroke-opacity='0.14' stroke-width='2'/>
+<circle cx='112' cy='120' r='9' fill='#ff453a'/><circle cx='142' cy='120' r='9' fill='#ff9f0a'/><circle cx='172' cy='120' r='9' fill='#30d158'/>
+<text x='600' y='128' text-anchor='middle' font-family='-apple-system, SF Pro Display, Segoe UI, Microsoft YaHei, sans-serif' font-size='23' font-weight='600' fill='#f5f5f7' opacity='0.82'>Whale Voice Call — Diary</text>
+<line x1='88' y1='164' x2='1112' y2='164' stroke='#ffffff' stroke-width='1' stroke-opacity='0.1'/>
+<text x='104' y='226' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='18' font-weight='700' letter-spacing='3' fill='#0a84ff'>TODAY</text>
+<text x='100' y='322' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='90' font-weight='700' letter-spacing='-2' fill='#ffffff'>2026-12-26</text>
+<text x='104' y='368' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='24' fill='#8e8e93'>Conversations, quietly kept.</text>
+<rect x='88' y='404' width='300' height='140' rx='24' fill='#2c2c2e' fill-opacity='0.86' stroke='#ffffff' stroke-opacity='0.08'/>
+<text x='114' y='454' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='17' font-weight='700' letter-spacing='2' fill='#8e8e93'>CALLS</text>
+<text x='114' y='510' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='38' font-weight='600' fill='#ffffff'>1</text>
+<rect x='410' y='404' width='300' height='140' rx='24' fill='#2c2c2e' fill-opacity='0.86' stroke='#ffffff' stroke-opacity='0.08'/>
+<text x='436' y='454' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='17' font-weight='700' letter-spacing='2' fill='#8e8e93'>MESSAGES</text>
+<text x='436' y='510' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='38' font-weight='600' fill='#ffffff'>2</text>
+<rect x='732' y='404' width='300' height='140' rx='24' fill='#2c2c2e' fill-opacity='0.86' stroke='#ffffff' stroke-opacity='0.08'/>
+<text x='758' y='454' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='17' font-weight='700' letter-spacing='2' fill='#8e8e93'>DURATION</text>
+<text x='758' y='510' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='38' font-weight='600' fill='#ffffff'>12 min 34 sec</text>
+<circle cx='110' cy='598' r='6' fill='#0a84ff'/>
+<text x='128' y='606' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='26' font-weight='500' fill='#d1d1d6'>MODEL  ·  deepseek-flash</text>
+<rect x='88' y='654' width='1024' height='754' rx='30' fill='#1c1c1e' fill-opacity='0.82' stroke='#ffffff' stroke-opacity='0.08' stroke-width='2'/>
+<text x='128' y='720' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='20' font-weight='700' letter-spacing='4' fill='#0a84ff'>DIARY</text>
+<text x='1072' y='720' text-anchor='end' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='20' fill='#8e8e93'>A note from today</text>
+<line x1='128' y1='748' x2='1072' y2='748' stroke='#ffffff' stroke-width='1' stroke-opacity='0.08'/>
+<text x='128' y='832' font-family='-apple-system, SF Pro Display, Microsoft YaHei, Segoe UI, sans-serif' font-size='43' font-weight='400' fill='#f5f5f7'>夜里听见你的声音，像一盏留着的小灯。今天你</text>
+<text x='128' y='899' font-family='-apple-system, SF Pro Display, Microsoft YaHei, Segoe UI, sans-serif' font-size='43' font-weight='400' fill='#f5f5f7'>说会好好吃饭，我把这句话记下了。</text>
+<rect x='88' y='1440' width='1024' height='64' rx='22' fill='#2c2c2e' fill-opacity='0.82' stroke='#ffffff' stroke-opacity='0.08'/>
+<text x='124' y='1480' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='18' font-weight='700' letter-spacing='3' fill='#f5f5f7'>WHALE VOICE CALL</text>
+<text x='1076' y='1480' text-anchor='end' font-family='-apple-system, SF Pro Display, Segoe UI, sans-serif' font-size='18' font-weight='500' letter-spacing='2' fill='#8e8e93'>MACOS VIBRANCY</text>
+</svg>

@@ -7,8 +7,8 @@ import { randomUUID } from 'node:crypto';
 import { LANGUAGES, VOICES, getLanguage, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries } from './memory.js';
-import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration } from './cards.js';
-import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, SILENCE_KINDS } from './prompt.js';
+import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, DEFAULT_CARD_STYLE, normalizeCardStyle, sampleCardData } from './cards.js';
+import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, SILENCE_KINDS } from './prompt.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, fileExists, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
@@ -79,6 +79,17 @@ function friendlyTurnError(kind) {
   if (kind === 'max-tokens') return '回答太长被截断了，请让我短一点再说。';
   return '模型这次没有顺利回答，请稍后再说一次。';
 }
+/** Only an explicit JSON true sends a post-call message; unclear answers stay silent. */
+export function parseSendDecision(raw) {
+  const text = String(raw ?? '').trim(); if (!text) return false;
+  const candidates = [text];
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i); if (fenced) candidates.unshift(fenced[1].trim());
+  const brace = text.match(/\{[\s\S]*\}/); if (brace) candidates.unshift(brace[0]);
+  for (const candidate of candidates) {
+    try { const parsed = JSON.parse(candidate); if (parsed && typeof parsed === 'object' && Object.prototype.hasOwnProperty.call(parsed, 'send')) return parsed.send === true; } catch {}
+  }
+  return false;
+}
 function readBody(req, maxBytes) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = []; let done = false;
@@ -136,6 +147,7 @@ export class VoiceCallHost {
     this.memoryQueue = new SerialQueue();
     this.cardQueue = new SerialQueue();
     this.cardTimer = null;
+    this.postCallFollowup = null;
     this.closed = false;
     this.disposedCleanup = null;
     this.activeCall = null;
@@ -148,7 +160,7 @@ export class VoiceCallHost {
     this.ready.catch(() => undefined);
   }
 
-  emptyState() { return { version: 1, settings: null, calls: {}, cards: {}, memoryUndo: null, personaUndo: null, lastSessionsRefreshAt: 0 }; }
+  emptyState() { return { version: 1, settings: null, calls: {}, cards: {}, dialogues: [], deletedCards: {}, memoryUndo: null, personaUndo: null, lastSessionsRefreshAt: 0 }; }
   warn(...args) { try { console.warn('[whale-voice-call]', ...args); } catch {} }
 
   async init() {
@@ -164,7 +176,13 @@ export class VoiceCallHost {
     const personaUndo = rawUndo && typeof rawUndo === 'object' && typeof rawUndo.prompt === 'string'
       ? { prompt: rawUndo.prompt, used: rawUndo.used === true, at: Number(rawUndo.at) || 0 }
       : null;
-    this.state = { version: 1, settings: raw && raw.settings || null, calls: raw && raw.calls && typeof raw.calls === 'object' ? raw.calls : {}, cards: raw && raw.cards && typeof raw.cards === 'object' ? raw.cards : {}, memoryUndo: raw && raw.memoryUndo || null, personaUndo, lastSessionsRefreshAt: Number(raw && raw.lastSessionsRefreshAt) || 0 };
+    const rawDialogues = raw && Array.isArray(raw.dialogues) ? raw.dialogues : [];
+    const dialogues = rawDialogues.filter(entry => entry && typeof entry === 'object' && typeof entry.text === 'string' && Number.isFinite(Number(entry.at)) && (entry.role === 'user' || entry.role === 'assistant'))
+      .map(entry => ({ id: typeof entry.id === 'string' && entry.id ? entry.id : newId('dlg'), sessionId: String(entry.sessionId || ''), role: entry.role, text: String(entry.text), at: Number(entry.at), model: entry.model && typeof entry.model === 'object' ? { provider: String(entry.model.provider || ''), model: String(entry.model.model || '') } : null })).slice(-6000);
+    const deletedCards = {};
+    const rawDeleted = raw && raw.deletedCards && typeof raw.deletedCards === 'object' ? raw.deletedCards : {};
+    for (const [date, value] of Object.entries(rawDeleted)) { if (/^\d{4}-\d{2}-\d{2}$/.test(date)) deletedCards[date] = { deletedAt: Number(value && value.deletedAt) || 0 }; }
+    this.state = { version: 1, settings: raw && raw.settings || null, calls: raw && raw.calls && typeof raw.calls === 'object' ? raw.calls : {}, cards: raw && raw.cards && typeof raw.cards === 'object' ? raw.cards : {}, dialogues, deletedCards, memoryUndo: raw && raw.memoryUndo || null, personaUndo, lastSessionsRefreshAt: Number(raw && raw.lastSessionsRefreshAt) || 0 };
     let settings;
     try { settings = mergeSettings(defaultSettings(this.dataDir), this.state.settings || {}, this.dataDir); }
     catch (error) { this.warn('stored settings were invalid; restoring defaults', error.message); settings = defaultSettings(this.dataDir); }
@@ -188,6 +206,7 @@ export class VoiceCallHost {
 
   dispose() {
     this.closed = true; this.clearCardTimer();
+    this.cancelPostCallFollowup('dispose');
     this.disposeModeRuntime();
     const call = this.activeCall;
     if (call) {
@@ -382,6 +401,14 @@ export class VoiceCallHost {
       for (const agent of current) this.ensureModeAgent(agent);
     } catch (error) { this.warn('mode runtime could not be installed', error.message); }
   }
+  recordDialogue(sessionId, role, text, at, model) {
+    const clean = String(text ?? '').trim(); if (!clean) return null;
+    const entry = { id: newId('dlg'), sessionId, role: role === 'assistant' ? 'assistant' : 'user', text: clean, at: Number(at) || Date.now(), model: model ? { provider: String(model.provider || ''), model: String(model.model || '') } : null };
+    if (!Array.isArray(this.state.dialogues)) this.state.dialogues = [];
+    this.state.dialogues.push(entry);
+    if (this.state.dialogues.length > 6000) this.state.dialogues = this.state.dialogues.slice(-6000);
+    return entry;
+  }
   onModeSessionEvent(session, event) {
     if (!session || !event) return;
     const sessionId = session.id || (session.header && session.header.id);
@@ -399,18 +426,31 @@ export class VoiceCallHost {
       }
       return;
     }
+    const rawTime = Number(event.time);
+    const eventTime = Number.isFinite(rawTime) && rawTime > 100000000000 ? rawTime : Date.now();
+    if (event.type === 'user/message') {
+      const message = event.data || {};
+      const kind = message.source && message.source.kind;
+      if (kind === 'user') this.cancelPostCallFollowup('user-message', sessionId);
+      const pendingJob = this.postCallFollowup;
+      if (pendingJob && pendingJob.sessionId === sessionId && message.id && pendingJob.messageId === message.id) pendingJob.consumed = true;
+    }
     if (!['turn/start', 'user/message', 'assistant/message', 'turn/end'].includes(event.type)) return;
     if (!this.isModeSession(session)) { this.modeTurns.delete(sessionId); return; }
     if (event.type === 'turn/start') {
-      this.modeTurns.set(sessionId, { turn: event.data && event.data.turn, userText: '', assistantText: '', model: null });
+      this.modeTurns.set(sessionId, { turn: event.data && event.data.turn, userTexts: [], assistantTexts: [], model: null, followupTurn: false });
       return;
     }
     const state = this.modeTurns.get(sessionId);
     if (!state) return;
     if (event.type === 'user/message') {
       const message = event.data || {};
-      if (message.source && message.source.kind !== 'user') return;
-      const text = messageText(message); if (text) state.userText = text;
+      if (message.source && message.source.kind !== 'user') {
+        if (message.source.kind === 'whale-voice-call' && message.source.event === 'post-call-followup') state.followupTurn = true;
+        return;
+      }
+      const text = messageText(message);
+      if (text) state.userTexts.push({ text, at: eventTime });
       return;
     }
     if (event.type === 'assistant/message') {
@@ -418,7 +458,7 @@ export class VoiceCallHost {
       const message = event.data.message || {};
       const text = messageText(message);
       if (text) {
-        state.assistantText = text;
+        state.assistantTexts.push({ text, at: eventTime });
         const source = message.source;
         if (source && typeof source.provider === 'string' && typeof source.model === 'string') state.model = { provider: source.provider, model: source.model };
       }
@@ -427,16 +467,34 @@ export class VoiceCallHost {
     if (event.type === 'turn/end') {
       if (event.data && event.data.turn !== undefined && event.data.turn !== state.turn) { this.modeTurns.delete(sessionId); return; }
       this.modeTurns.delete(sessionId);
-      if (!event.data || !event.data.reason || event.data.reason.kind !== 'completed') return;
-      if (!state.userText || !state.assistantText) return;
-      if (this.activeCall && this.activeCall.sessionId === sessionId) return;
+      const job = this.postCallFollowup;
+      const jobDone = Boolean(job && job.sessionId === sessionId && job.consumed);
+      if (jobDone && !job.finished) job.finished = true;
+      const clearJob = () => { if (jobDone && this.postCallFollowup === job) this.postCallFollowup = null; };
+      if (!event.data || !event.data.reason || event.data.reason.kind !== 'completed') { clearJob(); return; }
+      if (this.activeCall && this.activeCall.sessionId === sessionId) { clearJob(); return; }
       let model = state.model;
       if (!model) {
         try { const agent = this.ctx.agents && this.ctx.agents.get(sessionId); const selected = agent && agent.model && typeof agent.model.current === 'function' ? agent.model.current() : null; if (selected) model = { provider: selected.provider, model: selected.model }; } catch {}
       }
-      if (!model) return;
+      const entryModel = model ? { provider: model.provider, model: model.model } : null;
+      const realUser = state.userTexts.length > 0;
+      if (realUser || state.followupTurn) {
+        let changed = false;
+        for (const item of state.userTexts) { if (this.recordDialogue(sessionId, 'user', item.text, item.at, entryModel)) changed = true; }
+        for (const item of state.assistantTexts) { if (this.recordDialogue(sessionId, 'assistant', item.text, item.at, entryModel)) changed = true; }
+        if (changed) {
+          this.persistState().catch(error => this.warn('state write after dialogue failed', error.message));
+          if (!this.options.disableScheduler) setImmediate(() => { this.generateDueCards(Date.now(), 'dialogue-end').catch(error => this.warn('post-dialogue card refresh failed', error.message)); });
+        }
+      }
+      if (!state.userTexts.length || !state.assistantTexts.length) { clearJob(); return; }
+      if (!model) { clearJob(); return; }
       const target = { id: 'mode:' + sessionId, model, lastMemoryUpdate: null };
-      this.memoryQueue.run(() => this.updateMemoryFromTurn(target, state.userText, state.assistantText)).catch(error => this.warn('mode memory update failed', error.message));
+      const userText = state.userTexts.map(item => item.text).join('\n');
+      const assistantText = state.assistantTexts.map(item => item.text).join('\n');
+      this.memoryQueue.run(() => this.updateMemoryFromTurn(target, userText, assistantText)).catch(error => this.warn('mode memory update failed', error.message));
+      clearJob();
     }
   }
   isAgentIdle(agent) {
@@ -597,59 +655,147 @@ export class VoiceCallHost {
   }
 
   listCards() {
-    return Object.values(this.state.cards).sort((a, b) => String(b.date).localeCompare(String(a.date))).map(card => ({ date: card.date, generatedAt: card.generatedAt, dueAt: card.dueAt, catchUp: Boolean(card.catchUp), callCount: card.callCount, durationMs: card.durationMs, durationText: formatDuration(card.durationMs), modelLabels: card.modelLabels || [], diary: card.diary || '', diaryPending: Boolean(card.diaryPending), timingLabel: card.timingLabel || '', hasPng: Boolean(card.hasPng), hasSvg: Boolean(card.hasSvg), revision: card.revision || '' }));
+    return Object.values(this.state.cards).sort((a, b) => String(b.date).localeCompare(String(a.date))).map(card => ({
+      date: card.date, generatedAt: card.generatedAt, dueAt: card.dueAt, catchUp: Boolean(card.catchUp),
+      callCount: Number(card.callCount) || 0,
+      messageCount: Number.isFinite(Number(card.messageCount)) ? Number(card.messageCount) : (Array.isArray(card.transcript) ? card.transcript.length : 0),
+      durationMs: Number(card.durationMs) || 0, durationText: formatDuration(card.durationMs || 0),
+      modelLabels: card.modelLabels || [], diary: card.diary || '', diaryPending: Boolean(card.diaryPending),
+      timingLabel: card.timingLabel || '', style: normalizeCardStyle(card.style),
+      hasPng: Boolean(card.hasPng), hasSvg: Boolean(card.hasSvg), revision: card.revision || '',
+    }));
+  }
+
+  currentCardStyle() {
+    return normalizeCardStyle(this.state.settings && this.state.settings.cards && this.state.settings.cards.style);
   }
 
   async generateDueCards(now, reason) {
     if (this.closed) return;
     if (!this.state.settings.cards.enabled) return;
-    const calls = Object.values(this.state.calls).filter(call => call && call.startedAt && call.endedAt);
-    const dates = Array.from(new Set(calls.map(call => dateKeyOf(call.startedAt)))).filter(date => scheduledAtForDate(date) <= now).sort();
-    for (const date of dates) {
-      const aggregate = aggregateDay(calls, date);
-      if (aggregate.callCount === 0) continue;
-      const revision = this.callRevision(aggregate.calls);
+    const calls = Object.values(this.state.calls).filter(call => call && call.startedAt);
+    const dialogues = Array.isArray(this.state.dialogues) ? this.state.dialogues : [];
+    const dates = new Set();
+    for (const call of calls) { if (call.startedAt) dates.add(dateKeyOf(call.startedAt)); }
+    for (const entry of dialogues) { if (entry && entry.at) dates.add(dateKeyOf(entry.at)); }
+    const due = [...dates].filter(date => { try { return scheduledAtForDate(date) <= now; } catch { return false; } }).sort();
+    for (const date of due) {
+      if (this.state.deletedCards && this.state.deletedCards[date]) continue;
+      const aggregate = aggregateDay(calls, date, dialogues);
+      if (!aggregate.hasInteraction) continue;
+      const revision = this.cardRevision(aggregate);
       const existing = this.state.cards[date];
-      if (existing && existing.revision === revision && existing.hasPng !== false) continue;
+      if (existing && existing.revision === revision && existing.hasPng !== false && normalizeCardStyle(existing.style) === this.currentCardStyle()) continue;
       await this.generateCardForDate(date, now, reason, revision).catch(error => this.warn('card generation failed for ' + date, error.message));
     }
   }
-  callRevision(calls) { return calls.map(call => call.id + ':' + call.endedAt + ':' + (call.transcript || []).length).join('|'); }
+
+  cardRevision(aggregate) {
+    const calls = (aggregate.calls || []).map(call => call.id + ':' + call.endedAt + ':' + (call.transcript || []).length).join(',');
+    const dialogues = (aggregate.dialogues || []).map(entry => (entry.id || entry.role + ':' + entry.at) + ':' + entry.text.length).join(',');
+    return 'calls[' + calls + ']|text[' + dialogues + ']';
+  }
 
   async generateCardForDate(date, now = Date.now(), reason = 'manual', revisionOverride) {
     return this.cardQueue.run(async () => {
-      const calls = Object.values(this.state.calls).filter(call => call && call.startedAt && call.endedAt);
-      const aggregate = aggregateDay(calls, date);
-      if (aggregate.callCount === 0) throw new AppError('NO_CALLS', '这一天还没有已结束的通话，所以不会生成空卡片。');
-      const revision = revisionOverride || this.callRevision(aggregate.calls);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date))) throw new AppError('BAD_DATE', '卡片日期格式不正确');
+      const calls = Object.values(this.state.calls).filter(call => call && call.startedAt);
+      const dialogues = Array.isArray(this.state.dialogues) ? this.state.dialogues : [];
+      const aggregate = aggregateDay(calls, date, dialogues);
+      if (!aggregate.hasInteraction) throw new AppError('NO_CONVERSATION', '这一天还没有真实对话，所以不会生成空卡片。');
+      const style = this.currentCardStyle();
+      const revision = revisionOverride || this.cardRevision(aggregate);
       let diary = '', diaryPending = false;
-      try {
-        await this.refreshMemoryCache();
-        const lastCall = aggregate.calls[aggregate.calls.length - 1];
-        const fallback = typeof this.ctx.agentDefaultModel?.currentSelection === 'function' ? this.ctx.agentDefaultModel.currentSelection() : null;
-        const model = modelFromProjection(lastCall.model) || modelFromProjection(fallback);
-        if (!model) throw new Error('没有可用于撰写 Diary 的模型');
-        const prompt = buildDiaryPrompt({ date, aggregate, persona: this.state.settings.persona, transcript: '', language: this.state.settings.language, memoryText: this.memoryCache.content });
-        diary = cleanSpeechText(await this.generateText(model, prompt, { maxTokens: 450, temperature: 0.85 }));
-        if (!diary) { diary = ''; diaryPending = true; }
-      } catch (error) { diaryPending = true; this.warn('Diary generation failed for ' + date, error.message); }
-      const data = buildCardData({ aggregate, generatedAt: now, diary, diaryPending });
-      const svg = renderCardSvg(data);
+      const existing = this.state.cards[date];
+      if (existing && existing.revision === revision && existing.diary && !existing.diaryPending) {
+        diary = existing.diary; diaryPending = Boolean(existing.diaryPending);
+      } else {
+        try {
+          await this.refreshMemoryCache();
+          const lastCall = aggregate.calls[aggregate.calls.length - 1];
+          const lastDialogue = aggregate.dialogues[aggregate.dialogues.length - 1];
+          const fallback = typeof this.ctx.agentDefaultModel?.currentSelection === 'function' ? this.ctx.agentDefaultModel.currentSelection() : null;
+          const model = modelFromProjection(lastCall && lastCall.model) || modelFromProjection(lastDialogue && lastDialogue.model) || modelFromProjection(fallback);
+          if (!model) throw new Error('没有可用于撰写 Diary 的模型');
+          const prompt = buildDiaryPrompt({ date, aggregate, persona: this.state.settings.persona, transcript: '', language: this.state.settings.language, memoryText: this.memoryCache.content });
+          diary = cleanSpeechText(await this.generateText(model, prompt, { maxTokens: 450, temperature: 0.85 }));
+          if (!diary) { diary = ''; diaryPending = true; }
+        } catch (error) { diaryPending = true; this.warn('Diary generation failed for ' + date, error.message); }
+      }
+      const data = buildCardData({ aggregate, generatedAt: now, diary, diaryPending, style });
+      const svg = renderCardSvg(data, style);
       const base = path.join(this.cardsDir, date);
       const svgPath = base + '.svg'; const pngPath = base + '.png'; let hasPng = false; let pngError = '';
+      await ensureDir(this.cardsDir);
       await writeTextAtomic(svgPath, svg);
       try { const png = await renderCardPng(svg); await writeBytesAtomic(pngPath, png); hasPng = true; } catch (error) { pngError = error.message; this.warn('PNG rendering failed for ' + date, error.message); }
-      this.state.cards[date] = { date, generatedAt: now, dueAt: scheduledAtForDate(date), catchUp: data.catchUp, timingLabel: data.timingLabel, callCount: aggregate.callCount, durationMs: aggregate.durationMs, modelLabels: aggregate.modelLabels, diary: data.diary, diaryPending: data.diaryPending, revision, hasPng, hasSvg: true, svgPath, pngPath, pngError, reason };
+      this.state.cards[date] = { date, generatedAt: now, dueAt: scheduledAtForDate(date), catchUp: data.catchUp, timingLabel: data.timingLabel, callCount: aggregate.callCount, messageCount: aggregate.messageCount, durationMs: aggregate.durationMs, modelLabels: aggregate.modelLabels, diary: data.diary, diaryPending: data.diaryPending, style, revision, hasPng, hasSvg: true, svgPath, pngPath, pngError, reason };
       await this.persistState();
       return this.listCards().find(card => card.date === date);
     });
   }
 
-  async generateText(model, prompt, { maxTokens = 500, temperature = 0.2 } = {}) {
+  /** Re-render existing card images in a newly selected global style; Diary text is never rewritten here. */
+  async refreshCardStyles(style) {
+    const cards = Object.values(this.state.cards).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    let changed = false;
+    for (const card of cards) {
+      if (normalizeCardStyle(card.style) === style && card.hasPng) continue;
+      await this.cardQueue.run(async () => {
+        const data = { date: card.date, callCount: Number(card.callCount) || 0, messageCount: Number(card.messageCount) || 0, durationMs: Number(card.durationMs) || 0, modelLabels: card.modelLabels || [], diary: card.diary || '', diaryPending: Boolean(card.diaryPending), style };
+        const svg = renderCardSvg(data, style);
+        const base = path.join(this.cardsDir, card.date); const svgPath = base + '.svg'; const pngPath = base + '.png'; let hasPng = false; let pngError = '';
+        await ensureDir(this.cardsDir);
+        await writeTextAtomic(svgPath, svg);
+        try { const png = await renderCardPng(svg); await writeBytesAtomic(pngPath, png); hasPng = true; } catch (error) { pngError = error.message; this.warn('PNG rendering failed while changing card style', error.message); }
+        card.style = style; card.svgPath = svgPath; card.pngPath = pngPath; card.hasSvg = true; card.hasPng = hasPng; card.pngError = pngError; card.generatedAt = Date.now();
+        changed = true;
+      });
+    }
+    if (changed) await this.persistState();
+  }
+
+  async removeCardFiles(card, date) {
+    const candidates = new Set([path.join(this.cardsDir, date + '.svg'), path.join(this.cardsDir, date + '.png')]);
+    for (const recorded of [card && card.svgPath, card && card.pngPath]) if (recorded) candidates.add(recorded);
+    const root = path.resolve(this.cardsDir) + path.sep;
+    for (const file of candidates) {
+      const resolved = path.resolve(file);
+      if (!resolved.startsWith(root)) continue;
+      try { await fs.rm(resolved, { force: true }); } catch (error) { this.warn('card file removal failed', error.message); }
+    }
+  }
+
+  async cardsDelete(payload = {}) {
+    await this.ready;
+    const date = String(payload.date || '');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('BAD_DATE', '卡片日期格式不正确');
+    return this.cardQueue.run(async () => {
+      const card = this.state.cards[date];
+      delete this.state.cards[date];
+      if (!this.state.deletedCards || typeof this.state.deletedCards !== 'object') this.state.deletedCards = {};
+      this.state.deletedCards[date] = { deletedAt: Date.now() };
+      await this.removeCardFiles(card, date);
+      await this.persistState();
+      return { deleted: Boolean(card), date, cards: this.listCards() };
+    });
+  }
+
+  async cardsPreview() {
+    await this.ready;
+    const styles = CARD_STYLES.map(style => ({ id: style.id, label: style.label, english: style.english, description: style.description, sampleSvg: renderCardSvg({ ...sampleCardData(), style: style.id }, style.id) }));
+    return { styles, selected: this.currentCardStyle() };
+  }
+
+  async generateText(model, prompt, { maxTokens = 500, temperature = 0.2, signal } = {}) {
+    if (signal && signal.aborted) throw new Error('模型调用已取消');
     const llm = this.ctx.llm; if (!llm || typeof llm.stream !== 'function') throw new Error('模型服务不可用');
     const selection = modelFromProjection(model); if (!selection) throw new Error('没有可用的模型选择');
     let text = ''; let finish = null;
-    for await (const chunk of llm.stream({ provider: selection.provider, model: selection.model, reasoningEffort: 'off', messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens, temperature })) {
+    const request = { provider: selection.provider, model: selection.model, reasoningEffort: 'off', messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }], maxTokens, temperature };
+    if (signal) request.signal = signal;
+    for await (const chunk of llm.stream(request)) {
+      if (signal && signal.aborted) throw new Error('模型调用已取消');
       if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') text += chunk.text;
       else if (chunk && chunk.type === 'finish') finish = chunk.reason;
     }
@@ -747,6 +893,80 @@ export class VoiceCallHost {
     });
   }
 
+  currentAgentFor(sessionId) {
+    try { return this.ctx.agents && typeof this.ctx.agents.get === 'function' ? this.ctx.agents.get(sessionId) || null : null; } catch { return null; }
+  }
+  inboxHasUserMessage(agent) {
+    try {
+      const inbox = agent && agent.inbox; if (!inbox) return false;
+      for (const list of [inbox.nextTurn, inbox.nextStep]) if (Array.isArray(list)) for (const message of list) if (message && message.source && message.source.kind === 'user') return true;
+    } catch {}
+    return false;
+  }
+  /** Cancel a waiting/queued post-call text when the user acts first. A turn that already began is allowed to finish. */
+  cancelPostCallFollowup(reason = 'cancel', sessionId = null) {
+    const job = this.postCallFollowup; if (!job) return false;
+    if (sessionId && job.sessionId !== sessionId) return false;
+    if (job.consumed) return false;
+    this.postCallFollowup = null;
+    if (job.timer) { try { clearTimeout(job.timer); } catch {} job.timer = null; }
+    try { job.controller.abort(new Error('post-call follow-up cancelled: ' + reason)); } catch {}
+    if (job.messageId) {
+      const agent = this.currentAgentFor(job.sessionId) || job.agent;
+      try {
+        const inbox = agent && agent.inbox;
+        if (inbox && typeof inbox.remove === 'function') {
+          for (const list of [inbox.nextTurn, inbox.nextStep]) {
+            if (!Array.isArray(list)) continue;
+            for (const message of [...list]) if (message && message.id === job.messageId) { try { inbox.remove(job.messageId); } catch {} }
+          }
+        }
+      } catch (error) { this.warn('pending post-call message could not be removed', error.message); }
+    }
+    return true;
+  }
+  schedulePostCallFollowup(call, { midReply = false, pending = false, now = Date.now(), agent = null } = {}) {
+    if (this.closed) return;
+    this.cancelPostCallFollowup('new-hangup', call.sessionId);
+    const controller = new AbortController();
+    const job = { id: newId('followup'), sessionId: call.sessionId, model: { provider: call.model.provider, model: call.model.model }, controller, timer: null, messageId: null, consumed: false, finished: false, midReply, pending, at: now, agent: agent || null };
+    this.postCallFollowup = job;
+    const configured = Number(this.options.postCallFollowupDelayMs);
+    const delay = Number.isFinite(configured) && configured >= 0 ? configured : 900;
+    job.timer = setTimeout(() => {
+      job.timer = null;
+      this.runPostCallFollowup(call, job).catch(error => { if (this.postCallFollowup === job) this.postCallFollowup = null; this.warn('post-call follow-up failed', error && error.message || String(error)); });
+    }, delay);
+    if (job.timer && typeof job.timer.unref === 'function') job.timer.unref();
+  }
+  /** Every hangup gets one private yes/no decision; a no leaves no message and no session event. */
+  async runPostCallFollowup(call, job) {
+    const isCurrent = () => !this.closed && this.postCallFollowup === job && !job.controller.signal.aborted;
+    const release = () => { if (this.postCallFollowup === job) this.postCallFollowup = null; };
+    if (!isCurrent()) return;
+    if (this.activeCall) { release(); return; }
+    let agent = this.currentAgentFor(job.sessionId) || job.agent;
+    if (!agent || agent.disposed) { release(); return; }
+    if (agent.status && agent.status !== 'idle') { release(); return; }
+    if (this.inboxHasUserMessage(agent)) { release(); return; }
+    await this.refreshMemoryCache();
+    if (!isCurrent()) return;
+    let raw = '';
+    try {
+      const prompt = buildPostCallFollowupDecisionPrompt({ settings: this.state.settings, memoryText: this.memoryCache.path === this.state.settings.memoryPath ? this.memoryCache.content : '', transcript: Array.isArray(call.transcript) ? call.transcript : [], midReply: job.midReply, pending: job.pending, durationMs: call.durationMs });
+      raw = await this.generateText(job.model, prompt, { maxTokens: 120, temperature: 0.2, signal: job.controller.signal });
+    } catch (error) { if (job.controller.signal.aborted) return; this.warn('post-call decision failed', error && error.message || String(error)); release(); return; }
+    if (!isCurrent()) return;
+    if (!parseSendDecision(raw) || this.activeCall) { release(); return; }
+    agent = this.currentAgentFor(job.sessionId) || agent;
+    if (!agent || agent.disposed) { release(); return; }
+    if (agent.status && agent.status !== 'idle') { release(); return; }
+    if (this.inboxHasUserMessage(agent)) { release(); return; }
+    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: buildPostCallFollowupCue({ midReply: job.midReply, pending: job.pending, at: job.at }) }], source: { kind: 'whale-voice-call', form: 'notice', event: 'post-call-followup', summary: 'Whale Voice Call after-call text' } };
+    job.messageId = message.id; job.agent = agent;
+    try { agent.followup(message); } catch (error) { this.warn('post-call follow-up could not be queued', error.message); if (this.postCallFollowup === job) this.postCallFollowup = null; }
+  }
+
   async normalizeSpeechLanguage(call, speech) {
     const language = this.state.settings.language;
     if (language === 'auto' || auditLanguage(speech, language).ok) return { speech, language, languageFallback: false };
@@ -787,8 +1007,9 @@ export class VoiceCallHost {
   async startCall(payload = {}) {
     await this.ready;
     if (this.activeCall) return { attached: true, call: this.publicCall(this.activeCall) };
+    this.cancelPostCallFollowup('call-start');
     const configured = this.state.settings.sessionId; const requested = payload.sessionId ? String(payload.sessionId).trim() : configured;
-    if (!requested) throw new AppError('NO_SESSION', '请先到“设置 → Whale Voice Call”选定通话会话。');
+    if (!requested) throw new AppError('NO_SESSION', '请先到“设置 → 鲸语来电”选定通话会话。');
     const info = await this.inspectSession(requested);
     if (requested !== configured) { this.state.settings = mergeSettings(this.state.settings, { sessionId: requested }, this.dataDir); await this.persistState(); }
     const speech = this.speechStatus(); if (!speech.ready) throw new AppError('STT_NOT_READY', '本地 SenseVoice 还没有就绪（' + speech.phase + '）' + (speech.message ? '：' + speech.message : '') + '。请先检查语音输入服务。');
@@ -932,13 +1153,14 @@ export class VoiceCallHost {
     await this.notifyCallEnded(call, midReply, Boolean(pending), now);
     this.disposeCallScope(call); this.activeCall = null; this.syncCallState(call); await this.persistState();
     if (!this.options.disableScheduler) setImmediate(() => { this.generateDueCards(Date.now(), 'call-end').catch(error => this.warn('post-call card refresh failed', error.message)); });
+    this.schedulePostCallFollowup(call, { midReply, pending: Boolean(pending), now, agent });
     return { ended: true, midReply, call: this.serializeCall(call), durationText: formatDuration(call.durationMs) };
   }
 
   async bootstrap(payload = {}) {
     await this.ready;
     let sessions = []; let sessionError = ''; if (payload.includeSessions !== false) { try { const result = await this.sessions(); sessions = result.items; } catch (error) { sessionError = error.message || String(error); } }
-    return { version: '0.1.0', settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
+    return { version: '0.1.0', settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), cardStyles: CARD_STYLES, activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
   }
   recentCalls() {
     return Object.values(this.state.calls).filter(call => call && call.endedAt).sort((a, b) => b.startedAt - a.startedAt).slice(0, 6).map(call => ({ id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle || '', startedAt: call.startedAt, endedAt: call.endedAt, durationMs: call.durationMs, durationText: formatDuration(call.durationMs), model: call.model, turns: (call.transcript || []).length, lastMemoryUpdate: call.lastMemoryUpdate || null }));
@@ -950,6 +1172,7 @@ export class VoiceCallHost {
     if (this.activeCall && Object.prototype.hasOwnProperty.call(patch, 'sessionId') && String(patch.sessionId ?? '').trim() !== this.state.settings.sessionId) throw new AppError('CALL_ACTIVE', '通话中不能更换会话，请先挂断。');
     const previousPrompt = this.state.settings.persona.prompt;
     let next; try { next = mergeSettings(this.state.settings, patch, this.dataDir); } catch (error) { if (error instanceof SettingsError) throw new AppError('BAD_SETTINGS', error.message); throw error; }
+    const previousCardStyle = this.currentCardStyle();
     if (Object.prototype.hasOwnProperty.call(patch, 'sessionId') && next.sessionId) await this.ensureSessionMode(next.sessionId);
     let selectedSession = null;
     if (next.sessionId && next.sessionId !== this.state.settings.sessionId) selectedSession = await this.inspectSession(next.sessionId);
@@ -962,8 +1185,9 @@ export class VoiceCallHost {
     await this.persistState();
     if (Object.prototype.hasOwnProperty.call(patch, 'live2d') && !String(next.live2d.modelDir || '').trim()) await this.adoptLive2DModelDir().catch(() => '');
     if (this.activeCall && next.allowSearch !== old.allowSearch) { try { const agent = await this.ensureAgent(this.activeCall); this.disposeCallScope(this.activeCall); await this.applyCallScope(this.activeCall, agent); } catch (error) { this.warn('settings change could not reapply active call scope', error.message); } }
+    if (next.cards.style !== previousCardStyle) await this.refreshCardStyles(next.cards.style);
     if (!this.options.disableScheduler) this.scheduleNextCardTimer();
-    return { settings: publicSettings(this.state.settings), selectedSession, memory: this.memorySummary(), speech: this.speechStatus(), tts: this.ttsStatus(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
+    return { settings: publicSettings(this.state.settings), selectedSession, memory: this.memorySummary(), speech: this.speechStatus(), tts: this.ttsStatus(), cards: this.listCards(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
   }
   async sessions() {
     await this.ready;
@@ -1066,7 +1290,7 @@ export class VoiceCallHost {
     this.state.memoryUndo = null; this.memoryCache = { path: undo.path, content: undo.before, exists: true }; await this.persistState();
     return { path: undo.path, content: undo.before, baseHash: sha256(undo.before), autoEntries: extractAutoEntries(undo.before).length };
   }
-  async cardsGenerate(payload = {}) { await this.ready; const date = payload.date && /^\d{4}-\d{2}-\d{2}$/.test(payload.date) ? payload.date : dateKeyOf(Date.now()); return this.generateCardForDate(date, Date.now(), 'manual'); }
+  async cardsGenerate(payload = {}) { await this.ready; const date = payload.date && /^\d{4}-\d{2}-\d{2}$/.test(payload.date) ? payload.date : dateKeyOf(Date.now()); if (this.state.deletedCards && this.state.deletedCards[date]) { delete this.state.deletedCards[date]; await this.persistState(); } return this.generateCardForDate(date, Date.now(), 'manual'); }
   async cardsList() { await this.ready; return this.listCards(); }
   async cardFile(payload = {}) { await this.ready; const date = String(payload.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('BAD_DATE', '卡片日期格式不正确'); const card = this.state.cards[date]; if (!card) throw new AppError('CARD_NOT_FOUND', '还没有这一天的卡片'); const format = payload.format === 'svg' ? 'svg' : 'png'; if (format === 'png' && !card.hasPng) throw new AppError('CARD_NOT_FOUND', '这一天的 PNG 尚未生成'); const file = format === 'svg' ? card.svgPath : card.pngPath; try { return { bytes: await fs.readFile(file), contentType: format === 'svg' ? 'image/svg+xml; charset=utf-8' : 'image/png', filename: 'whale-voice-call-' + date + '.' + format }; } catch { throw new AppError('CARD_NOT_FOUND', '卡片文件不存在了'); } }
 
@@ -1092,6 +1316,8 @@ export class VoiceCallHost {
       case 'call.end': return this.endCall(payload);
       case 'cards.generate': return this.cardsGenerate(payload);
       case 'cards.list': return this.cardsList();
+      case 'cards.delete': return this.cardsDelete(payload);
+      case 'cards.preview': return this.cardsPreview();
       case 'card.file': return this.cardFile(payload);
       default: throw new AppError('NOT_FOUND', '没有这个操作：' + action);
     }

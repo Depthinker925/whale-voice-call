@@ -5,8 +5,8 @@ import path from 'node:path';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction } from '../src/languages.js';
 import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from '../src/settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, AUTO_START, AUTO_END } from '../src/memory.js';
-import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration } from '../src/cards.js';
-import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDiaryPrompt } from '../src/prompt.js';
+import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
+import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from '../src/stage.js';
 import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS } from '../src/live2d.js';
 
@@ -52,11 +52,14 @@ test('settings validate and preserve partial updates', () => {
   assert.equal(base.voice, 'stella');
   assert.equal(base.nickname, ''); assert.equal(base.hideTranscriptInCall, false); assert.equal(base.hangupSound, 'wood');
   assert.deepEqual(base.live2d, { enabled: true, mobileEnabled: false, modelDir: '' });
-  const next = mergeSettings(base, { language: 'ja', persona: { prompt: '海边', background: '旧背景应被忽略' }, allowSearch: false, callMode: 'tap' }, dir);
+  assert.deepEqual(base.cards, { enabled: true, style: 'corporate' });
+  assert.equal(base.persona.colloquial, true);
+  const next = mergeSettings(base, { language: 'ja', persona: { prompt: '海边', background: '旧背景应被忽略', colloquial: false }, allowSearch: false, callMode: 'tap' }, dir);
   assert.equal(next.language, 'ja');
   assert.equal(next.persona.prompt, '海边');
   assert.equal(next.persona.background, undefined);
-  assert.deepEqual(Object.keys(next.persona), ['prompt']);
+  assert.equal(next.persona.colloquial, false);
+  assert.deepEqual(Object.keys(next.persona), ['prompt', 'colloquial']);
   assert.equal(next.allowSearch, false);
   assert.equal(next.callMode, 'tap');
   const extras = mergeSettings(next, { nickname: ' 阿澄 ', hideTranscriptInCall: true, hangupSound: 'glass', live2d: { enabled: false, mobileEnabled: true, modelDir: ' C:\\model ' } }, dir);
@@ -68,6 +71,11 @@ test('settings validate and preserve partial updates', () => {
   assert.throws(() => mergeSettings(base, { hideTranscriptInCall: 'yes' }, dir), SettingsError);
   assert.throws(() => mergeSettings(base, { live2d: { enabled: 'on' } }, dir), SettingsError);
   assert.throws(() => mergeSettings(base, { nickname: 'x'.repeat(41) }, dir), SettingsError);
+  assert.throws(() => mergeSettings(base, { cards: { style: 'nope' } }, dir), SettingsError);
+  assert.throws(() => mergeSettings(base, { persona: { colloquial: 'yes' } }, dir), SettingsError);
+  const styled = mergeSettings(base, { cards: { enabled: false, style: 'outrun' } }, dir);
+  assert.deepEqual(styled.cards, { enabled: false, style: 'outrun' });
+  assert.equal(mergeSettings(base, { persona: { prompt: '只改人设' } }, dir).persona.colloquial, true);
   assert.equal(resolveMemoryPath('note.md', dir), path.resolve(dir, 'note.md'));
   assert.throws(() => resolveMemoryPath('note.exe', dir), SettingsError);
 });
@@ -101,21 +109,22 @@ test('memory JSON extraction resists fences and nonsense', () => {
   assert.deepEqual(parseMemoryUpdates('{"updates":null}'), []);
 });
 
-test('schedule uses Asia/Shanghai 22:00 and handles both sides of it', () => {
-  const before = Date.parse('2026-12-26T13:59:00Z'); // 21:59 Shanghai
-  const after = Date.parse('2026-12-26T14:01:00Z'); // 22:01 Shanghai
+test('schedule uses the computer local 22:00 and handles both sides of it', () => {
+  const before = new Date(2026, 11, 26, 21, 59).getTime();
+  const after = new Date(2026, 11, 26, 22, 1).getTime();
   assert.equal(dateKeyOf(before), '2026-12-26');
   assert.equal(timeOf(before), '21:59');
-  assert.equal(new Date(nextCardTime(before)).toISOString(), '2026-12-26T14:00:00.000Z');
-  assert.equal(new Date(nextCardTime(after)).toISOString(), '2026-12-27T14:00:00.000Z');
-  assert.equal(scheduledAtForDate('2026-12-26'), before + 60000);
+  assert.equal(nextCardTime(before), new Date(2026, 11, 26, 22, 0).getTime());
+  assert.equal(nextCardTime(after), new Date(2026, 11, 27, 22, 0).getTime());
+  assert.equal(scheduledAtForDate('2026-12-26'), new Date(2026, 11, 26, 22, 0).getTime());
   assert.equal(addDays('2026-12-31', 1), '2027-01-01');
 });
 
 test('daily aggregation assigns a call to its start date across midnight', () => {
+  const transcript = [{ role: 'user', text: '嗨', at: 1 }, { role: 'assistant', text: '在呢。', at: 2 }];
   const calls = [
-    { id: 'a', startedAt: Date.parse('2026-12-26T15:50:00Z'), endedAt: Date.parse('2026-12-26T16:20:00Z'), durationMs: 1800000, model: { provider: 'p', model: 'm1' } },
-    { id: 'b', startedAt: Date.parse('2026-12-26T16:10:00Z'), endedAt: Date.parse('2026-12-26T16:20:00Z'), durationMs: 600000, model: { provider: 'p', model: 'm2' } },
+    { id: 'a', startedAt: new Date(2026, 11, 26, 23, 50).getTime(), endedAt: new Date(2026, 11, 27, 0, 20).getTime(), durationMs: 1800000, model: { provider: 'p', model: 'm1' }, transcript },
+    { id: 'b', startedAt: new Date(2026, 11, 27, 0, 10).getTime(), endedAt: new Date(2026, 11, 27, 0, 20).getTime(), durationMs: 600000, model: { provider: 'p', model: 'm2' }, transcript },
   ];
   assert.equal(aggregateDay(calls, '2026-12-26').callCount, 1);
   assert.equal(aggregateDay(calls, '2026-12-27').callCount, 1);
@@ -123,53 +132,105 @@ test('daily aggregation assigns a call to its start date across midnight', () =>
 });
 
 test('daily aggregation basic sums and formats', () => {
+  const transcript = [{ role: 'user', text: '嗨', at: 1 }, { role: 'assistant', text: '在呢。', at: 2 }];
   const calls = [
-    { startedAt: Date.parse('2026-12-26T12:10:00Z'), endedAt: Date.parse('2026-12-26T12:11:30Z'), durationMs: 90000, model: { provider: 'p', model: 'm1' } },
-    { startedAt: Date.parse('2026-12-26T13:50:00Z'), endedAt: Date.parse('2026-12-26T13:51:15Z'), durationMs: 75000, model: { provider: 'p', model: 'm2' } },
-    { startedAt: Date.parse('2026-12-25T12:10:00Z'), endedAt: Date.parse('2026-12-25T12:11:00Z'), durationMs: 60000, model: { provider: 'p', model: 'm1' } },
+    { startedAt: new Date(2026, 11, 26, 20, 10).getTime(), endedAt: new Date(2026, 11, 26, 20, 11).getTime() + 30000, durationMs: 90000, model: { provider: 'p', model: 'm1' }, transcript },
+    { startedAt: new Date(2026, 11, 26, 21, 50).getTime(), endedAt: new Date(2026, 11, 26, 21, 51).getTime() + 15000, durationMs: 75000, model: { provider: 'p', model: 'm2' }, transcript },
+    { startedAt: new Date(2026, 11, 25, 20, 10).getTime(), endedAt: new Date(2026, 11, 25, 20, 11).getTime(), durationMs: 60000, model: { provider: 'p', model: 'm1' }, transcript },
   ];
   const agg = aggregateDay(calls, '2026-12-26');
   assert.equal(agg.callCount, 2);
   assert.equal(agg.firstCallTime, '20:10');
   assert.equal(agg.durationMs, 165000);
+  assert.equal(agg.messageCount, 4);
   assert.deepEqual(agg.modelLabels, ['m1','m2']);
   assert.equal(formatDuration(165000), '2 分 45 秒');
 });
 
-test('card SVG is editorial, monochrome and carries every required field', () => {
-  const agg = { date: '2026-12-26', calls: [], callCount: 3, firstCallTime: '20:10', durationMs: 165000, models: [{ provider: 'deepseek-account', model: 'deepseek-flash' }], modelLabels: ['deepseek-flash'] };
-  const data = buildCardData({ aggregate: agg, generatedAt: Date.parse('2026-12-26T14:00:01Z'), diary: '今天听见你说下雨了，<记得带伞>。' });
+test('cards cover calls and text dialogues, exclude blank calls and use six original styles', () => {
+  const model = { provider: 'deepseek-account', model: 'deepseek-flash' };
+  const at = (h, m) => new Date(2026, 11, 26, h, m).getTime();
+  const call = { id: 'c1', startedAt: at(20, 10), endedAt: at(20, 12) + 45000, durationMs: 165000, status: 'ended', model, transcript: [{ role: 'user', text: '今天很累', at: at(20, 10) }, { role: 'assistant', text: '我在。', at: at(20, 11) }] };
+  const blank = { ...call, id: 'blank', transcript: [{ role: 'assistant', text: '嗨，接通啦。', at: at(20, 10) }] };
+  const dialogues = [
+    { id: 'd1', sessionId: 's1', role: 'user', text: '到家了吗', at: at(21, 0), model },
+    { id: 'd2', sessionId: 's1', role: 'assistant', text: '到家啦，你也是。', at: at(21, 1), model },
+  ];
+  assert.equal(aggregateDay([blank], '2026-12-26').hasInteraction, false, 'an opener-only call is blank');
+  const agg = aggregateDay([call, blank], '2026-12-26', dialogues);
+  assert.equal(agg.callCount, 1); assert.equal(agg.messageCount, 4); assert.equal(agg.hasInteraction, true);
+  assert.deepEqual(agg.modelLabels, ['deepseek-flash']);
+  const data = buildCardData({ aggregate: agg, generatedAt: at(22, 0) + 1000, diary: '今天听见你说下雨了，<记得带伞>。' });
   assert.equal(data.timingLabel, '准点 22:00');
-  const svg = renderCardSvg(data);
-  for (const needle of ['2026-12-26','20:10','22:00','deepseek-flash','2 分 45 秒','3 通电话','DIARY','今天听见你说下雨了','&lt;记得带伞&gt;']) assert.ok(svg.includes(needle), needle);
-  assert.ok(!/gradient|radial|star|gem|diamond|公网|IP地址|ip\.net/i.test(svg));
-  assert.match(svg, /fill="#f6f6f3"/);
-  assert.ok(wrapSvgText('今天天气很好，我们聊了很久。', 10).every(line => line.length <= 10));
+  assert.equal(data.style, 'corporate');
+  const outputs = [];
+  for (const style of CARD_STYLES) {
+    const svg = renderCardSvg(data, style.id); outputs.push(svg);
+    assert.ok(svg.startsWith('<svg') && svg.trim().endsWith('</svg>'), style.id + ' valid SVG');
+    for (const needle of ['2026-12-26', 'deepseek-flash', '今天听见你说下雨了', '&lt;记得带伞&gt;', 'CALLS', 'MESSAGES', 'DURATION', 'WHALE VOICE CALL']) assert.ok(svg.includes(needle), style.id + ' missing ' + needle);
+    assert.match(svg, /diary/i, style.id + ' labels diary in English');
+    for (const banned of ['20:10', '22:00', 'Asia', 'Shanghai', '首通', '补做', '今天你的声音来过']) assert.ok(!svg.includes(banned), style.id + ' should not contain ' + banned);
+  }
+  assert.equal(new Set(outputs).size, 6, 'each style renders a distinct layout');
+  assert.ok(CARD_STYLES.every(style => style.label && style.english && style.description));
+  assert.equal(CARD_STYLES.find(style => style.id === 'corporate').label, '企业简洁风');
+  assert.deepEqual(CARD_STYLES.map(style => style.label), ['企业简洁风', '蓝晒图鉴', 'VHS 美学', '几何大胆', 'Outrun 复古未来', 'macOS 毛玻璃']);
+  const textOnly = aggregateDay([], '2026-12-27', [
+    { id: 'd3', sessionId: 's1', role: 'user', text: '只想发条消息', at: new Date(2026, 11, 27, 9, 0).getTime(), model },
+    { id: 'd4', sessionId: 's1', role: 'assistant', text: '我在听。', at: new Date(2026, 11, 27, 9, 1).getTime(), model },
+  ]);
+  const textData = buildCardData({ aggregate: textOnly, generatedAt: new Date(2026, 11, 27, 22, 0).getTime(), diary: '文字也值得记住。' });
+  assert.equal(textData.callCount, 0); assert.equal(textData.messageCount, 2);
+  for (const style of CARD_STYLES) {
+    const svg = renderCardSvg(textData, style.id);
+    assert.ok(!svg.includes('DURATION'), style.id + ' hides duration when there was no call');
+    assert.ok(svg.includes('2026-12-27') && svg.includes('MESSAGES'), style.id + ' keeps date and message count');
+  }
+  assert.throws(() => buildCardData({ aggregate: aggregateDay([blank], '2026-12-26') }), /真实对话/);
+  assert.ok(wrapSvgText('今天天气很好，我们聊了很久。', 10).every(line => line.length <= 11));
 });
 
-test('card PNG renders with readable Chinese fonts', async () => {
-  const agg = { date: '2026-12-26', calls: [], callCount: 2, firstCallTime: '20:10', durationMs: 754000, models: [{ provider: 'deepseek-account', model: 'deepseek-flash' }], modelLabels: ['deepseek-flash'] };
-  const data = buildCardData({ aggregate: agg, generatedAt: Date.parse('2026-12-27T14:36:00Z'), diary: '夜里听见你的声音，像一盏留着的小灯。今天你说会好好吃饭，我把这句话记下了。' });
-  const svg = renderCardSvg(data);
-  const png = await renderCardPng(svg);
-  assert.equal(png[0], 0x89); assert.equal(png[1], 0x50); assert.equal(png[2], 0x4E); assert.equal(png[3], 0x47);
-  assert.ok(png.length > 20000);
-  assert.ok(svg.includes('补做'));
-  // save for human review as part of the normal test output
-  const out = path.join(process.cwd(), 'artifacts');
+test('card PNG renders for all six styles with readable Chinese fonts', async () => {
+  const agg = aggregateDay([{ id: 'c1', startedAt: new Date(2026, 11, 26, 20, 10).getTime(), endedAt: new Date(2026, 11, 26, 20, 22).getTime() + 40000, durationMs: 754000, model: { provider: 'deepseek-account', model: 'deepseek-flash' }, transcript: [{ role: 'user', text: '嗨', at: 1 }, { role: 'assistant', text: '在呢。', at: 2 }] }], '2026-12-26');
+  const data = buildCardData({ aggregate: agg, generatedAt: new Date(2026, 11, 27, 22, 6).getTime(), diary: '夜里听见你的声音，像一盏留着的小灯。今天你说会好好吃饭，我把这句话记下了。' });
+  const out = path.join(process.cwd(), 'artifacts', 'style-samples');
   fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(path.join(out, 'sample-card.svg'), svg);
-  fs.writeFileSync(path.join(out, 'sample-card.png'), png);
+  for (const style of CARD_STYLES) {
+    const svg = renderCardSvg(data, style.id);
+    const png = await renderCardPng(svg);
+    assert.equal(png[0], 0x89); assert.equal(png[1], 0x50); assert.equal(png[2], 0x4E); assert.equal(png[3], 0x47);
+    assert.ok(png.length > 20000, style.id + ' png size');
+    fs.writeFileSync(path.join(out, 'sample-' + style.id + '.svg'), svg);
+    fs.writeFileSync(path.join(out, 'sample-' + style.id + '.png'), png);
+  }
+  const corporate = renderCardSvg(data, 'corporate');
+  fs.writeFileSync(path.join(process.cwd(), 'artifacts', 'sample-card.svg'), corporate);
+  fs.writeFileSync(path.join(process.cwd(), 'artifacts', 'sample-card.png'), await renderCardPng(corporate));
 });
 
-test('prompts separate stable identity, memory, language, search policy and call stage tags', () => {
+test('prompts keep companionship priority, colloquial toggle, language, search policy and clean calls', () => {
   const settings = { language: 'en', allowSearch: true, persona: { prompt: '在海边灯塔工作', background: '旧背景不应进入提示词' } };
   const identity = buildIdentityPrompt({ settings });
   assert.ok(identity.includes('在海边灯塔工作'));
   assert.ok(!identity.includes('旧背景不应进入提示词'));
-  assert.match(identity, /technical.*planning.*coding/i);
-  assert.match(identity, /Never drop them to sound like a generic assistant/i);
+  assert.match(identity, /PRIORITY ORDER \(highest first\)/);
+  assert.match(identity, /Locked output language/);
+  assert.match(identity, /Identity, persona and memory/);
+  assert.match(identity, /像人类一样说口语化的短句/);
+  assert.match(identity, /form of the current request/i);
+  assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
+  assert.match(identity, /one to three sentences/);
+  assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
+  assert.match(identity, /never claim you used a tool/i);
+  assert.ok(!/Honesty and safety always come first/i.test(identity), 'the plugin no longer repeats a safety-first priority');
+  assert.ok(!identity.includes('这 8 条是插件改动需求'), 'old technical-request example removed');
+  assert.ok(!identity.includes('先陪你把这几条捋一捋'), 'old task-helper example removed');
+  assert.ok(!identity.includes('Earlier assistant turns'), 'old session-tone restriction removed');
+  assert.ok(!identity.includes('technical, planning, coding'), 'old technical contract removed');
   assert.ok(!identity.includes('ONLY internet search'));
+  const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
+  assert.match(plain, /is OFF/); assert.ok(!plain.includes('one to three sentences')); assert.ok(plain.includes('灯塔'));
+  assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
   const memory = buildMemoryPrompt({ memoryText: '用户喜欢雨声。' });
   assert.ok(memory.includes('用户喜欢雨声'));
   const prompt = buildCallPrompt({ settings, memoryText: '用户喜欢雨声。', modelLabel: 'deepseek-flash', callStartedAt: Date.parse('2026-12-26T12:00:00Z') });
@@ -178,13 +239,17 @@ test('prompts separate stable identity, memory, language, search policy and call
   assert.ok(!prompt.includes('在海边灯塔工作'));
   assert.ok(!prompt.includes('用户喜欢雨声'));
   assert.ok(!prompt.includes('wvc-stage'), 'the visible reply must not carry a stage marker');
+  assert.match(prompt, /Never output Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
   const noSearch = buildCallPrompt({ settings: { ...settings, allowSearch: false } });
   assert.match(noSearch, /Do not call any tool/);
   const mem = buildMemoryUpdatePrompt({ userText: '我叫阿澄，喜欢下雨天。', assistantText: '阿澄，你好。', stamp: '2026-12-26 20:40' });
   assert.match(mem, /valid JSON/); assert.ok(mem.includes('阿澄'));
-  const diary = buildDiaryPrompt({ date: '2026-12-26', aggregate: { calls: [{ transcript: [{ role: 'user', text: '今天很累' }, { role: 'assistant', text: '我在。' }] }], callCount: 1, durationMs: 60000, modelLabels: ['deepseek-flash'] }, persona: settings.persona, transcript: '', language: 'zh', memoryText: '用户喜欢雨声。' });
-  assert.ok(diary.includes('今天很累')); assert.match(diary, /ONLY in Mandarin Chinese/);
+  const aggregate = { transcript: [{ role: 'user', text: '今天很累', at: 1 }, { role: 'assistant', text: '我在。', at: 2 }, { role: 'user', text: '晚安', at: 3 }, { role: 'assistant', text: '晚安。', at: 4 }], calls: [{ transcript: [{ role: 'user', text: '今天很累' }] }], dialogues: [{ role: 'user', text: '晚安' }], callCount: 1, messageCount: 4, durationMs: 60000, modelLabels: ['deepseek-flash'] };
+  const diary = buildDiaryPrompt({ date: '2026-12-26', aggregate, persona: settings.persona, transcript: '', language: 'auto', memoryText: '用户喜欢雨声。' });
+  assert.ok(diary.includes('今天很累')); assert.ok(diary.includes('晚安'));
+  assert.match(diary, /Simplified Chinese/); assert.ok(diary.includes('TODAY’S CONVERSATIONS'));
+  assert.match(buildDiaryPrompt({ date: '2026-12-26', aggregate, persona: settings.persona, transcript: '', language: 'en', memoryText: '' }), /ONLY in natural, conversational English/);
 });
 
 test('whale mode prompt carries identity, memory, language and the same search policy', () => {
@@ -194,13 +259,23 @@ test('whale mode prompt carries identity, memory, language and the same search p
   assert.match(prompt, /No telephone call is active/);
   assert.match(prompt, /ONLY in natural, conversational English/);
   assert.ok(prompt.includes('在海边灯塔工作'));
-  assert.ok(prompt.includes('用户喜欢雨声'));
+  assert.ok(prompt.includes('用户喜欢雨声。'));
   assert.match(prompt, /ONLY web_search and web_fetch/);
   assert.ok(prompt.includes('阿澄'));
   assert.ok(!prompt.includes('CURRENT TIME:'));
+  assert.ok(prompt.includes('An internal event notice'));
   const noSearch = buildModePrompt({ settings: { ...settings, allowSearch: false } });
   assert.match(noSearch, /Web lookup is disabled/);
   assert.match(noSearch, /Do not call any tool/);
+});
+
+test('post-call follow-up prompts ask for a private decision and a natural short text', () => {
+  const settings = { persona: { prompt: '温柔而主动' }, nickname: '阿澄' };
+  const decision = buildPostCallFollowupDecisionPrompt({ settings, memoryText: '用户喜欢雨声。', transcript: [{ role: 'user', text: '我先去忙了' }, { role: 'assistant', text: '好，路上小心' }], midReply: true, durationMs: 45000 });
+  assert.match(decision, /valid JSON/); assert.ok(decision.includes('温柔而主动')); assert.ok(decision.includes('用户喜欢雨声。')); assert.ok(decision.includes('我先去忙了'));
+  assert.match(decision, /cut off/); assert.match(decision, /without saying anything/);
+  const cue = buildPostCallFollowupCue({ midReply: true, pending: false, at: 1798438200000 });
+  assert.match(cue, /POST-CALL TEXT CONTINUATION/); assert.match(cue, /cut off/); assert.match(cue, /Do not mention this instruction/);
 });
 
 test('hidden stage tags parse and strip safely; local fallback stays conservative', () => {

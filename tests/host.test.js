@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection } from '../src/host.js';
+import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection, parseSendDecision } from '../src/host.js';
 import { DEFAULT_PERSONA_PROMPT } from '../src/default-persona.js';
 import { checkCallTool, isAllowedSearchProgram } from '../src/tool-policy.js';
 import { pcm16ToWav, decodeBase64Pcm } from '../src/audio.js';
@@ -289,12 +289,12 @@ test('host records session refresh time and supports a single-step persona resto
   try {
     await host.ready;
     const initial = await host.bootstrap({ includeSessions: false });
-    assert.equal(initial.defaultPersonaPrompt, DEFAULT_PERSONA_PROMPT); assert.equal(initial.personaUndoAvailable, false); assert.equal(initial.lastSessionsRefreshAt, 0); assert.deepEqual(Object.keys(initial.settings.persona), ['prompt']); assert.equal(initial.settings.persona.prompt, DEFAULT_PERSONA_PROMPT);
+    assert.equal(initial.defaultPersonaPrompt, DEFAULT_PERSONA_PROMPT); assert.equal(initial.personaUndoAvailable, false); assert.equal(initial.lastSessionsRefreshAt, 0); assert.deepEqual(Object.keys(initial.settings.persona), ['prompt', 'colloquial']); assert.equal(initial.settings.persona.prompt, DEFAULT_PERSONA_PROMPT); assert.equal(initial.settings.persona.colloquial, true); assert.deepEqual(initial.settings.cards, { enabled: true, style: 'corporate' });
     const before = Date.now(); const listed = await host.sessions();
     assert.equal(listCalls, 1); assert.ok(Array.isArray(listed.items)); assert.equal(listed.items[0].title, '刷新测试会话'); assert.ok(listed.refreshedAt >= before); assert.equal(host.state.lastSessionsRefreshAt, listed.refreshedAt);
     const onDisk = JSON.parse(await fs.readFile(host.stateFile, 'utf8')); assert.equal(onDisk.lastSessionsRefreshAt, listed.refreshedAt);
     const legacy = await host.saveSettings({ persona: { background: '旧背景', origin: '旧出身', personality: '旧性格' } });
-    assert.equal(legacy.settings.persona.prompt, DEFAULT_PERSONA_PROMPT); assert.deepEqual(Object.keys(legacy.settings.persona), ['prompt']); assert.equal(legacy.personaUndoAvailable, false);
+    assert.equal(legacy.settings.persona.prompt, DEFAULT_PERSONA_PROMPT); assert.deepEqual(Object.keys(legacy.settings.persona), ['prompt', 'colloquial']); assert.equal(legacy.personaUndoAvailable, false);
     const first = await host.saveSettings({ persona: { prompt: '第一版人设' } });
     assert.equal(first.settings.persona.prompt, '第一版人设'); assert.equal(first.personaUndoAvailable, true); assert.equal(host.state.personaUndo.prompt, DEFAULT_PERSONA_PROMPT);
     const restored = await host.restorePreviousPersona();
@@ -342,7 +342,10 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     const identity = sections['whale-voice-call:identity'].text(); const memory = sections['whale-voice-call:memory'].text(); const mode = sections['whale-voice-call:mode'].text();
     assert.match(mode, /WHALE VOICE CALL MODE/);
     assert.ok(identity.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
-    assert.match(identity, /technical, planning, coding/i);
+    assert.match(identity, /PRIORITY ORDER/);
+    assert.match(identity, /像人类一样说口语化的短句/);
+    assert.match(identity, /one to three sentences/);
+    assert.ok(!/technical, planning, coding/i.test(identity));
     assert.ok(!identity.includes('用户喜欢下雨天'), 'identity stays free of mutable memory');
     assert.ok(memory.includes('WHALE VOICE CALL — MEMORY'));
     assert.equal(selection.reasoningEffort, 'off'); assert.ok(selectCalls >= 1);
@@ -356,6 +359,13 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.ok(sections['whale-voice-call:identity'].text().includes('编号 07 的鲸鱼娘'));
     assert.ok(sections['whale-voice-call:identity'].text().includes('阿澄'));
     assert.match(sections['whale-voice-call:mode'].text(), /Web lookup is disabled/);
+    assert.match(sections['whale-voice-call:identity'].text(), /is ON/);
+    await host.saveSettings({ persona: { colloquial: false } });
+    assert.match(sections['whale-voice-call:identity'].text(), /is OFF/);
+    assert.ok(!sections['whale-voice-call:identity'].text().includes('one to three sentences'));
+    assert.equal(host.state.settings.persona.prompt, '编号 07 的鲸鱼娘', 'toggling keeps the custom persona');
+    await host.saveSettings({ persona: { colloquial: true } });
+    assert.match(sections['whale-voice-call:identity'].text(), /is ON/);
     const session = { id: 's-mode' };
     host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 3 } });
     host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u1', role: 'user', content: [{ type: 'text', text: '我叫阿澄，喜欢下雨天。' }], source: { kind: 'user' } } });
@@ -367,6 +377,9 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.ok(fileText.includes('用户叫阿澄')); assert.ok(fileText.includes('用户喜欢下雨天'));
     assert.ok(sections['whale-voice-call:memory'].text().includes('用户叫阿澄'));
     assert.ok(!sections['whale-voice-call:identity'].text().includes('用户叫阿澄'));
+    assert.equal(host.state.dialogues.length, 2, 'completed text turns are persisted for cards');
+    assert.equal(host.state.dialogues[0].role, 'user'); assert.equal(host.state.dialogues[0].sessionId, 's-mode'); assert.equal(host.state.dialogues[0].model.model, 'm');
+    assert.equal(host.state.dialogues[1].role, 'assistant'); assert.ok(host.state.dialogues[1].text.includes('阿澄'));
     host.activeCall = { sessionId: 's-mode' };
     assert.equal(sections['whale-voice-call:mode'].text(), '', 'only the text-mode rules are withdrawn during a call');
     assert.ok(sections['whale-voice-call:identity'].text().includes('编号 07 的鲸鱼娘'), 'identity stays active during a call');
@@ -376,6 +389,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     host.onModeSessionEvent(session, { type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } });
     await host.memoryQueue.run(async () => {});
     assert.equal(llmCalls, 1, 'active call turns are left to the call memory updater');
+    assert.equal(host.state.dialogues.length, 2, 'call turns are stored with the call, not duplicated as text dialogue');
     selection.reasoningEffort = 'high'; const beforeSelect = selectCalls;
     host.onModeSessionEvent(session, { type: 'model/selection', data: { provider: 'p', model: 'm', reasoningEffort: 'high' } });
     await Promise.resolve();
@@ -428,5 +442,155 @@ test('saving a session switches its preset and new-session flow creates a whale 
     assert.equal(created.settings.sessionId, 's-new'); assert.equal(created.promptAccepted, true); assert.equal(created.warning, '');
     assert.equal(promptRequest.sessionId, 's-new'); assert.equal(promptRequest.mode, 'queue'); assert.deepEqual(promptRequest.content, [{ type: 'text', text: 'Hi' }]);
     assert.ok(promptRequest.requestId.startsWith('wvc-new-'));
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('cards follow local 22:00, aggregate calls and text dialogues, delete with tombstones and redraw on style switch', async () => {
+  const dir = await makeDir(); let llmCalls = 0;
+  const ctx = {
+    llm: { stream: async function* (options) { llmCalls++; yield { type: 'text-delta', index: 0, text: '今天的声音很轻，我把它夹进了日记里。' }; yield { type: 'finish', reason: { kind: 'stop' } }; } },
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  const local = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min, 0, 0).getTime();
+  try {
+    await host.ready;
+    const call = (id, start, model, transcript) => ({ id, startedAt: start, endedAt: start + 60000, durationMs: 60000, status: 'ended', model: { provider: 'p', model }, transcript });
+    host.state.calls.blank = call('blank', local(2026, 12, 25, 20, 0), 'm0', [{ role: 'assistant', text: '嗨，接通啦。', at: local(2026, 12, 25, 20, 0) }]);
+    host.state.calls.real = call('real', local(2026, 12, 26, 20, 0), 'm1', [{ role: 'user', text: '今天好累', at: local(2026, 12, 26, 20, 0) }, { role: 'assistant', text: '我在。', at: local(2026, 12, 26, 20, 0) + 1000 }]);
+    host.state.dialogues.push(
+      { id: 'd1', sessionId: 's1', role: 'user', text: '晚安', at: local(2026, 12, 26, 21, 0), model: { provider: 'p', model: 'm1' } },
+      { id: 'd2', sessionId: 's1', role: 'assistant', text: '晚安。', at: local(2026, 12, 26, 21, 1), model: { provider: 'p', model: 'm1' } },
+      { id: 'd3', sessionId: 's1', role: 'user', text: '只想发条消息', at: local(2026, 12, 27, 9, 0), model: { provider: 'p', model: 'm2' } },
+      { id: 'd4', sessionId: 's1', role: 'assistant', text: '我在听。', at: local(2026, 12, 27, 9, 1), model: { provider: 'p', model: 'm2' } },
+    );
+    await host.persistState();
+    await host.generateDueCards(local(2026, 12, 26, 21, 59), 'test');
+    assert.equal(host.state.cards['2026-12-25'], undefined, 'an opener-only call never makes a card');
+    assert.equal(host.state.cards['2026-12-26'], undefined, 'not before local 22:00');
+    assert.equal(llmCalls, 0);
+    await host.generateDueCards(local(2026, 12, 26, 22, 0) + 1000, 'test');
+    assert.ok(host.state.cards['2026-12-26']); assert.equal(host.state.cards['2026-12-26'].callCount, 1); assert.equal(host.state.cards['2026-12-26'].messageCount, 4);
+    assert.equal(host.state.cards['2026-12-26'].style, 'corporate'); assert.equal(llmCalls, 1);
+    await host.generateDueCards(local(2026, 12, 27, 9, 30), 'test');
+    assert.equal(host.state.cards['2026-12-27'], undefined, 'the 27th is not due yet');
+    await host.generateDueCards(local(2026, 12, 27, 22, 0) + 2000, 'test');
+    assert.ok(host.state.cards['2026-12-27']); assert.equal(host.state.cards['2026-12-27'].callCount, 0); assert.equal(host.state.cards['2026-12-27'].messageCount, 2);
+    assert.equal(host.state.cards['2026-12-26'].messageCount, 4);
+    const svgTextOnly = (await host.cardFile({ date: '2026-12-27', format: 'svg' })).bytes.toString('utf8');
+    assert.ok(svgTextOnly.includes('2026-12-27')); assert.ok(!svgTextOnly.includes('DURATION')); assert.match(svgTextOnly, /MESSAGES/);
+    assert.equal(llmCalls, 2);
+    host.state.dialogues.push(
+      { id: 'd5', sessionId: 's1', role: 'user', text: '还没睡吗', at: local(2026, 12, 27, 22, 30), model: { provider: 'p', model: 'm2' } },
+      { id: 'd6', sessionId: 's1', role: 'assistant', text: '还没，在等你。', at: local(2026, 12, 27, 22, 31), model: { provider: 'p', model: 'm2' } },
+    );
+    await host.generateDueCards(local(2026, 12, 27, 22, 31), 'dialogue-end');
+    assert.equal(host.state.cards['2026-12-27'].messageCount, 4); assert.equal(llmCalls, 3);
+    const preview = await host.cardsPreview();
+    assert.equal(preview.styles.length, 6); assert.equal(preview.selected, 'corporate');
+    assert.ok(preview.styles.every(item => item.sampleSvg.includes('2026-01-17') && item.label && item.english));
+    const diariesBefore = Object.fromEntries(Object.values(host.state.cards).map(card => [card.date, card.diary]));
+    const callsBefore = llmCalls;
+    const saved = await host.saveSettings({ cards: { enabled: true, style: 'outrun' } });
+    assert.equal(saved.settings.cards.style, 'outrun'); assert.equal(llmCalls, callsBefore, 'style switch does not rewrite Diary');
+    assert.equal(saved.cards.length, 2); assert.ok(saved.cards.every(card => card.style === 'outrun'));
+    for (const date of ['2026-12-26', '2026-12-27']) {
+      assert.equal(host.state.cards[date].style, 'outrun');
+      assert.equal(host.state.cards[date].diary, diariesBefore[date]);
+      const svg = (await host.cardFile({ date, format: 'svg' })).bytes.toString('utf8');
+      assert.ok(svg.includes('OUTRUN')); assert.ok(!svg.includes('CORPORATE CLEAN'));
+    }
+    const deleted = await host.cardsDelete({ date: '2026-12-26' });
+    assert.equal(deleted.deleted, true); assert.equal(host.state.cards['2026-12-26'], undefined); assert.ok(host.state.deletedCards['2026-12-26']);
+    await assert.rejects(() => host.cardFile({ date: '2026-12-26', format: 'svg' }), error => error.code === 'CARD_NOT_FOUND');
+    await assert.rejects(() => fs.readFile(path.join(dir, 'cards', '2026-12-26.svg')), error => error.code === 'ENOENT');
+    host.state.dialogues.push({ id: 'd7', sessionId: 's1', role: 'user', text: '还会回来吗', at: local(2026, 12, 26, 22, 40), model: { provider: 'p', model: 'm1' } });
+    await host.persistState();
+    await host.generateDueCards(local(2026, 12, 27, 23, 0), 'test');
+    assert.equal(host.state.cards['2026-12-26'], undefined, 'deleted cards are not auto-regenerated');
+    const regenerated = await host.cardsGenerate({ date: '2026-12-26' });
+    assert.ok(regenerated && regenerated.date === '2026-12-26'); assert.equal(host.state.deletedCards['2026-12-26'], undefined);
+    assert.equal(host.state.cards['2026-12-26'].style, 'outrun');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('post-call follow-up decides privately, sends at most one text, cancels on user action and records the text', async () => {
+  const dir = await makeDir();
+  const listeners = new Set(); const emitter = { on(name, fn) { if (name !== 'session/event') return () => {}; listeners.add(fn); return () => listeners.delete(fn); }, emit(name, ...args) { for (const fn of [...listeners]) fn(...args); } };
+  const session = { id: 's-f', seq: 0 }; let turnCounter = 0; let decision = '{"send":false}'; let llmCalls = 0; const llmOptions = []; const followups = []; const removed = []; let autoConsume = false; let streamGate = false;
+  const agent = {
+    id: 's-f', status: 'idle', session,
+    model: { current: () => ({ provider: 'p', model: 'm' }) },
+    inbox: { nextTurn: [], nextStep: [], remove(id) { removed.push(id); this.nextTurn = this.nextTurn.filter(m => m.id !== id); this.nextStep = this.nextStep.filter(m => m.id !== id); } },
+    inject() {}, cancel() {},
+    followup(message) {
+      followups.push(message); this.inbox.nextTurn.push(message);
+      if (!autoConsume) return;
+      const tid = ++turnCounter; const seq = () => ++session.seq;
+      queueMicrotask(() => {
+        this.inbox.nextTurn = this.inbox.nextTurn.filter(m => m.id !== message.id);
+        emitter.emit('session/event', session, { type: 'turn/start', seq: seq(), time: Date.now(), data: { turn: tid } });
+        emitter.emit('session/event', session, { type: 'user/message', seq: seq(), time: Date.now(), data: message });
+        emitter.emit('session/event', session, { type: 'assistant/message', seq: seq(), time: Date.now(), data: { turn: tid, step: 1, message: { id: 'a-' + tid, role: 'assistant', content: [{ type: 'text', text: '刚才话还没说完呢，到家记得告诉我。' }], source: { kind: 'model', provider: 'p', model: 'm' } } } });
+        emitter.emit('session/event', session, { type: 'turn/end', seq: seq(), time: Date.now(), data: { turn: tid, reason: { kind: 'completed' } } });
+      });
+    },
+  };
+  const presets = { presetForSession: () => 'whale-voice-call', composedPreset: () => 'whale-voice-call' };
+  const ctx = {
+    on: emitter.on,
+    get: (name) => name === 'agentPresets' ? presets : undefined,
+    agents: { get: (id) => id === 's-f' ? agent : undefined, list: () => [agent], turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
+    llm: { stream: async function* (options) {
+      llmCalls++; llmOptions.push(options);
+      if (streamGate) await new Promise(resolve => { if (options.signal && options.signal.aborted) return resolve(); if (options.signal) options.signal.addEventListener('abort', resolve, { once: true }); else resolve(); });
+      yield { type: 'text-delta', text: decision }; yield { type: 'finish', reason: { kind: 'stop' } };
+    } },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true, postCallFollowupDelayMs: 0 });
+  const call = { id: 'call-f', sessionId: 's-f', sessionTitle: '测试', model: { provider: 'p', model: 'm' }, startedAt: Date.now() - 60000, lastActivityAt: Date.now(), lastUserSpeechAt: Date.now() - 60000, endedAt: Date.now(), durationMs: 60000, status: 'ended', transcript: [{ role: 'user', text: '我先去忙了', at: Date.now() - 30000 }, { role: 'assistant', text: '路上小心', at: Date.now() - 29000 }], lastMemoryUpdate: null, pendingTurn: null, nudging: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null };
+  const waitFor = async (predicate, timeout = 1500) => { const start = Date.now(); while (Date.now() - start < timeout) { if (predicate()) return true; await new Promise(resolve => setTimeout(resolve, 20)); } return predicate(); };
+  try {
+    await host.ready;
+    assert.equal(parseSendDecision('{"send":true}'), true);
+    assert.equal(parseSendDecision(String.fromCharCode(96).repeat(3) + 'json\n{"send":true}\n' + String.fromCharCode(96).repeat(3)), true);
+    assert.equal(parseSendDecision('{"send":false}'), false);
+    assert.equal(parseSendDecision('yes maybe'), false);
+    host.schedulePostCallFollowup(call, { midReply: false, pending: false, now: Date.now() });
+    assert.ok(await waitFor(() => host.postCallFollowup === null));
+    assert.equal(followups.length, 0); assert.equal(agent.inbox.nextTurn.length, 0); assert.equal(host.state.dialogues.length, 0); assert.equal(llmCalls, 1);
+    assert.match(llmOptions[0].messages[0].content[0].text, /CALL TRANSCRIPT/); assert.equal(llmOptions[0].reasoningEffort, 'off');
+    decision = '{"send":true}';
+    host.schedulePostCallFollowup(call, { midReply: true, pending: false, now: Date.now() });
+    assert.ok(await waitFor(() => followups.length === 1));
+    assert.equal(followups[0].source.kind, 'whale-voice-call'); assert.notEqual(followups[0].source.kind, 'user'); assert.equal(followups[0].source.event, 'post-call-followup');
+    assert.ok(followups[0].content[0].text.includes('POST-CALL TEXT CONTINUATION')); assert.ok(followups[0].content[0].text.includes('cut off'));
+    const queuedId = followups[0].id;
+    host.onModeSessionEvent(session, { type: 'user/message', time: Date.now(), data: { id: 'user-1', role: 'user', content: [{ type: 'text', text: '我回来了' }], source: { kind: 'user' } } });
+    assert.deepEqual(removed, [queuedId]); assert.equal(host.postCallFollowup, null); assert.equal(agent.inbox.nextTurn.length, 0);
+    autoConsume = true; const before = host.state.dialogues.length;
+    host.schedulePostCallFollowup(call, { midReply: false, pending: false, now: Date.now() });
+    assert.ok(await waitFor(() => host.state.dialogues.length >= before + 1));
+    const added = host.state.dialogues.slice(before); assert.equal(added.length, 1); assert.equal(added[0].role, 'assistant'); assert.ok(added[0].text.includes('还没说完')); assert.equal(added[0].sessionId, 's-f'); assert.equal(added[0].model.model, 'm');
+    assert.ok(await waitFor(() => host.postCallFollowup === null));
+    autoConsume = false; const count = followups.length;
+    agent.inbox.nextTurn.push({ id: 'u-pending', role: 'user', content: [{ type: 'text', text: '等等' }], source: { kind: 'user' } });
+    host.schedulePostCallFollowup(call, { midReply: false, pending: false, now: Date.now() });
+    assert.ok(await waitFor(() => host.postCallFollowup === null));
+    assert.equal(followups.length, count, 'a pending user message prevents the follow-up');
+    agent.inbox.nextTurn = [];
+    streamGate = true; decision = '{"send":true}'; const callsBefore = llmCalls;
+    host.schedulePostCallFollowup(call, { midReply: false, pending: false, now: Date.now() });
+    assert.ok(await waitFor(() => llmCalls === callsBefore + 1));
+    const gateSignal = llmOptions[llmOptions.length - 1].signal; assert.ok(gateSignal);
+    host.onModeSessionEvent(session, { type: 'user/message', time: Date.now(), data: { id: 'user-2', role: 'user', content: [{ type: 'text', text: '你在吗' }], source: { kind: 'user' } } });
+    assert.ok(gateSignal.aborted, 'the decision request is aborted when the user writes first');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    assert.equal(followups.length, count, 'no follow-up is sent after cancellation');
+    streamGate = false; const beforeDispose = followups.length;
+    host.schedulePostCallFollowup(call, { midReply: false, pending: false, now: Date.now() });
+    assert.ok(await waitFor(() => followups.length === beforeDispose + 1));
+    const pendingId = followups[followups.length - 1].id;
+    host.dispose(); assert.equal(host.postCallFollowup, null); assert.ok(removed.includes(pendingId), 'dispose removes a queued follow-up');
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
