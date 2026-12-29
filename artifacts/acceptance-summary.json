@@ -304,6 +304,10 @@
     ],
     "limitations": [
       "端到端延迟仍主要受外部 LLM/STT/TTS 时延影响；700ms 为当前实测选择的停顿配置"
-    ]
+    ],
+    "git": {
+      "previous": "9baeb78",
+      "feature": "a5bd409"
+    }
   }
 }
