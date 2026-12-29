@@ -14,7 +14,7 @@ export const PERSONA_FIELDS = [
 ];
 export const DEFAULT_PERSONA = Object.freeze({ prompt: DEFAULT_PERSONA_PROMPT, colloquial: true });
 export const HANGUP_SOUND_IDS = Object.freeze(['wood', 'glass']);
-export const DEFAULT_LIVE2D = Object.freeze({ enabled: true, mobileEnabled: false });
+export const DEFAULT_LIVE2D = Object.freeze({ enabled: true, mobileEnabled: true });
 
 export function defaultMemoryPath(dataDir) { return path.join(dataDir, 'memory.md'); }
 

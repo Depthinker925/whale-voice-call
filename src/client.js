@@ -164,6 +164,26 @@ window.__ModuleLoader__.load({
       for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
       return btoa(binary);
     }
+    function pcmBytesToInt16(bytes) {
+      const view = bytes instanceof DataView ? bytes : new DataView(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength);
+      const count = Math.floor(view.byteLength / 2); const out = new Int16Array(count);
+      for (let i = 0; i < count; i++) out[i] = view.getInt16(i * 2, true);
+      return out;
+    }
+    function sliceFloatChunks(chunks, startFrame, endFrame) {
+      const list = Array.isArray(chunks) ? chunks : []; const out = []; let cursor = 0;
+      for (const chunk of list) { if (!chunk || !chunk.length) continue; const chunkStart = cursor; const chunkEnd = cursor + chunk.length; cursor = chunkEnd; if (chunkEnd <= startFrame || chunkStart >= endFrame) continue; const from = Math.max(0, startFrame - chunkStart); const to = Math.min(chunk.length, endFrame - chunkStart); if (to > from) out.push(chunk.subarray(from, to)); }
+      return out;
+    }
+    function floatChunksToPcm16(chunks, sourceRate, targetRate) {
+      targetRate = Number(targetRate) || 16000; const rate = Number(sourceRate) || targetRate;
+      const list = Array.isArray(chunks) ? chunks : []; let total = 0; for (const chunk of list) total += chunk && chunk.length || 0;
+      const frames = Math.max(1, Math.floor(total * targetRate / rate)); const out = new Int16Array(total ? frames : 0); if (!total) return out;
+      const all = new Float32Array(total); let at = 0; for (const chunk of list) { if (chunk && chunk.length) { all.set(chunk, at); at += chunk.length; } }
+      const ratio = rate / targetRate;
+      for (let i = 0; i < frames; i++) { const pos = i * ratio; const i0 = Math.min(total - 1, Math.floor(pos)); const i1 = Math.min(total - 1, i0 + 1); const frac = pos - i0; let v = all[i0] * (1 - frac) + all[i1] * frac; if (!Number.isFinite(v)) v = 0; v = Math.max(-1, Math.min(1, v)); out[i] = v < 0 ? Math.round(v * 32768) : Math.round(v * 32767); }
+      return out;
+    }
     async function blobToPcm16(blob, targetRate) {
       targetRate = targetRate || 16000;
       const AC = window.AudioContext || window.webkitAudioContext; if (!AC) throw new Error('这个浏览器不支持音频解码，请改用文字输入。');
@@ -183,11 +203,11 @@ window.__ModuleLoader__.load({
         this.onSnapshot = options.onSnapshot; this.preferredMode = options.preferredMode === 'tap' ? 'tap' : 'auto';
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
         this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null;
-        this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.activeSources = 0;
+        this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.playbackAborts = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
         this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
         this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
         this.silenceTimers = []; this.silenceEpoch = 0; this.nudgeBusy = false; this.lastUserSpeechAt = 0;
-        this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.autoActive = false; this.vadTimer = null; this.mediaRecorder = null;
+        this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.autoActive = false; this.vadTimer = null; this.mediaRecorder = null; this.pcmTap = null; this.pcmSink = null; this.pcmChunks = []; this.pcmFrames = 0; this.pcmCaptureActive = false; this.pcmSourceRate = 0;
         this.memoryTimer = null; this.noticeTimer = null; this.starting = false; this.startCancelled = false; this.startController = null;
         this.lanFallback = !(typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
       }
@@ -333,6 +353,22 @@ window.__ModuleLoader__.load({
         this.micCtx = new AC(); try { await this.micCtx.resume(); } catch {}
         this.micSource = this.micCtx.createMediaStreamSource(this.micStream); this.micAnalyser = this.micCtx.createAnalyser(); this.micAnalyser.fftSize = 1024; this.micAnalyser.smoothingTimeConstant = 0.2; this.micSource.connect(this.micAnalyser);
       }
+      installPcmTap() {
+        if (this.pcmTap) return true;
+        if (!this.micCtx || !this.micSource) return false;
+        try {
+          const create = this.micCtx.createScriptProcessor || this.micCtx.createJavaScriptNode;
+          if (typeof create !== 'function') return false;
+          const tap = create.call(this.micCtx, 2048, 1, 1);
+          const sink = typeof this.micCtx.createGain === 'function' ? this.micCtx.createGain() : null; if (sink && sink.gain) sink.gain.value = 0;
+          tap.onaudioprocess = (event) => {
+            if (!this.pcmCaptureActive || this.destroyed || this.ended) return;
+            try { const input = event && event.inputBuffer; const data = input && typeof input.getChannelData === 'function' ? input.getChannelData(0) : null; if (data && data.length) { this.pcmChunks.push(new Float32Array(data)); this.pcmFrames += data.length; } } catch {}
+          };
+          this.micSource.connect(tap); if (sink) { tap.connect(sink); sink.connect(this.micCtx.destination); }
+          this.pcmTap = tap; this.pcmSink = sink; return true;
+        } catch { this.pcmTap = null; this.pcmSink = null; return false; }
+      }
       createRecorder(purpose) {
         const chunks = []; const mr = new MediaRecorder(this.micStream); mr.__wvcPurpose = purpose;
         mr.ondataavailable = (event) => { if (event.data && event.data.size > 0) chunks.push(event.data); };
@@ -354,8 +390,9 @@ window.__ModuleLoader__.load({
       }
       startAutoSegment() {
         if (!this.autoActive || !this.micStream || this.processing || this.ended) return;
-        this.recStartedAt = performance.now(); this.speechHeard = false; this.lastVoiceAt = 0; this.noiseFloor = 0.006; this.calibrateUntil = performance.now() + 350;
-        this.createRecorder('auto');
+        this.recStartedAt = performance.now(); this.speechHeard = false; this.speechStartedAt = 0; this.lastVoiceAt = 0; this.noiseFloor = 0.006; this.calibrateUntil = performance.now() + 350;
+        if (this.installPcmTap()) { this.pcmChunks = []; this.pcmFrames = 0; this.pcmSourceRate = Number(this.micCtx && this.micCtx.sampleRate) || 48000; this.pcmCaptureActive = true; return; }
+        this.pcmCaptureActive = false; this.createRecorder('auto');
       }
       scheduleVad() { if (this.vadTimer) clearTimeout(this.vadTimer); this.vadTimer = setTimeout(() => this.vadLoop(), 70); }
       vadLoop() {
@@ -365,21 +402,31 @@ window.__ModuleLoader__.load({
           let sum = 0; for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]; const rms = Math.sqrt(sum / samples.length);
           if (now < this.calibrateUntil) this.noiseFloor = Math.min(0.08, Math.max(0.003, this.noiseFloor * 0.8 + rms * 0.2));
           const threshold = Math.max(0.018, this.noiseFloor * 2.6 + 0.004);
-          if (rms > threshold) { this.speechHeard = true; this.lastVoiceAt = now; }
+          if (rms > threshold) { this.speechHeard = true; if (!this.speechStartedAt) this.speechStartedAt = now; this.lastVoiceAt = now; }
           const elapsed = now - this.recStartedAt;
           if (elapsed > 320 && this.speechHeard && this.lastVoiceAt && now - this.lastVoiceAt > 480) { this.finishAutoSegment('auto'); return; }
-          if (elapsed > 18000 && !this.speechHeard) { const mr = this.mediaRecorder; this.mediaRecorder = null; if (mr) { mr.__wvcPurpose = 'auto-reset'; try { if (mr.state !== 'inactive') mr.stop(); else if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } catch { if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } } return; }
+          if (elapsed > 18000 && !this.speechHeard) { if (this.pcmTap) { this.startAutoSegment(); this.scheduleVad(); return; } const mr = this.mediaRecorder; this.mediaRecorder = null; if (mr) { mr.__wvcPurpose = 'auto-reset'; try { if (mr.state !== 'inactive') mr.stop(); else if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } catch { if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } } return; }
           if (elapsed > 26000) { this.finishAutoSegment('auto-max'); return; }
           this.scheduleVad();
         } catch (error) { this.failMic(error); }
       }
       finishAutoSegment(purpose) {
         if (!this.autoActive) return; this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; }
+        const usedRaw = Boolean(this.pcmTap && this.pcmCaptureActive);
+        if (usedRaw) {
+          this.pcmCaptureActive = false; const chunks = this.pcmChunks; const rate = this.pcmSourceRate; const totalFrames = this.pcmFrames; const speechStart = this.speechStartedAt; const speechEnd = this.lastVoiceAt; const recStart = this.recStartedAt; this.pcmChunks = []; this.pcmFrames = 0;
+          this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit();
+          let trimmed = chunks;
+          if (speechStart && speechEnd && rate > 0) { const startFrame = Math.max(0, Math.floor((speechStart - recStart - 180) / 1000 * rate)); const endFrame = Math.min(totalFrames, Math.ceil((speechEnd - recStart + 220) / 1000 * rate)); if (endFrame - startFrame >= Math.floor(rate * 0.12)) trimmed = sliceFloatChunks(chunks, startFrame, endFrame); }
+          const pcm = floatChunksToPcm16(trimmed, rate, 16000);
+          this.processPcm16(pcm);
+          return;
+        }
         const mr = this.mediaRecorder; this.mediaRecorder = null; this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit();
         if (!mr) { this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); return; } mr.__wvcPurpose = purpose; try { if (mr.state !== 'inactive') mr.stop(); else this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); } catch { this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); }
       }
       stopMicWork() {
-        this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } const mr = this.mediaRecorder; this.mediaRecorder = null;
+        this.autoActive = false; this.pcmCaptureActive = false; this.pcmChunks = []; this.pcmFrames = 0; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } const mr = this.mediaRecorder; this.mediaRecorder = null;
         if (mr) { mr.__wvcPurpose = 'abort'; try { if (mr.state !== 'inactive') mr.stop(); } catch {} }
       }
       async startTap() {
@@ -389,16 +436,28 @@ window.__ModuleLoader__.load({
         try { this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } this.createRecorder('tap'); this.phase = 'recording'; this.status = '正在听，再点一下结束'; this.error = ''; this.emit(); } catch (error) { this.failMic(error); }
       }
       stopTap() { const mr = this.mediaRecorder; if (!mr || mr.__wvcPurpose !== 'tap') return; this.mediaRecorder = null; mr.__wvcPurpose = 'tap'; this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit(); try { if (mr.state !== 'inactive') mr.stop(); else this.processRecorderBlob(new Blob([], { type: 'audio/webm' })); } catch (error) { this.error = error && error.message || String(error); this.processing = false; this.phase = 'idle'; this.emit(); } }
+      async completeTranscription(pcm) {
+        if (this.destroyed || this.ended || !this.call) return;
+        const result = await api('call.transcribe', { callId: this.call.id, audioBase64: pcm16ToBase64(pcm), sampleRate: 16000 });
+        if (this.destroyed || this.ended || !this.call) return;
+        if (!result.text) { this.processing = false; this.error = '没听清，请再说一次。'; this.emit(); await this.afterTurnReady(); return; }
+        await this.runTurn(result.text);
+      }
+      async processPcm16(pcm) {
+        if (this.destroyed || this.ended || !this.call || this.processing) return;
+        this.processing = true; this.stopMicWork(); this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit();
+        try {
+          if (!pcm || pcm.length > 110 * 16000) throw new Error('录音太长，请控制在一分半钟以内。'); if (pcm.length < 2400) throw new Error('录音太短了，没听清。');
+          await this.completeTranscription(pcm);
+        } catch (error) { if (this.destroyed) return; this.processing = false; this.error = error && error.message || String(error); this.emit(); await this.afterTurnReady(); }
+      }
       async processRecorderBlob(blob) {
         if (this.destroyed || this.ended || !this.call || this.processing) return; this.processing = true; this.stopMicWork(); this.phase = 'transcribing'; this.status = '正在听懂你的话…'; this.error = ''; this.emit();
         try {
           if (!blob || blob.size < 600) throw new Error('录音太短了，没听清。');
-          const pcm = await blobToPcm16(blob, 16000); if (pcm.length > 110 * 16000) throw new Error('录音太长，请控制在一分半钟以内。'); if (pcm.length < 2400) throw new Error('录音太短了，没听清。');
-          if (this.destroyed || this.ended || !this.call) return;
-          const result = await api('call.transcribe', { callId: this.call.id, audioBase64: pcm16ToBase64(pcm), sampleRate: 16000 });
-          if (this.destroyed || this.ended || !this.call) return;
-          if (!result.text) { this.processing = false; this.error = '没听清，请再说一次。'; this.emit(); await this.afterTurnReady(); return; }
-          await this.runTurn(result.text);
+          const pcm = await blobToPcm16(blob, 16000);
+          if (pcm.length > 110 * 16000) throw new Error('录音太长，请控制在一分半钟以内。'); if (pcm.length < 2400) throw new Error('录音太短了，没听清。');
+          await this.completeTranscription(pcm);
         } catch (error) { if (this.destroyed) return; this.processing = false; this.error = error && error.message || String(error); this.emit(); await this.afterTurnReady(); }
       }
       async sendText(text) {
@@ -466,14 +525,52 @@ window.__ModuleLoader__.load({
       finishReveal() { this.stopReveal(true); this.emit(); }
       stopPlayback() {
         this.stopReveal(false);
-        this.playbackGen++; const sources = this.playbackSources; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.activeSources = 0; this.mouthEnv = 0;
+        this.playbackGen++; const aborts = this.playbackAborts || []; this.playbackAborts = []; for (const controller of aborts) { try { controller.abort(); } catch {} }
+        const sources = this.playbackSources; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.activeSources = 0; this.mouthEnv = 0; this.audioStartedAt = 0;
         for (const source of sources) { try { source.stop(); } catch {} }
       }
+      async streamSpeakPiece(ctx, text, callId, gen, options = {}) {
+        const controller = new AbortController(); this.playbackAborts.push(controller);
+        try {
+          let response;
+          try {
+            response = await fetch(new URL('whale-voice-call/api/call.speak-stream', document.baseURI).toString(), { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ callId: callId || this.call.id, text }), signal: controller.signal });
+          } catch (error) { if (error && error.name === 'AbortError') throw error; throw new Error('连接 DSH 主机失败：' + (error && error.message || error)); }
+          if (!response || !response.ok) throw new Error('DSH 主机返回 HTTP ' + (response && response.status || 'unknown'));
+          const getHeader = name => response.headers && typeof response.headers.get === 'function' ? response.headers.get(name) : '';
+          const contentType = String(getHeader('content-type') || '');
+          if (contentType.includes('application/json')) { const envelope = await response.json(); const info = envelope && envelope.error || {}; const error = new Error(info.message || '语音合成失败'); error.code = info.code || 'TTS_FAILED'; throw error; }
+          const sampleRate = Number(getHeader('x-wvc-sample-rate')) || 24000;
+          if (!response.body || typeof response.body.getReader !== 'function') throw new Error('当前环境不支持流式语音');
+          const reader = response.body.getReader(); let pending = new Uint8Array(0); let firstAt = 0; let duration = 0; let chunks = 0; let firstNotified = false;
+          const flush = (force) => {
+            const usable = pending.length - (pending.length % 2);
+            if (usable >= 2 && (force || usable >= 2048)) {
+              const samples = pcmBytesToInt16(pending.subarray(0, usable)); pending = pending.slice(usable);
+              if (samples.length) {
+                const info = this.enqueuePcmInt16(ctx, samples, sampleRate);
+                if (!firstAt) { firstAt = info.startAt; if (!firstNotified) { firstNotified = true; if (typeof options.onFirstChunk === 'function') { try { options.onFirstChunk(firstAt); } catch {} } } }
+                duration += info.duration; chunks++;
+              }
+            }
+            if (force && pending.length === 1) pending = new Uint8Array(0);
+          };
+          while (true) {
+            const { done, value } = await reader.read();
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) { try { controller.abort(); } catch {} return { startAt: firstAt, duration, chunks, aborted: true }; }
+            if (done) break;
+            if (value && value.length) { const merged = new Uint8Array(pending.length + value.length); merged.set(pending); merged.set(value, pending.length); pending = merged; flush(false); }
+          }
+          flush(true);
+          return { startAt: firstAt, duration, chunks, aborted: false };
+        } finally { this.removePlaybackAbort(controller); }
+      }
+      removePlaybackAbort(controller) { const list = this.playbackAborts; if (!Array.isArray(list)) return; const index = list.indexOf(controller); if (index >= 0) list.splice(index, 1); }
       async speakSegments(segments, callId, options = {}) {
         const ctx = this.ensurePlayCtx(); if (!ctx) { this.error = '当前环境不能播放音频。'; this.emit(); return; }
         try { await ctx.resume(); } catch {}
         this.stopPlayback();
-        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.04; this.activeSources = 0;
+        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.playbackAborts = []; this.nextPlayAt = ctx.currentTime + 0.04; this.activeSources = 0; this.audioStartedAt = 0;
         this.phase = 'speaking'; this.status = '正在说话…';
         if (options.stage) this.stage = Object.assign({}, options.stage, { at: Date.now() });
         const entry = options.entry || null;
@@ -488,36 +585,72 @@ window.__ModuleLoader__.load({
             if (cut >= 4 && cut < first.length - 1) { pieces.push(first.slice(0, cut)); pieces.push(first.slice(cut)); for (const rest of raw.slice(1)) pieces.push(rest); }
             else pieces.push(...raw);
           }
-          // Fire every TTS request immediately; play in order as each resolves (the short first clause starts audio sooner).
-          const tasks = pieces.map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
-          for (let index = 0; index < pieces.length; index++) {
-            const segment = pieces[index];
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            const response = await tasks[index];
-            if (response && response.__error) throw response.__error;
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
-            const reveal = this.reveal;
-            if (reveal) {
-              let start = reveal.text.indexOf(segment, reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
-              const end = Math.min(reveal.text.length, start + String(segment).length);
-              reveal.cues.push({ start, end, startAt: info.startAt, duration: Math.max(0.08, info.duration) });
-              reveal.searchFrom = end; this.ensureRevealTimer();
+          const addCue = (segment, info) => {
+            const reveal = this.reveal; if (!reveal) return;
+            let start = reveal.text.indexOf(segment, reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
+            const end = Math.min(reveal.text.length, start + String(segment).length);
+            reveal.cues.push({ start, end, startAt: info.startAt, duration: Math.max(0.08, info.duration) });
+            reveal.searchFrom = end; this.ensureRevealTimer();
+          };
+          const runTask = async (task, segment) => {
+            const response = await task; if (response && response.__error) throw response.__error;
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return false;
+            const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000); addCue(segment, info); return true;
+          };
+          const canStream = typeof fetch === 'function' && typeof AbortController === 'function' && typeof ReadableStream !== 'undefined';
+          if (pieces.length && canStream) {
+            // Start the first clause as a PCM stream and prefetch the rest concurrently.
+            const restTasks = pieces.slice(1).map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
+            let streamStarted = false; let firstCue = null; let firstInfo = null;
+            try {
+              firstInfo = await this.streamSpeakPiece(ctx, pieces[0], callId, gen, {
+                onFirstChunk: (startAt) => {
+                  streamStarted = true; const reveal = this.reveal; if (!reveal) return;
+                  let start = reveal.text.indexOf(pieces[0], reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
+                  const end = Math.min(reveal.text.length, start + pieces[0].length);
+                  firstCue = { start, end, startAt, duration: Math.max(0.08, pieces[0].length * 0.16) };
+                  reveal.cues.push(firstCue); reveal.searchFrom = end; this.ensureRevealTimer();
+                }
+              });
+            } catch (error) {
+              if (error && error.name === 'AbortError') return;
+              if (streamStarted || gen !== this.playbackGen) throw error;
             }
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+            if (firstInfo && firstInfo.duration > 0 && !firstInfo.aborted) {
+              if (firstCue) firstCue.duration = Math.max(0.08, firstInfo.duration || firstCue.duration);
+              for (let index = 0; index < restTasks.length; index++) { const ok = await runTask(restTasks[index], pieces[index + 1]); if (!ok) return; }
+            } else {
+              // Stream failed before any audio arrived: fall back to buffered synthesis for the first clause.
+              const first = await api('call.speak', { callId: callId || this.call.id, text: pieces[0] });
+              if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+              addCue(pieces[0], this.enqueuePcm(ctx, first.audioBase64, first.sampleRate || 24000));
+              for (let index = 0; index < restTasks.length; index++) { const ok = await runTask(restTasks[index], pieces[index + 1]); if (!ok) return; }
+            }
+          } else {
+            // Buffered fallback (also used by the lightweight test sandbox).
+            const tasks = pieces.map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
+            for (let index = 0; index < pieces.length; index++) { const ok = await runTask(tasks[index], pieces[index]); if (!ok) return; }
           }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
           if (gen === this.playbackGen) this.finishReveal();
         } catch (error) {
-          if (!this.destroyed && gen === this.playbackGen) { this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
+          if (!this.destroyed && gen === this.playbackGen && !(error && error.name === 'AbortError')) { this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
         }
       }
       enqueuePcm(ctx, audioBase64, sampleRate) {
         const binary = atob(audioBase64); const bytes = new Uint8Array(binary.length); for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-        const frames = Math.floor(bytes.length / 2); const buffer = ctx.createBuffer(1, frames, sampleRate); const channel = buffer.getChannelData(0); const view = new DataView(bytes.buffer);
-        for (let i = 0; i < frames; i++) channel[i] = view.getInt16(i * 2, true) / 32768;
+        return this.enqueuePcmInt16(ctx, pcmBytesToInt16(bytes), sampleRate || 24000);
+      }
+      enqueuePcmInt16(ctx, samples, sampleRate) {
+        const frames = samples ? samples.length : 0;
+        const startAt0 = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0);
+        if (!frames) return { startAt: startAt0, duration: 0 };
+        const buffer = ctx.createBuffer(1, frames, sampleRate || 24000); const channel = buffer.getChannelData(0);
+        for (let i = 0; i < frames; i++) channel[i] = samples[i] / 32768;
         const source = ctx.createBufferSource(); source.buffer = buffer;
         try { if (this.playAnalyser) source.connect(this.playAnalyser); else source.connect(ctx.destination); } catch { try { source.connect(ctx.destination); } catch {} }
-        const startAt = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration;
+        const startAt = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration; if (!this.audioStartedAt) this.audioStartedAt = performance.now() + Math.max(0, (startAt - ctx.currentTime) * 1000);
         const gen = this.playbackGen; source.__wvcGen = gen; this.activeSources++;
         let settled = false;
         const promise = new Promise(resolve => { source.onended = () => { if (!settled) { settled = true; if (source.__wvcGen === this.playbackGen && this.activeSources > 0) this.activeSources--; } resolve(); }; });
@@ -602,7 +735,7 @@ window.__ModuleLoader__.load({
         try { if (this.micStream) this.micStream.getTracks().forEach(track => track.stop()); } catch {}
         try { if (this.micCtx && this.micCtx.state !== 'closed') this.micCtx.close(); } catch {}
         try { if (this.playCtx && this.playCtx.state !== 'closed') this.playCtx.close(); } catch {}
-        this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.playCtx = null; this.playAnalyser = null;
+        try { if (this.pcmTap) { this.pcmTap.onaudioprocess = null; this.pcmTap.disconnect(); } } catch {} try { if (this.pcmSink) this.pcmSink.disconnect(); } catch {} this.pcmTap = null; this.pcmSink = null; this.pcmChunks = []; this.pcmFrames = 0; this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.playCtx = null; this.playAnalyser = null;
       }
     }
 
@@ -620,8 +753,9 @@ window.__ModuleLoader__.load({
       ".wvc-settings *{box-sizing:border-box}",
       ".wvc-kicker{font-size:11px;font-weight:700;letter-spacing:.16em;color:var(--dsw-alias-label-tertiary);text-transform:uppercase}",
       ".wvc-title-block{display:flex;flex-direction:column;align-items:flex-start;min-width:0}",
-      ".wvc-title-subrow{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}",
-      ".wvc-title{margin:7px 0 6px;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.025em}",
+      ".wvc-title-row{display:flex;align-items:flex-end;gap:9px;flex-wrap:wrap;min-width:0}",
+      ".wvc-title-version{display:flex;align-items:center;gap:8px;padding-bottom:6px}",
+      ".wvc-title{margin:7px 0 1px;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.025em}",
       ".wvc-lede{margin:0;max-width:720px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7}",
       ".wvc-tabs{display:flex;gap:24px;margin:22px 0 20px;border-bottom:1px solid var(--dsw-alias-border-l2);overflow-x:auto;scrollbar-width:none}",
       ".wvc-tabs::-webkit-scrollbar{display:none}",
@@ -733,7 +867,7 @@ window.__ModuleLoader__.load({
       ".wvc-about-heading{font-size:15px;font-weight:700;color:var(--dsw-alias-label-primary);margin:0}",
       ".wvc-about-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}",
       ".wvc-about-thanks{margin:2px 0 0;font-size:12px;font-style:italic;color:var(--dsw-alias-label-secondary);white-space:pre-wrap}",
-      ".wvc-about-credit{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0}",
+      ".wvc-about-credit{font-size:12px;line-height:1.7;color:var(--dsw-alias-label-secondary);margin:0;white-space:pre-wrap}",
       ".wvc-recent-list{display:flex;flex-direction:column;gap:0}",
       ".wvc-recent-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:12px;line-height:1.5}",
       ".wvc-recent-row:last-child{border-bottom:0}",
@@ -1041,81 +1175,128 @@ window.__ModuleLoader__.load({
       thinking: { low: { loading: 0.75 }, high: { loading: 1 } },
       playful: { low: { smug_eyes: 1, fang: 0.6 }, high: { smug_eyes: 1, fang: 0.8, blush: 0.4 } },
     };
+    const LIVE2D_GESTURE_POSES = {
+      chest_hand: { Movement2: 1, Param56: 1, Param57: 0, Param62: 0.034, Param59: 0.476, Param60: 0.86, Param61: 0.002 },
+      finger_up: { Movement1: 0, Movement3: 1, Param56: 1, Param57: 0, Param40: 1, Param36: 0, Param39: 0.322, Param41: 0.702, Param42: 0, Param43: 0 },
+      grass: { Movement1: 1, Movement3: 0, Param56: 1, Param57: 0, Param36: 0.04, Param39: 0.2, Param41: -0.732, Param42: 0, Param43: 0 },
+    };
+    const LIVE2D_GESTURE_DEFAULTS = { Movement1: 0, Movement2: 0, Movement3: 0, Param36: 0, Param39: 0, Param40: 0, Param41: 0, Param42: 0, Param43: 0, Param56: 1, Param57: 0, Param59: 0, Param60: 0, Param61: 0, Param62: 0 };
+    const LIVE2D_BODY_GESTURES = new Set(['nod', 'tilt', 'lean_in', 'soft_shake']);
+    /** Pick one context-appropriate gesture for the whole reply; the avatar never cycles through a gesture carousel. */
+    function selectLive2DGesture(text, stage) {
+      const source = String(text || '').replace(/\s+/g, ''); const emotion = stage && stage.emotion || 'neutral';
+      if (source.length < 5) return 'none';
+      if (/谢谢|感谢|记得|在乎|陪你|心疼|抱抱|对不起|抱歉|别难过|辛苦|喜欢你|照顾|一直在/.test(source)) return 'chest_hand';
+      if (/才不告诉你|秘密|嘿嘿|逗你|才不是|休想|想得美/.test(source)) return /才不告诉你|秘密|嘿嘿/.test(source) ? 'grass' : 'finger_up';
+      if (emotion === 'playful') return /哼|才不|逗你/.test(source) ? 'finger_up' : 'tilt';
+      if (emotion === 'confused' || emotion === 'thinking' || /为什么|怎么回事|我想想|让我想想|嗯？|嗯\?/.test(source)) return 'tilt';
+      if (emotion === 'sad' || /别怕|过来|听我说|悄悄|难过|委屈/.test(source)) return 'lean_in';
+      if (emotion === 'angry' || /哼|不理你|讨厌/.test(source)) return 'soft_shake';
+      if (/当然|好呀|好的|知道|没问题|行吧|对呀|可以/.test(source)) return 'nod';
+      if (emotion === 'happy' || emotion === 'excited') return /[？?]/.test(source) ? 'tilt' : 'nod';
+      if (emotion === 'shy' || emotion === 'surprised') return 'tilt';
+      if (/[？?]/.test(source)) return /为什么|怎么|什么/.test(source) ? 'tilt' : 'lean_in';
+      if (/[!！]/.test(source)) return 'finger_up';
+      if (/啦|呀|嘛|呢|吧/.test(source)) return 'tilt';
+      if (source.length >= 12) return 'nod';
+      return 'none';
+    }
     class Live2DDriver {
       constructor({ vendor, model, engine, stageAssets }) {
         this.vendor = vendor; this.model = model; this.engine = engine; this.stageAssets = stageAssets || {};
-        this.im = model.internalModel; this.cm = this.im.coreModel; this.expressions = this.stageAssets.expressions || {}; this.allNames = Object.keys(this.expressions);
-        this.weights = {}; for (const name of this.allNames) this.weights[name] = 0;
-        this.eyeValues = { key3: 0, key4: 0, key5: 0, key6: 0 }; this.movement = { Movement1: 0, Movement2: 0, Movement3: 0 };
+        this.im = model.internalModel; this.cm = this.im.coreModel;
         this.present = new Set();
         try { const count = this.cm.getParameterCount(); for (let i = 0; i < count; i++) { const id = this.cm.getParameterId(i); const name = id && typeof id.getString === 'function' ? id.getString().s : ''; if (name) this.present.add(name); } } catch {}
         const idManager = vendor.CubismFramework && typeof vendor.CubismFramework.getIdManager === 'function' ? vendor.CubismFramework.getIdManager() : null;
         const getHandle = name => { if (!idManager || !this.present.has(name)) return null; try { return idManager.getId(name); } catch { return null; } };
-        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleZ']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
-        this.keyHandles = {}; for (let i = 1; i <= 13; i++) { const handle = getHandle('key' + i); if (handle) this.keyHandles['key' + i] = handle; }
-        this.moveHandles = {}; for (const name of ['Movement1', 'Movement2', 'Movement3']) { const handle = getHandle(name); if (handle) this.moveHandles[name] = handle; }
-        this.emotion = 'neutral'; this.intensity = 0; this.emotionUntil = 0; this.lastStageAt = 0; this.lastSpeakingAt = 0; this.gesture = 'none'; this.gestureUntil = 0; this.gestureCooldownUntil = 0; this.lastGestureAt = 0;
-        this.blinkStart = 0; this.nextBlinkAt = performance.now() + 2400 + Math.random() * 2800; this.blinkOpen = 1; this.writeState = null;
+        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
+        this.gestureHandles = {}; for (const name of Object.keys(LIVE2D_GESTURE_DEFAULTS)) { const handle = getHandle(name); if (handle) this.gestureHandles[name] = handle; }
+        this.blinkStart = 0; this.nextBlinkAt = performance.now() + 2400 + Math.random() * 3000; this.blinkOpen = 1; this.writeState = null;
+        this.speakEnergy = 0; this.lastSpeaking = false; this.mouthSmooth = 0; this.eyeSmoothX = 0; this.eyeSmoothY = 0;
+        this.gestureName = 'none'; this.gestureIsHand = false; this.gestureStartAt = 0; this.gestureWeight = 0; this.gestureProgress = 0; this.gestureActive = false; this.gestureClosing = false; this.gestureCloseStart = 0; this.gestureCloseFrom = 0; this.gestureDone = true;
         this.onBeforeModelUpdate = () => this.writeParameters();
         this.im.on('beforeModelUpdate', this.onBeforeModelUpdate);
       }
-      beginStage(stage, now) {
-        // Keep one neutral face before, during and after a reply. Speaking gestures are a later feature.
-        this.lastStageAt = now; this.emotion = 'neutral'; this.intensity = 0; this.gesture = 'none';
-      }
-      targetFor() {
-        const recipe = LIVE2D_RECIPES[this.emotion]; if (!recipe || this.intensity <= 0.01) return {};
-        const base = recipe[this.intensity >= 0.55 ? 'high' : 'low'] || {}; const scale = 0.68 + 0.32 * Math.max(0, Math.min(1, this.intensity)); const out = {};
-        for (const name of Object.keys(base)) out[name] = Math.min(1, Number(base[name]) * scale);
-        return out;
+      beginStage(_stage, _now) { /* Expressions stay neutral; liveliness is driven by smooth micro-motion and one chosen gesture. */ }
+      startReplyGesture(now) {
+        const text = this.engine && this.engine.reveal && this.engine.reveal.text || '';
+        const stage = this.engine && this.engine.stage || null;
+        this.gestureName = selectLive2DGesture(text, stage);
+        this.gestureIsHand = Object.prototype.hasOwnProperty.call(LIVE2D_GESTURE_POSES, this.gestureName);
+        this.gestureActive = false; this.gestureClosing = false; this.gestureDone = this.gestureName === 'none' || !(this.gestureIsHand || LIVE2D_BODY_GESTURES.has(this.gestureName));
+        this.gestureWeight = 0; this.gestureProgress = 0; this.gestureStartAt = now + 420 + Math.random() * 180;
       }
       update(dtMs) {
-        const dt = Math.max(0.001, Math.min(0.08, (Number(dtMs) || 16.7) / 1000)); const now = performance.now();
-        const phase = this.engine && this.engine.phase; const stage = this.engine && this.engine.stage;
-        if (phase === 'speaking') this.lastSpeakingAt = now;
-        if (stage && Number(stage.at) && Number(stage.at) !== this.lastStageAt) { this.lastStageAt = Number(stage.at); if (phase === 'speaking') this.beginStage(stage, now); }
-        if (this.emotion !== 'neutral' && (now >= this.emotionUntil || (phase !== 'speaking' && now - this.lastSpeakingAt > 1600))) { this.emotion = 'neutral'; this.intensity = 0; }
-        if (this.gesture !== 'none' && (now >= this.gestureUntil || (phase !== 'speaking' && now - this.lastSpeakingAt > 450))) this.gesture = 'none';
-        const targets = this.targetFor(); const alpha = 1 - Math.exp(-dt / 0.22);
-        for (const name of this.allNames) { const current = this.weights[name] || 0; const goal = Number(targets[name]) || 0; this.weights[name] = current + (goal - current) * alpha; if (this.weights[name] < 0.001) this.weights[name] = 0; }
-        let eyeName = null, eyeWeight = 0; for (const name of LIVE2D_EYE_NAMES) { const weight = Number(targets[name]) || 0; if (weight > eyeWeight) { eyeWeight = weight; eyeName = name; } }
-        const eyeGoal = { key3: 0, key4: 0, key5: 0, key6: 0 };
-        if (eyeName) for (const param of this.expressions[eyeName] || []) if (param && Object.prototype.hasOwnProperty.call(eyeGoal, param.Id)) eyeGoal[param.Id] = Math.max(0, Math.min(1, (Number(param.Value) || 0) * eyeWeight));
-        for (const key of Object.keys(eyeGoal)) this.eyeValues[key] += (eyeGoal[key] - this.eyeValues[key]) * alpha;
-        const moveGoal = { Movement1: 0, Movement2: 0, Movement3: 0 };
-        if (this.gesture === 'grass') moveGoal.Movement1 = 1; else if (this.gesture === 'chest_hand') moveGoal.Movement2 = 1; else if (this.gesture === 'finger_up') moveGoal.Movement3 = 1;
-        for (const key of Object.keys(moveGoal)) this.movement[key] += (moveGoal[key] - this.movement[key]) * alpha;
-        const strongEyes = Math.max(this.eyeValues.key3, this.eyeValues.key4, this.eyeValues.key5, this.eyeValues.key6) > 0.08;
-        if (phase === 'speaking' || strongEyes) {
-          // Never blink while speaking: a mid-blink frame at the start of a reply looked like a different expression.
-          this.blinkOpen = 1; this.blinkStart = 0; this.nextBlinkAt = now + 1800;
-        } else {
-          if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
-          if (this.blinkStart) {
-            const t = (now - this.blinkStart) / 230;
-            if (t >= 1) { this.blinkStart = 0; this.blinkOpen = 1; this.nextBlinkAt = now + 2600 + Math.random() * 3600; }
-            else this.blinkOpen = t < 0.3 ? 1 - 0.92 * (t / 0.3) : t < 0.45 ? 0.08 : 0.08 + 0.92 * ((t - 0.45) / 0.55);
-          } else this.blinkOpen = 1;
+        const dt = Math.max(0.001, Math.min(0.05, (Number(dtMs) || 16.7) / 1000)); const now = performance.now();
+        const phase = this.engine && this.engine.phase; const audioAt = Number(this.engine && this.engine.audioStartedAt) || 0;
+        const speaking = phase === 'speaking' && audioAt > 0 && now >= audioAt; const wasSpeaking = this.lastSpeaking;
+        if (speaking && !wasSpeaking) this.startReplyGesture(now);
+        if (!speaking && wasSpeaking) {
+          if (!this.gestureDone && (this.gestureActive || this.gestureWeight > 0)) { this.gestureActive = false; this.gestureClosing = true; this.gestureCloseStart = now; this.gestureCloseFrom = this.gestureWeight; }
+          else { this.gestureActive = false; this.gestureWeight = 0; this.gestureDone = true; }
         }
+        this.lastSpeaking = speaking;
+        this.speakEnergy += ((speaking ? 1 : 0) - this.speakEnergy) * (1 - Math.exp(-dt / (speaking ? 0.32 : 0.55)));
+        if (!this.gestureDone && this.gestureClosing) {
+          const p = Math.max(0, Math.min(1, (now - this.gestureCloseStart) / 550)); const eased = p * p * (3 - 2 * p); this.gestureWeight = this.gestureCloseFrom * (1 - eased);
+          if (p >= 1) { this.gestureWeight = 0; this.gestureClosing = false; this.gestureDone = true; }
+        } else if (!this.gestureDone && speaking) {
+          if (!this.gestureActive && now >= this.gestureStartAt) { this.gestureActive = true; this.gestureStartAt = now; }
+          if (this.gestureActive) {
+            const t = (now - this.gestureStartAt) / 1000; const rise = 0.55, hold = 0.85, fall = 0.72; const total = rise + hold + fall;
+            if (t >= total) { this.gestureWeight = 0; this.gestureProgress = 1; this.gestureActive = false; this.gestureDone = true; }
+            else if (t < rise) { const p = t / rise; this.gestureWeight = p * p * (3 - 2 * p); this.gestureProgress = t / total; }
+            else if (t < rise + hold) { this.gestureWeight = 1; this.gestureProgress = t / total; }
+            else { const p = (t - rise - hold) / fall; this.gestureWeight = 1 - p * p * (3 - 2 * p); this.gestureProgress = t / total; }
+          }
+        }
+        if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
+        if (this.blinkStart) {
+          const p = (now - this.blinkStart) / 250;
+          if (p >= 1) { this.blinkStart = 0; this.blinkOpen = 1; this.nextBlinkAt = now + 3200 + Math.random() * 3400; }
+          else { const amount = p < 0.38 ? Math.sin((p / 0.38) * Math.PI / 2) : Math.cos(((p - 0.38) / 0.62) * Math.PI / 2); this.blinkOpen = 1 - 0.9 * Math.max(0, Math.min(1, amount)); }
+        } else this.blinkOpen = 1;
         let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
-        const writes = {};
-        for (const name of this.allNames) {
-          if (LIVE2D_EYE_NAMES.has(name)) continue; const weight = this.weights[name]; if (!weight) continue;
-          for (const param of this.expressions[name] || []) { if (!param || !param.Id || Object.prototype.hasOwnProperty.call(eyeGoal, param.Id)) continue; writes[param.Id] = (writes[param.Id] || 0) + (Number(param.Value) || 0) * weight; }
+        this.mouthSmooth += (mouth - this.mouthSmooth) * (1 - Math.exp(-dt / 0.16));
+        const t = now / 1000; const energy = 1 + 0.45 * this.speakEnergy; const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
+        const breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / 4.2 + 0.12 * Math.sin(t * 2 * Math.PI / 3.1));
+        let sway = (Math.sin(t * 2 * Math.PI / 7.4) * 2.1 + Math.sin(t * 2 * Math.PI / 4.6 + 1.0) * 0.75) * energy;
+        let swayZ = Math.sin(t * 2 * Math.PI / 8.1 + 0.6) * 1.0 * energy;
+        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.45 + Math.sin(t * 2 * Math.PI / 9.3 + 0.4) * 0.35;
+        let headX = (Math.sin(t * 2 * Math.PI / 6.1 + 0.4) * 2.6 + Math.sin(t * 2 * Math.PI / 3.9 + 1.2) * 1.1) * energy;
+        let headY = Math.sin(t * 2 * Math.PI / 7.7 + 0.9) * 1.6 + Math.sin(t * 2 * Math.PI / 4.8) * 0.7 - mouthLift * 1.6;
+        let headZ = (Math.sin(t * 2 * Math.PI / 5.7 + 2.0) * 2.0 + Math.sin(t * 2 * Math.PI / 3.4 + 0.4) * 0.75) * energy;
+        if (w > 0) {
+          if (this.gestureIsHand) {
+            if (this.gestureName === 'chest_hand') { headZ -= 1.0 * w; headY += 0.5 * w; }
+            else if (this.gestureName === 'finger_up') { headZ += 1.2 * w; headX += 0.8 * w; }
+            else if (this.gestureName === 'grass') { headZ += 1.6 * w; headY -= 0.4 * w; }
+          } else if (this.gestureName === 'nod') { const bump = Math.pow(Math.sin(Math.PI * 2 * p), 2); headY -= 3.2 * bump * w; bodyY -= 0.4 * bump * w; }
+          else if (this.gestureName === 'tilt') { headZ += 5.5 * w; headX += 1.2 * w; }
+          else if (this.gestureName === 'lean_in') { bodyY -= 2.1 * w; headY += 0.8 * w; }
+          else if (this.gestureName === 'soft_shake') { headX += 2.6 * Math.sin(Math.PI * 4 * p) * w; }
         }
-        for (const key of Object.keys(eyeGoal)) writes[key] = Math.max(0, Math.min(1, this.eyeValues[key]));
-        for (const key of Object.keys(moveGoal)) writes[key] = Math.max(0, Math.min(1, this.movement[key]));
-        this.writeState = { writes, eyeOpen: this.blinkOpen, mouth, breath: 0.5 + 0.5 * Math.sin((now / 4200) * Math.PI * 2), eyeX: Math.sin(now / 2300) * 0.16 + Math.sin(now / 700) * 0.04, eyeY: Math.sin(now / 3100) * 0.10, sway: Math.sin((now / 4200) * Math.PI * 2) * 2.3, swayZ: Math.sin((now / 5200) * Math.PI * 2) * 1.1, headX: Math.sin((now / 4700) * Math.PI * 2 + 0.6) * 1.4, headZ: Math.sin((now / 6100) * Math.PI * 2) * 1.0 };
+        // Look at the camera: counter the yaw/pitch of both head and torso, then smooth the eyeball motion.
+        const targetEyeX = Math.max(-0.55, Math.min(0.55, -(headX / 30 + sway / 10)));
+        const targetEyeY = Math.max(-0.42, Math.min(0.42, -(headY / 30 + bodyY / 15)));
+        this.eyeSmoothX += (targetEyeX - this.eyeSmoothX) * (1 - Math.exp(-dt / 0.09)); this.eyeSmoothY += (targetEyeY - this.eyeSmoothY) * (1 - Math.exp(-dt / 0.09));
+        const browBase = Math.max(0.02, Math.min(0.40, 0.04 + 0.14 * mouthLift));
+        const browL = browBase + 0.022 * Math.sin(t * 2 * Math.PI / 4.3); const browR = browBase + 0.022 * Math.sin(t * 2 * Math.PI / 4.8 + 0.7);
+        const mouthForm = Math.max(-0.2, Math.min(0.5, 0.10 + 0.08 * this.speakEnergy + 0.07 * mouthLift + 0.035 * Math.sin(t * 2 * Math.PI / 5.4)));
+        const eyeSmile = Math.max(0, Math.min(0.32, 0.05 + 0.08 * this.speakEnergy + 0.025 * Math.sin(t * 2 * Math.PI / 6.0)));
+        const pose = this.gestureIsHand && LIVE2D_GESTURE_POSES[this.gestureName] ? LIVE2D_GESTURE_POSES[this.gestureName] : null;
+        const gestureValues = {}; const gestureWeight = pose ? w : 0;
+        for (const [name, base] of Object.entries(LIVE2D_GESTURE_DEFAULTS)) { const target = pose && Object.prototype.hasOwnProperty.call(pose, name) ? pose[name] : base; gestureValues[name] = base + (target - base) * gestureWeight; }
+        this.writeState = { mouth, breath, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, gestureValues };
       }
       writeParameters() {
         const state = this.writeState; if (!state) return; const cm = this.cm;
-        for (const [id, handle] of Object.entries(this.keyHandles)) { try { cm.setParameterValueById(handle, state.writes[id] || 0); } catch {} }
-        for (const [id, handle] of Object.entries(this.moveHandles)) { try { cm.setParameterValueById(handle, state.writes[id] || 0); } catch {} }
         const set = (name, value) => { const handle = this.paramHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } };
-        set('ParamMouthOpenY', state.mouth); set('ParamEyeLOpen', state.eyeOpen); set('ParamEyeROpen', state.eyeOpen); set('ParamBreath', state.breath); set('ParamEyeBallX', state.eyeX); set('ParamEyeBallY', state.eyeY);
+        set('ParamMouthOpenY', state.mouth); set('ParamEyeLOpen', state.eyeOpen); set('ParamEyeROpen', state.eyeOpen); set('ParamBreath', state.breath); set('ParamEyeBallX', state.eyeX); set('ParamEyeBallY', state.eyeY); set('ParamBrowLY', state.browL); set('ParamBrowRY', state.browR); set('ParamMouthForm', state.mouthForm); set('EyeSmile', state.eyeSmile);
+        for (const [name, value] of Object.entries(state.gestureValues || {})) { const handle = this.gestureHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } }
         try {
           const add = (name, value) => { const handle = this.paramHandles[name]; if (handle) cm.addParameterValueById(handle, value); };
-          add('ParamBodyAngleX', state.sway); add('ParamBodyAngleZ', state.swayZ * 0.6); add('ParamAngleX', state.headX); add('ParamAngleZ', state.headZ);
+          add('ParamBodyAngleX', state.sway); add('ParamBodyAngleY', state.bodyY); add('ParamBodyAngleZ', state.swayZ * 0.6); add('ParamAngleX', state.headX); add('ParamAngleY', state.headY); add('ParamAngleZ', state.headZ);
         } catch {}
       }
       destroy() { try { this.im.off('beforeModelUpdate', this.onBeforeModelUpdate); } catch {} }
@@ -1202,7 +1383,7 @@ window.__ModuleLoader__.load({
             driver = new Live2DDriver({ vendor, model, engine, stageAssets: assets });
             // Prime neutral parameters before the first visible frame so the model's default "loading" expression never flashes.
             try { driver.update(16); model.update(16); } catch {}
-            tickerCallback = () => { if (!driver || !model || !app) return; driver.update(app.ticker.deltaMS); model.update(app.ticker.deltaMS); };
+            tickerCallback = () => { if (!driver || !model || !app) return; const raw = Number(app.ticker.deltaMS) || 16.7; const delta = raw > 120 ? 16.7 : Math.max(0.001, Math.min(50, raw)); driver.update(delta); model.update(delta); };
             app.ticker.add(tickerCallback, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.HIGH) || 0);
             onVisibility = () => { if (!app) return; try { if (document.hidden) app.ticker.stop(); else app.ticker.start(); } catch {} };
             document.addEventListener('visibilitychange', onVisibility);
@@ -1769,7 +1950,7 @@ window.__ModuleLoader__.load({
       }
       function renderCallTab() {
         const selectedMissing = draft.sessionId && !(sessions || []).some(item => item.id === draft.sessionId);
-        const live2dDraft = draft.live2d || { enabled: true, mobileEnabled: false };
+        const live2dDraft = draft.live2d || { enabled: true, mobileEnabled: true };
         const live2dStatus = boot.live2d || {};
         const live2dHint = live2dStatus.available
           ? '模型「大肥鱼」已就绪' + (live2dStatus.coreCached ? ' · Core 已缓存' : ' · Core 将在首次加载时获取')
@@ -1813,9 +1994,8 @@ window.__ModuleLoader__.load({
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, 'Live2D 角色'), h('p', { className: 'wvc-hint' }, '在通话里显示大肥鱼；模型随插件附带，Live2D Core 不随插件分发。'))),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '启用 Live2D 动画'), h('div', { className: 'wvc-row-desc' }, '关闭或加载失败时显示静态立绘，不影响通话。桌面使用 2048 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': live2dDraft.enabled !== false, 'aria-label': '启用 Live2D 动画', onClick: () => patchLive2d({ enabled: !(live2dDraft.enabled !== false) }) })),
-            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '手机上允许 Live2D'), h('div', { className: 'wvc-row-desc' }, '手机默认不加载 Live2D；开启后会先检测 WebGL2 与纹理上限，不满足时自动回退静态立绘。手机使用 1024 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(live2dDraft.mobileEnabled), 'aria-label': '手机上允许 Live2D', onClick: () => patchLive2d({ mobileEnabled: !live2dDraft.mobileEnabled }) })),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '手机上允许 Live2D'), h('div', { className: 'wvc-row-desc' }, '手机默认加载 Live2D；加载前会先检测 WebGL2 与纹理上限，不满足时自动回退静态立绘。手机使用 1024 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(live2dDraft.mobileEnabled), 'aria-label': '手机上允许 Live2D', onClick: () => patchLive2d({ mobileEnabled: !live2dDraft.mobileEnabled }) })),
             h('p', { className: 'wvc-hint', style: { marginTop: 12, color: live2dStatus.available ? undefined : 'var(--dsw-alias-state-error-primary)' } }, live2dHint),
-            h('p', { className: 'wvc-hint' }, '模型「大肥鱼」署名：原画及拆分 神宫凉子；Live2D 建模 霓虹猫_NeonNeko。模型经作者许可随开源仓库附带；Live2D Core 首次加载时由宿主从 Live2D 官方站点获取并缓存。')
           ),
           h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving || selectedMissing, onClick: () => saveSettings({ sessionId: draft.sessionId, language: draft.language, voice: draft.voice, allowSearch: draft.allowSearch, callMode: draft.callMode, nickname: draft.nickname || '', hideTranscriptInCall: Boolean(draft.hideTranscriptInCall), hangupSound: draft.hangupSound || 'wood', interceptNotifications: draft.interceptNotifications !== false, live2d: live2dDraft }, '通话设置已保存') }, saving ? '保存中…' : '保存通话设置'))
         );
@@ -1962,12 +2142,12 @@ window.__ModuleLoader__.load({
               linkButton('https://github.com/Depthinker925/whale-voice-call', '点 Star 支持作者', { icon: h(GitHubMark, { size: 16 }) }),
               linkButton('https://space.bilibili.com/3546624609486931', 'B站主页')
             ),
-            h('p', { className: 'wvc-about-thanks' }, '感谢下载 :D    ——Depthinker  2026-12-29')
+            h('p', { className: 'wvc-about-thanks' }, '感谢下载 :D    ——Depthinker')
           ),
           h('section', { className: 'wvc-section wvc-about-section' },
             h('h3', { className: 'wvc-about-heading' }, 'Live2D模型作者'),
-            h('div', { className: 'wvc-about-links' }, linkButton('https://space.bilibili.com/13737731', '神宫凉子')),
-            h('p', { className: 'wvc-about-credit' }, 'Live2D 建模：霓虹猫_NeonNeko · 模型发布：神宫凉子免费配布模型。模型经作者许可随插件开源仓库附带。')
+            h('div', { className: 'wvc-about-links' }, linkButton('https://space.bilibili.com/13737731', '神宫凉子'), linkButton('https://space.bilibili.com/354672561881331', '霓虹猫_NeonNeko')),
+            h('p', { className: 'wvc-about-credit' }, 'Live2D 建模：霓虹猫_NeonNeko\n模型发布：神宫凉子免费配布模型。\n模型经作者许可随插件开源仓库附带。')
           ),
           h('section', { className: 'wvc-section wvc-about-section' },
             h('h3', { className: 'wvc-about-heading' }, 'AI娘形象来源'),
@@ -2034,7 +2214,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'wvc-settings' },
         h('style', null, CSS),
         h('div', { className: 'wvc-toolbar' },
-          h('div', { className: 'wvc-title-block' }, h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-title-subrow' }, h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。'), h(VersionStatus, { compact: true }))),
+          h('div', { className: 'wvc-title-block' }, h('div', { className: 'wvc-title-row' }, h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-title-version' }, h(VersionStatus, { compact: true }))), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
           h('div', { className: 'wvc-toolbar-right' }, h('div', { className: 'wvc-status-row' },
             speechReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 就绪') : (speechBusyNow ? h('span', { className: 'wvc-badge wvc-badge--busy', role: 'status' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 准备中…') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: startDeploy, disabled: deploying, 'aria-controls': 'wvc-deploy-panel', title: '点击部署本地 SenseVoice 模型' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 未就绪 | 点击部署')),
             ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因')
@@ -2061,6 +2241,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

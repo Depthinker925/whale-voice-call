@@ -55,7 +55,7 @@ test('settings validate and preserve partial updates', () => {
   assert.equal(base.language, 'auto');
   assert.equal(base.voice, 'stella');
   assert.equal(base.nickname, ''); assert.equal(base.hideTranscriptInCall, false); assert.equal(base.hangupSound, 'wood');
-  assert.deepEqual(base.live2d, { enabled: true, mobileEnabled: false });
+  assert.deepEqual(base.live2d, { enabled: true, mobileEnabled: true });
   assert.deepEqual(base.cards, { enabled: true, style: 'corporate' });
   assert.equal(base.persona.colloquial, true);
   assert.equal(base.interceptNotifications, true);

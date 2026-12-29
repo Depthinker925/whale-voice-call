@@ -1053,7 +1053,6 @@ export class VoiceCallHost {
     if (!text) throw new AppError('EMPTY_INPUT', '没有听清，请再说一次。');
     const now = Date.now();
     call.lastUserSpeechAt = now;
-    if (call.memoryJob) { try { await call.memoryJob; } catch {} }
     if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
     await this.refreshMemoryCache();
     let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
@@ -1121,6 +1120,37 @@ export class VoiceCallHost {
       return { audioBase64: pcm.toString('base64'), sampleRate: spec.provider.info.audio.sampleRate, durationMs: pcmBytesToMs(pcm.length, spec.provider.info.audio.sampleRate), bytes: pcm.length, voice: spec.voice, provider: spec.provider.info.id };
     } catch (error) { const code = error && error.code ? String(error.code).toUpperCase().replace(/-/g, '_') : 'FAILED'; throw new AppError('TTS_' + code, '云端合成没有成功：' + (error.message || String(error))); }
     finally { clearTimeout(timeout); }
+  }
+
+  /** Stream PCM bytes as soon as the provider yields them, so the first clause can start playing before synthesis ends. */
+  async callSpeakStream(payload = {}, res) {
+    await this.ready;
+    let call, text, voice, spec;
+    try {
+      call = this.requireActive(payload.callId);
+      text = String(payload.text ?? '').trim(); if (!text) throw new AppError('EMPTY_SPEECH', '没有可朗读的文字。'); if (text.length > 5000) throw new AppError('SPEECH_TOO_LONG', '这一段文字太长，无法合成。');
+      voice = VOICES.some(item => item.id === this.state.settings.voice) ? this.state.settings.voice : 'stella';
+      spec = this.ctx.textToSpeech.resolve({ text, voice });
+    } catch (error) {
+      const code = error && error.code ? String(error.code) : 'TTS_FAILED'; const message = error && error.message || String(error);
+      if (!res.headersSent) sendJson(res, 200, { ok: false, error: { code, message } }); else { try { res.end(); } catch {} }
+      return;
+    }
+    const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(new Error('tts timeout')), 120000); if (timeout.unref) timeout.unref();
+    const onClose = () => { if (!res.writableEnded) controller.abort(new Error('speech stream closed')); };
+    try {
+      const sampleRate = Number(spec?.provider?.info?.audio?.sampleRate) || 24000;
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store', 'x-wvc-sample-rate': String(sampleRate), 'x-accel-buffering': 'no' });
+      if (typeof res.flushHeaders === 'function') res.flushHeaders();
+      res.on('close', onClose);
+      for await (const chunk of this.ctx.textToSpeech.synthesize(spec, controller.signal)) {
+        if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+        const bytes = Buffer.from(chunk); if (!bytes.length) continue;
+        if (!res.write(bytes)) await new Promise(resolve => { let settled = false; const done = () => { if (settled) return; settled = true; try { res.off('drain', done); res.off('close', done); } catch {} resolve(); }; res.once('drain', done); res.once('close', done); });
+      }
+      res.end();
+    } catch (error) { this.warn('streaming TTS failed', error && error.message || String(error)); try { if (!res.writableEnded) res.end(); } catch {} }
+    finally { clearTimeout(timeout); try { res.off('close', onClose); } catch {} }
   }
 
   async endCall(payload = {}) {
@@ -1396,6 +1426,11 @@ export class VoiceCallHost {
         } catch { sendJson(res, 404, { ok: false, error: { code: 'SOUND_NOT_FOUND', message: '挂断音文件不存在' } }); return; }
       }
       if (req.method === 'GET' && rel.startsWith('live2d/')) { await this.live2d.handleGet(rel, url, res); return; }
+      if (req.method === 'POST' && rel === 'call.speak-stream') {
+        let payload = {}; const raw = await readBody(req, MAX_HTTP_BODY);
+        if (raw.length > 0) { try { payload = JSON.parse(raw.toString('utf8')); } catch { sendJson(res, 400, { ok: false, error: { code: 'BAD_JSON', message: '请求正文不是有效 JSON' } }); return; } if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: '请求正文格式不正确' } }); return; } }
+        await this.callSpeakStream(payload, res); return;
+      }
       if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '只接受 POST 请求' } }); return; }
       let payload = {}; const raw = await readBody(req, MAX_HTTP_BODY); if (raw.length > 0) { try { payload = JSON.parse(raw.toString('utf8')); } catch { sendJson(res, 400, { ok: false, error: { code: 'BAD_JSON', message: '请求正文不是有效 JSON' } }); return; } if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: '请求正文格式不正确' } }); return; } }
       const value = await this.dispatch(rel, payload); sendJson(res, 200, { ok: true, value });

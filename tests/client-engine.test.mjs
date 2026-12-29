@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 function makeHarness(options = {}) {
-  const calls = []; let loaded = null; let getUserMediaCount = 0;
+  const calls = []; let loaded = null; let getUserMediaCount = 0; let lastTap = null;
   class FakeAudioContext {
-    constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; }
+    constructor() { this.currentTime = 0; this.state = 'running'; this.destination = {}; if (options.rawPcm) { this.sampleRate = 48000; this.createScriptProcessor = () => { const tap = { onaudioprocess: null, connect() { return this; }, disconnect() {} }; lastTap = tap; return tap; }; } }
     async resume() {} async close() {}
     async decodeAudioData() { const frames = 3200; return { duration: frames / 16000, sampleRate: 16000, length: frames, numberOfChannels: 1, getChannelData: () => new Float32Array(frames).fill(0.1) }; }
     createBuffer(channels, frames, rate) { const data = new Float32Array(frames); return { duration: frames / rate, getChannelData: () => data }; }
@@ -28,6 +28,7 @@ function makeHarness(options = {}) {
   let hostStarted = false;
   async function fetchStub(input, init) {
     const url = new URL(String(input)); const action = url.pathname.split('/').pop(); const body = init && init.body ? JSON.parse(init.body) : {}; calls.push({ action, body }); let value = {};
+    if (action === 'call.speak-stream' && options.streamTts) { let sent = false; const bytes = new Uint8Array([1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0, 7, 0, 8, 0]); return { ok: true, status: 200, headers: { get(name) { return name === 'content-type' ? 'application/octet-stream' : name === 'x-wvc-sample-rate' ? '24000' : ''; } }, body: { getReader() { return { async read() { if (sent) return { done: true }; sent = true; return { done: false, value: bytes }; } }; } } }; }
     if (action === 'call.start' && options.slowStart) { return await new Promise((resolve, reject) => { const signal = init && init.signal; if (signal) signal.addEventListener('abort', () => { hostStarted = true; const error = new Error('aborted'); error.name = 'AbortError'; reject(error); }, { once: true }); }); }
     if (action === 'call.start') value = { attached: false, call: callInfo };
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
@@ -40,12 +41,13 @@ function makeHarness(options = {}) {
     return { ok: true, status: 200, json: async () => ({ ok: true, value }) };
   }
   const sandbox = { window: { __ModuleLoader__: { load(m) { loaded = m; } }, AudioContext: FakeAudioContext }, navigator: {}, document: { baseURI: 'http://192.168.1.10:3081/' }, fetch: fetchStub, URL, URLSearchParams, Blob, atob, btoa, TextEncoder, performance, setTimeout, clearTimeout, setInterval, clearInterval, console, Promise, Uint8Array, Float32Array, Int16Array, ArrayBuffer, DataView, MediaRecorder: FakeMediaRecorder, DOMException, AbortController, Error };
+  if (options.streamTts) sandbox.ReadableStream = globalThis.ReadableStream;
   if (options.secureMic) sandbox.navigator.mediaDevices = { getUserMedia: async () => { getUserMediaCount++; return { getTracks: () => [{ stop() {} }] }; } };
   vm.createContext(sandbox); vm.runInContext(fs.readFileSync(path.join(here, '..', 'src', 'client.js'), 'utf8'), sandbox, { filename: 'client.js' });
   const fakeReact = { createElement() {}, Fragment: 'Fragment', useState() {}, useEffect() {}, useRef() {}, useMemo() {}, useCallback() {}, useSyncExternalStore() {} };
   const fakeReactDOM = { createPortal(value) { return value; } };
   const mod = loaded.factory((id) => id === 'react' ? fakeReact : fakeReactDOM);
-  return { mod, calls, callInfo, getGetUserMediaCount: () => getUserMediaCount };
+  return { mod, calls, callInfo, getGetUserMediaCount: () => getUserMediaCount, getLastTap: () => lastTap };
 }
 
 test('LAN HTTP fallback: no getUserMedia, recorder upload reaches STT, reply plays, end works', async () => {
@@ -189,4 +191,60 @@ test('notification guard only mutes whale sessions and preserves user mutes', ()
   assert.deepEqual(plain(off), { next: ['u1', 'w2'], managed: [] });
   const userMutedWhale = merge({ enabled: true, whaleIds: ['w1'], currentMuted: ['w1'], managed: [] });
   assert.deepEqual(plain(userMutedWhale), { next: ['w1'], managed: [] });
+});
+
+
+test('PCM helpers convert float chunks and int16 bytes accurately', () => {
+  const { mod } = makeHarness();
+  const pcm = mod.__test.floatChunksToPcm16([new Float32Array([0, 0.5, -1])], 16000, 16000);
+  assert.deepEqual(Array.from(pcm), [0, 16384, -32768]);
+  const resampled = mod.__test.floatChunksToPcm16([new Float32Array(32000).fill(0.5)], 32000, 16000);
+  assert.equal(resampled.length, 16000); assert.ok(Math.abs(resampled[0] - 16384) <= 1);
+  assert.deepEqual(Array.from(mod.__test.pcmBytesToInt16(new Uint8Array([0, 0, 0, 128, 255, 255]))), [0, -32768, -1]);
+  const sliced = mod.__test.sliceFloatChunks([new Float32Array([1, 2, 3]), new Float32Array([4, 5, 6])], 1, 5);
+  assert.deepEqual(Array.from(sliced[0]), [2, 3]); assert.deepEqual(Array.from(sliced[1]), [4, 5]);
+});
+
+test('auto mode captures raw PCM without waiting for MediaRecorder decoding', async () => {
+  const { mod, calls, getLastTap } = makeHarness({ secureMic: true, rawPcm: true });
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' });
+    const tap = getLastTap(); assert.ok(tap && typeof tap.onaudioprocess === 'function', 'raw PCM tap is installed');
+    assert.equal(engine.autoActive, true);
+    tap.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(16000).fill(0.1) } });
+    engine.finishAutoSegment('auto');
+    await new Promise(resolve => setTimeout(resolve, 60));
+    const transcribe = calls.find(c => c.action === 'call.transcribe'); assert.ok(transcribe, 'transcribe runs from raw PCM');
+    assert.equal(transcribe.body.sampleRate, 16000); assert.ok(transcribe.body.audioBase64.length > 100);
+    assert.ok(calls.some(c => c.action === 'call.turn'));
+  } finally { engine.destroy(); }
+});
+
+test('first TTS clause streams and remaining clauses prefetch', async () => {
+  const { mod, calls } = makeHarness({ streamTts: true });
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' });
+    await engine.speakSegments(['你好呀，今天怎么样？'], 'call_1', { entry: { id: 'e1', text: '你好呀，今天怎么样？', visibleChars: 0 } });
+    assert.ok(calls.some(c => c.action === 'call.speak-stream' && c.body.text === '你好呀，'), 'first clause uses the streaming endpoint');
+    assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '今天怎么样？'), 'remaining clause is prefetched through the buffered endpoint');
+    assert.equal(engine.snapshot().error, '');
+  } finally { engine.destroy(); }
+});
+
+
+test('reply gestures are chosen from context and vary across replies', () => {
+  const { mod } = makeHarness(); const pick = mod.__test.selectLive2DGesture;
+  assert.equal(pick('谢谢你一直记得我', { emotion: 'happy' }), 'chest_hand');
+  assert.equal(pick('才不告诉你，嘿嘿', { emotion: 'playful' }), 'grass');
+  assert.equal(pick('哼，才不是呢', { emotion: 'playful' }), 'finger_up');
+  assert.equal(pick('当然可以呀', { emotion: 'happy' }), 'nod');
+  assert.equal(pick('为什么会这样呢', { emotion: 'confused' }), 'tilt');
+  assert.equal(pick('别怕，过来听我说', { emotion: 'sad' }), 'lean_in');
+  assert.equal(pick('嗯', { emotion: 'neutral' }), 'none');
+  assert.equal(pick('你说的是插件那边，还是语音转文字认错了？', { emotion: 'neutral' }), 'lean_in');
+  assert.equal(pick('你给我站住！', { emotion: 'neutral' }), 'finger_up');
+  assert.equal(pick('今天天气不错，我们待会儿出去走走吧。', { emotion: 'neutral' }), 'tilt');
+  assert.ok(new Set(['谢谢你一直记得我', '才不告诉你，嘿嘿', '当然可以呀', '为什么会这样呢', '别怕，过来听我说'].map((text, i) => pick(text, { emotion: ['happy', 'playful', 'happy', 'confused', 'sad'][i] }))).size >= 5);
 });
