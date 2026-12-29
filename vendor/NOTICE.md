@@ -2,6 +2,17 @@
 
 > 根目录的 `NOTICE.md` 与随插件包分发的副本 `vendor/NOTICE.md` 内容相同；前者供仓库读者查阅，后者随 `vendor` 目录一起进入插件包。
 
+## 0. 本项目许可（Apache-2.0）
+
+- 本仓库中由 Depthinker 创作的插件源代码（`index.js`、`src/`、`tests/`、`scripts/`、`docs/` 等）采用 **Apache License 2.0**，全文见根目录 `LICENSE`。Copyright 2026 Depthinker。
+- **不在 Apache-2.0 授权范围内的资产**：
+  - `assets/live2d/dafeiyu/` 内的大肥鱼 Live2D 模型（原画及拆分：神宫凉子；Live2D 建模：霓虹猫_NeonNeko）仍归原作者/权利人所有，适用作者的许可与署名要求；见第 4 节。
+  - `vendor/` 内打包的第三方运行时及其传递依赖适用各自许可；见第 1、2、6 节。
+  - `docs/humanizer/` 中的 Humanizer-zh 与 Humanizer 5.0.2 原文适用各自 MIT 许可；见第 7 节。
+  - `src/card-styles.js` 等文件引用的外部风格仅作视觉参考，代码与卡片版式由本项目实现；相关第三方名称仅作说明。
+- 本项目未包含 Live2D Cubism Core；见第 3 节。
+
+本文件以下部分说明第三方组件、许可与 Live2D 资产：
 本文件适用于 `whale-voice-call` 插件包中的浏览器端 Live2D vendor 运行时：
 
 - `vendor/live2d-vendor.js`：由 `scripts/build-live2d-vendor.mjs` 生成的单文件 IIFE，挂载到 `window.__wvcLive2DVendor`。

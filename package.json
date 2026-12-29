@@ -1,6 +1,7 @@
 {
   "name": "whale-voice-call",
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "private": true,
   "description": "Whale Voice Call: phone-style realtime voice chat for DeepSeek Harness with local SenseVoice recognition, DeepSeek cloud speech, persona, memory and daily cards.",
   "type": "module",
@@ -17,6 +18,7 @@
     "src",
     "locale",
     "README.md",
+    "LICENSE",
     "icon.svg",
     "cordis.patch.yml",
     "artifacts",

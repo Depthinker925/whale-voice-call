@@ -4,12 +4,12 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { LANGUAGES, VOICES, getLanguage, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
+import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries } from './memory.js';
-import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, DEFAULT_CARD_STYLE, normalizeCardStyle, sampleCardData } from './cards.js';
-import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, SILENCE_KINDS } from './prompt.js';
-import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from './stage.js';
+import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, normalizeCardStyle, sampleCardData } from './cards.js';
+import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, SILENCE_KINDS } from './prompt.js';
+import { parseStageMarker, inferStage, parseSilenceDecision } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
@@ -1026,14 +1026,6 @@ export class VoiceCallHost {
     try { const result = await this.ctx.speechToText.transcribe(spec, controller.signal); if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。'); this.syncCallState(call); return { text: String(result.text || '').trim(), audioSeconds: result.audioSeconds || pcmBytesToMs(pcm.length, STT_SAMPLE_RATE) / 1000, inferenceSeconds: result.inferenceSeconds || 0, provider: STT_PROVIDER, language: spec.language }; }
     catch (error) { if (error && error.name === 'SpeechTranscriptionError') throw new AppError('STT_' + String(error.code || 'FAILED').toUpperCase().replace(/-/g, '_'), '本地识别失败：' + (error.message || String(error))); throw new AppError('STT_FAILED', '本地识别失败：' + (error.message || String(error))); }
     finally { clearTimeout(timeout); }
-  }
-
-  async chooseStage(call, speech, userText = '') {
-    try {
-      const raw = await this.generateText(call.model, buildStageDecisionPrompt({ text: speech, userText }), { maxTokens: 120, temperature: 0.2 });
-      const stage = parseStageDecision(raw); if (stage) return stage;
-    } catch (error) { this.warn('stage decision failed', error.message); }
-    return inferStage(speech);
   }
 
   async finalizeSpokenReply(call, raw, options = {}) {

@@ -247,3 +247,14 @@ test('reply gestures are chosen from context and vary across replies', () => {
   assert.equal(pick('今天天气不错，我们待会儿出去走走吧。', { emotion: 'neutral' }), 'tilt');
   assert.ok(new Set(['谢谢你一直记得我', '才不告诉你，嘿嘿', '当然可以呀', '为什么会这样呢', '别怕，过来听我说'].map((text, i) => pick(text, { emotion: ['happy', 'playful', 'happy', 'confused', 'sad'][i] }))).size >= 5);
 });
+
+
+test('release timing config and motion helpers stay smooth', () => {
+  const { mod } = makeHarness();
+  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 600);
+  assert.ok(mod.__test.VAD_CONFIG.pollMs <= 40);
+  const noise = mod.__test.smoothNoise; const ease = mod.__test.smootherStep;
+  assert.ok(Math.abs(noise(1.2, 3.4)) <= 1); assert.ok(Math.abs(noise(7.7, 0.2)) <= 1);
+  assert.ok(Math.abs(noise(2.999, 1.3) - noise(3.001, 1.3)) < 0.01, 'noise is continuous through knots');
+  assert.equal(ease(0), 0); assert.equal(ease(1), 1); assert.equal(ease(0.5), 0.5);
+});

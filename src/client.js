@@ -65,12 +65,6 @@ window.__ModuleLoader__.load({
       const sec = Math.max(0, Math.floor((Number(ms) || 0) / 1000)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
       return h > 0 ? h + ':' + String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0') : String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0');
     }
-    function formatDurationText(ms) {
-      const sec = Math.max(0, Math.round((Number(ms) || 0) / 1000)); const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
-      if (h > 0) return h + ' 小时 ' + m + ' 分'; return m + ' 分 ' + String(s).padStart(2, '0') + ' 秒';
-    }
-    function formatShortTime(ms) { try { return new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit' }).format(new Date(ms)); } catch { return ''; } }
-    function formatShortDate(ms) { try { return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }).format(new Date(ms)); } catch { return ''; } }
     function formatRefreshTime(ms) {
       const value = Number(ms); if (!Number.isFinite(value) || value <= 0) return '尚未刷新';
       try {
@@ -156,9 +150,8 @@ window.__ModuleLoader__.load({
       return '本地语音模型部署没有完成，请检查网络连接和磁盘空间后重试。';
     }
     function cloneSettings(settings) { return JSON.parse(JSON.stringify(settings)); }
+    const VAD_CONFIG = Object.freeze({ silenceMs: 600, pollMs: 40, calibrateMs: 350, startGateMs: 320 });
     function modelText(model) { return model && model.model ? model.model : '未知模型'; }
-    function sessionTitleFromList(sessions, id) { const found = (sessions || []).find(item => item.id === id); return found ? found.title : ''; }
-    function sessionModelFromList(sessions, id) { const found = (sessions || []).find(item => item.id === id); return found && found.model || null; }
     function pcm16ToBase64(pcm) {
       const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength); let binary = ''; const chunk = 0x8000;
       for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
@@ -390,11 +383,11 @@ window.__ModuleLoader__.load({
       }
       startAutoSegment() {
         if (!this.autoActive || !this.micStream || this.processing || this.ended) return;
-        this.recStartedAt = performance.now(); this.speechHeard = false; this.speechStartedAt = 0; this.lastVoiceAt = 0; this.noiseFloor = 0.006; this.calibrateUntil = performance.now() + 350;
+        this.recStartedAt = performance.now(); this.speechHeard = false; this.speechStartedAt = 0; this.lastVoiceAt = 0; this.noiseFloor = 0.006; this.calibrateUntil = performance.now() + VAD_CONFIG.calibrateMs;
         if (this.installPcmTap()) { this.pcmChunks = []; this.pcmFrames = 0; this.pcmSourceRate = Number(this.micCtx && this.micCtx.sampleRate) || 48000; this.pcmCaptureActive = true; return; }
         this.pcmCaptureActive = false; this.createRecorder('auto');
       }
-      scheduleVad() { if (this.vadTimer) clearTimeout(this.vadTimer); this.vadTimer = setTimeout(() => this.vadLoop(), 70); }
+      scheduleVad() { if (this.vadTimer) clearTimeout(this.vadTimer); this.vadTimer = setTimeout(() => this.vadLoop(), VAD_CONFIG.pollMs); }
       vadLoop() {
         this.vadTimer = null; if (!this.autoActive || !this.micAnalyser || this.processing || this.ended) return;
         try {
@@ -404,7 +397,7 @@ window.__ModuleLoader__.load({
           const threshold = Math.max(0.018, this.noiseFloor * 2.6 + 0.004);
           if (rms > threshold) { this.speechHeard = true; if (!this.speechStartedAt) this.speechStartedAt = now; this.lastVoiceAt = now; }
           const elapsed = now - this.recStartedAt;
-          if (elapsed > 320 && this.speechHeard && this.lastVoiceAt && now - this.lastVoiceAt > 480) { this.finishAutoSegment('auto'); return; }
+          if (elapsed > VAD_CONFIG.startGateMs && this.speechHeard && this.lastVoiceAt && now - this.lastVoiceAt > VAD_CONFIG.silenceMs) { this.finishAutoSegment('auto'); return; }
           if (elapsed > 18000 && !this.speechHeard) { if (this.pcmTap) { this.startAutoSegment(); this.scheduleVad(); return; } const mr = this.mediaRecorder; this.mediaRecorder = null; if (mr) { mr.__wvcPurpose = 'auto-reset'; try { if (mr.state !== 'inactive') mr.stop(); else if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } catch { if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } } return; }
           if (elapsed > 26000) { this.finishAutoSegment('auto-max'); return; }
           this.scheduleVad();
@@ -533,7 +526,7 @@ window.__ModuleLoader__.load({
         const ctx = this.ensurePlayCtx(); if (!ctx) { this.error = '当前环境不能播放音频。'; this.emit(); return; }
         try { await ctx.resume(); } catch {}
         this.stopPlayback();
-        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.04; this.activeSources = 0; this.audioStartedAt = 0;
+        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.015; this.activeSources = 0; this.audioStartedAt = 0;
         this.phase = 'speaking'; this.status = '正在说话…';
         if (options.stage) this.stage = Object.assign({}, options.stage, { at: Date.now() });
         const entry = options.entry || null;
@@ -577,13 +570,13 @@ window.__ModuleLoader__.load({
       }
       enqueuePcmInt16(ctx, samples, sampleRate) {
         const frames = samples ? samples.length : 0;
-        const startAt0 = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0);
+        const startAt0 = Math.max(ctx.currentTime + 0.01, this.nextPlayAt || 0);
         if (!frames) return { startAt: startAt0, duration: 0 };
         const buffer = ctx.createBuffer(1, frames, sampleRate || 24000); const channel = buffer.getChannelData(0);
         for (let i = 0; i < frames; i++) channel[i] = samples[i] / 32768;
         const source = ctx.createBufferSource(); source.buffer = buffer;
         try { if (this.playAnalyser) source.connect(this.playAnalyser); else source.connect(ctx.destination); } catch { try { source.connect(ctx.destination); } catch {} }
-        const startAt = Math.max(ctx.currentTime + 0.02, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration; if (!this.audioStartedAt) this.audioStartedAt = performance.now() + Math.max(0, (startAt - ctx.currentTime) * 1000);
+        const startAt = Math.max(ctx.currentTime + 0.01, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration; if (!this.audioStartedAt) this.audioStartedAt = performance.now() + Math.max(0, (startAt - ctx.currentTime) * 1000);
         const gen = this.playbackGen; source.__wvcGen = gen; this.activeSources++;
         let settled = false;
         const promise = new Promise(resolve => { source.onended = () => { if (!settled) { settled = true; if (source.__wvcGen === this.playbackGen && this.activeSources > 0) this.activeSources--; } resolve(); }; });
@@ -890,10 +883,7 @@ window.__ModuleLoader__.load({
       ".wvc-primary:hover{background:rgba(255,255,255,.17)}",
       ".wvc-primary:active{transform:scale(.95)}",
       ".wvc-primary:disabled{opacity:.55;cursor:default}",
-      ".wvc-primary--record{background:#eef4ff;color:#0a1220;border-color:transparent}",
       ".wvc-primary svg{width:29px;height:29px;display:block}",
-      ".wvc-primary--listening{position:relative;cursor:default;background:rgba(92,146,255,.17);border-color:rgba(132,176,255,.25);color:#dbe8ff;animation:wvc-pulse 1.8s ease-out infinite}",
-      ".wvc-primary--listening:hover{background:rgba(92,146,255,.17)}",
       "@keyframes wvc-pulse{0%{box-shadow:0 0 0 0 rgba(103,154,255,.32),0 10px 32px rgba(18,61,164,.28)}100%{box-shadow:0 0 0 23px rgba(103,154,255,0),0 10px 32px rgba(18,61,164,.28)}}",
       ".wvc-dial-btn{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;border:0;background:#30d158;color:#fff;cursor:pointer;box-shadow:0 14px 36px rgba(40,201,89,.34),inset 0 1px 1px rgba(255,255,255,.38);transition:transform .13s ease,filter .16s ease}",
       ".wvc-dial-btn:hover{filter:brightness(1.06)}",
@@ -1088,19 +1078,9 @@ window.__ModuleLoader__.load({
         return max >= cap;
       } catch { return false; }
     }
-    const LIVE2D_EYE_NAMES = new Set(['dizzy', 'love_eyes', 'squeeze_eyes', 'smug_eyes']);
-    const LIVE2D_RECIPES = {
-      neutral: { low: {}, high: {} },
-      happy: { low: { blush: 0.5, fang: 0.7 }, high: { blush: 0.8, fang: 0.85 } },
-      excited: { low: { blush: 0.6, fang: 0.8 }, high: { love_eyes: 1, blush: 0.7, fang: 0.5 } },
-      shy: { low: { blush: 0.8 }, high: { blush: 1, squeeze_eyes: 1, sweat: 0.6 } },
-      sad: { low: { tears: 0.55 }, high: { tears: 1, squeeze_eyes: 1, black_face: 0.35 } },
-      angry: { low: { black_face: 0.6, squeeze_eyes: 1 }, high: { black_face: 1, squeeze_eyes: 1, fang: 0.4 } },
-      surprised: { low: { fang: 0.6, blush: 0.3 }, high: { squeeze_eyes: 1, sweat: 0.4 } },
-      confused: { low: { dizzy: 0.7 }, high: { dizzy: 1, sweat: 0.5 } },
-      thinking: { low: { loading: 0.75 }, high: { loading: 1 } },
-      playful: { low: { smug_eyes: 1, fang: 0.6 }, high: { smug_eyes: 1, fang: 0.8, blush: 0.4 } },
-    };
+    /** Smooth, deterministic organic drift in [-1, 1], continuous through its knots. */
+    function smoothNoise(t, seed) { const x = t + seed; const i = Math.floor(x); const f = x - i; const hash = n => { const v = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; }; const u = f * f * f * (f * (f * 6 - 15) + 10); return hash(i) * (1 - u) + hash(i + 1) * u; }
+    function smootherStep(p) { p = Math.max(0, Math.min(1, p)); return p * p * p * (p * (p * 6 - 15) + 10); }
     const LIVE2D_GESTURE_POSES = {
       chest_hand: { Movement2: 1, Param56: 1, Param57: 0, Param62: 0.034, Param59: 0.476, Param60: 0.86, Param61: 0.002 },
       finger_up: { Movement1: 0, Movement3: 1, Param56: 1, Param57: 0, Param40: 1, Param36: 0, Param39: 0.322, Param41: 0.702, Param42: 0, Param43: 0 },
@@ -1164,16 +1144,16 @@ window.__ModuleLoader__.load({
         this.lastSpeaking = speaking;
         this.speakEnergy += ((speaking ? 1 : 0) - this.speakEnergy) * (1 - Math.exp(-dt / (speaking ? 0.32 : 0.55)));
         if (!this.gestureDone && this.gestureClosing) {
-          const p = Math.max(0, Math.min(1, (now - this.gestureCloseStart) / 550)); const eased = p * p * (3 - 2 * p); this.gestureWeight = this.gestureCloseFrom * (1 - eased);
+          const p = Math.max(0, Math.min(1, (now - this.gestureCloseStart) / 550)); this.gestureWeight = this.gestureCloseFrom * (1 - smootherStep(p));
           if (p >= 1) { this.gestureWeight = 0; this.gestureClosing = false; this.gestureDone = true; }
         } else if (!this.gestureDone && speaking) {
           if (!this.gestureActive && now >= this.gestureStartAt) { this.gestureActive = true; this.gestureStartAt = now; }
           if (this.gestureActive) {
             const t = (now - this.gestureStartAt) / 1000; const rise = 0.55, hold = 0.85, fall = 0.72; const total = rise + hold + fall;
             if (t >= total) { this.gestureWeight = 0; this.gestureProgress = 1; this.gestureActive = false; this.gestureDone = true; }
-            else if (t < rise) { const p = t / rise; this.gestureWeight = p * p * (3 - 2 * p); this.gestureProgress = t / total; }
+            else if (t < rise) { this.gestureWeight = smootherStep(t / rise); this.gestureProgress = t / total; }
             else if (t < rise + hold) { this.gestureWeight = 1; this.gestureProgress = t / total; }
-            else { const p = (t - rise - hold) / fall; this.gestureWeight = 1 - p * p * (3 - 2 * p); this.gestureProgress = t / total; }
+            else { this.gestureWeight = 1 - smootherStep((t - rise - hold) / fall); this.gestureProgress = t / total; }
           }
         }
         if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
@@ -1185,13 +1165,20 @@ window.__ModuleLoader__.load({
         let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
         this.mouthSmooth += (mouth - this.mouthSmooth) * (1 - Math.exp(-dt / 0.16));
         const t = now / 1000; const energy = 1 + 0.45 * this.speakEnergy; const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
-        const breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / 4.2 + 0.12 * Math.sin(t * 2 * Math.PI / 3.1));
-        let sway = (Math.sin(t * 2 * Math.PI / 7.4) * 2.1 + Math.sin(t * 2 * Math.PI / 4.6 + 1.0) * 0.75) * energy;
-        let swayZ = Math.sin(t * 2 * Math.PI / 8.1 + 0.6) * 1.0 * energy;
-        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.45 + Math.sin(t * 2 * Math.PI / 9.3 + 0.4) * 0.35;
-        let headX = (Math.sin(t * 2 * Math.PI / 6.1 + 0.4) * 2.6 + Math.sin(t * 2 * Math.PI / 3.9 + 1.2) * 1.1) * energy;
-        let headY = Math.sin(t * 2 * Math.PI / 7.7 + 0.9) * 1.6 + Math.sin(t * 2 * Math.PI / 4.8) * 0.7 - mouthLift * 1.6;
-        let headZ = (Math.sin(t * 2 * Math.PI / 5.7 + 2.0) * 2.0 + Math.sin(t * 2 * Math.PI / 3.4 + 0.4) * 0.75) * energy;
+        // Slow C2-continuous organic drift (no random target jumps, no twitch at knots), plus breathing and voice-linked motion.
+        const organic = 0.9 + 0.25 * this.speakEnergy;
+        const driftBodyX = smoothNoise(t / 3.6, 1.3) * 1.2 + smoothNoise(t / 1.9, 4.7) * 0.45;
+        const driftBodyZ = smoothNoise(t / 4.1, 2.1) * 0.8;
+        const driftHeadX = smoothNoise(t / 3.1, 3.7) * 1.9 + smoothNoise(t / 1.65, 5.2) * 0.65;
+        const driftHeadY = smoothNoise(t / 3.5, 6.4) * 1.0;
+        const driftHeadZ = smoothNoise(t / 2.8, 7.8) * 1.5 + smoothNoise(t / 1.55, 8.3) * 0.5;
+        const breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / 4.2 + 0.12 * Math.sin(t * 2 * Math.PI / 3.1) + 0.2 * smoothNoise(t / 5.3, 11.2));
+        let sway = (Math.sin(t * 2 * Math.PI / 7.4) * 2.1 + Math.sin(t * 2 * Math.PI / 4.6 + 1.0) * 0.75 + driftBodyX * organic) * energy;
+        let swayZ = (Math.sin(t * 2 * Math.PI / 8.1 + 0.6) * 1.0 + driftBodyZ * organic) * energy;
+        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.45 + Math.sin(t * 2 * Math.PI / 9.3 + 0.4) * 0.35 + smoothNoise(t / 4.7, 12.6) * 0.22;
+        let headX = (Math.sin(t * 2 * Math.PI / 6.1 + 0.4) * 2.6 + Math.sin(t * 2 * Math.PI / 3.9 + 1.2) * 1.1 + driftHeadX * organic) * energy;
+        let headY = Math.sin(t * 2 * Math.PI / 7.7 + 0.9) * 1.6 + Math.sin(t * 2 * Math.PI / 4.8) * 0.7 + driftHeadY * organic - mouthLift * 1.6;
+        let headZ = (Math.sin(t * 2 * Math.PI / 5.7 + 2.0) * 2.0 + Math.sin(t * 2 * Math.PI / 3.4 + 0.4) * 0.75 + driftHeadZ * organic) * energy;
         if (w > 0) {
           if (this.gestureIsHand) {
             if (this.gestureName === 'chest_hand') { headZ -= 1.0 * w; headY += 0.5 * w; }
@@ -2166,6 +2153,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, smoothNoise, smootherStep, VAD_CONFIG, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });
