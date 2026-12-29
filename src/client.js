@@ -2049,7 +2049,7 @@ window.__ModuleLoader__.load({
         const linkButton = (href, label, options = {}) => h('a', { className: 'wvc-btn', href, target: '_blank', rel: 'noreferrer', ...(options || {}) }, options.icon || null, label);
         return h(React.Fragment, null,
           h('section', { className: 'wvc-section wvc-about-section' },
-            h('h3', { className: 'wvc-about-heading' }, '插件作者'),
+            h('h3', { className: 'wvc-about-heading' }, '插件作者：Depthinker'),
             h('div', { className: 'wvc-about-links' },
               linkButton('https://github.com/Depthinker925/whale-voice-call', '点 Star 支持作者', { icon: h(GitHubMark, { size: 16 }) }),
               linkButton('https://space.bilibili.com/3546624609486931', 'B站主页')
