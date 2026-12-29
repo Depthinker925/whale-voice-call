@@ -27,6 +27,7 @@ export function defaultSettings(dataDir) {
     callMode: 'auto',
     nickname: '',
     hideTranscriptInCall: false,
+    interceptNotifications: true,
     hangupSound: 'wood',
     persona: { ...DEFAULT_PERSONA },
     memoryPath: defaultMemoryPath(dataDir),
@@ -99,6 +100,7 @@ export function mergeSettings(current, patch, dataDir) {
   }
   if ('nickname' in patch) next.nickname = text(patch.nickname ?? '', 'TA 怎么称呼你', 40).trim();
   if ('hideTranscriptInCall' in patch) next.hideTranscriptInCall = bool(patch.hideTranscriptInCall, '通话中隐藏说话内容');
+  if ('interceptNotifications' in patch) next.interceptNotifications = bool(patch.interceptNotifications, '拦截其它插件的弹窗提醒');
   if ('hangupSound' in patch) {
     if (!HANGUP_SOUND_IDS.includes(patch.hangupSound)) throw new SettingsError('不支持所选的挂断音');
     next.hangupSound = patch.hangupSound;

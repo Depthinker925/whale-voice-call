@@ -38,7 +38,11 @@ export function cleanSpeechText(input) {
   s = s.replace(/[`*_~]/g, '');
   s = s.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, '');
   s = s.replace(/[ \t]+/g, ' ');
-  s = s.replace(/\s*\n+\s*/g, '，');
+  // Line breaks (including blank lines) are not spoken punctuation: drop them, keeping a single space only between Latin words.
+  s = s.replace(/[ \t]*\n+[ \t]*/g, (match, offset, whole) => {
+    const before = whole.slice(0, offset).slice(-1); const after = whole.slice(offset + match.length).slice(0, 1);
+    return /[A-Za-z0-9]/.test(before) && /[A-Za-z0-9]/.test(after) ? ' ' : '';
+  });
   s = s.replace(/，{2,}/g, '，').replace(/[ \t]+([，。！？；：、])/g, '$1');
   s = s.replace(/^[，,。.;；:\s]+/, '').replace(/[，,；;:\s]+$/, '');
   return s.trim();

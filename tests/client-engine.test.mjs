@@ -176,3 +176,17 @@ test('settings helpers format Shanghai refresh time, deployment progress and Chi
   assert.match(helpers.deploymentFailureReason({ phase: 'failed', steps: [{ kind: 'load', status: 'failed' }] }), /加载本地识别模型时失败/);
   assert.match(helpers.deploymentFailureReason({ phase: 'missing' }), /没有找到本地语音识别服务/);
 });
+
+
+test('notification guard only mutes whale sessions and preserves user mutes', () => {
+  const { mod } = makeHarness(); const merge = mod.__test.computeNotificationMutes;
+  const first = merge({ enabled: true, whaleIds: ['w1', 'w2'], currentMuted: ['u1'], managed: [] });
+  const plain = value => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(first), { next: ['u1', 'w1', 'w2'], managed: ['w1', 'w2'] });
+  const again = merge({ enabled: true, whaleIds: ['w2', 'w3'], currentMuted: ['u1', 'w1', 'w2'], managed: ['w1', 'w2'] });
+  assert.deepEqual(plain(again), { next: ['u1', 'w2', 'w3'], managed: ['w2', 'w3'] });
+  const off = merge({ enabled: false, whaleIds: ['w2', 'w3'], currentMuted: ['u1', 'w2', 'w3'], managed: ['w3'] });
+  assert.deepEqual(plain(off), { next: ['u1', 'w2'], managed: [] });
+  const userMutedWhale = merge({ enabled: true, whaleIds: ['w1'], currentMuted: ['w1'], managed: [] });
+  assert.deepEqual(plain(userMutedWhale), { next: ['w1'], managed: [] });
+});

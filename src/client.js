@@ -367,7 +367,7 @@ window.__ModuleLoader__.load({
           const threshold = Math.max(0.018, this.noiseFloor * 2.6 + 0.004);
           if (rms > threshold) { this.speechHeard = true; this.lastVoiceAt = now; }
           const elapsed = now - this.recStartedAt;
-          if (elapsed > 450 && this.speechHeard && this.lastVoiceAt && now - this.lastVoiceAt > 850) { this.finishAutoSegment('auto'); return; }
+          if (elapsed > 320 && this.speechHeard && this.lastVoiceAt && now - this.lastVoiceAt > 480) { this.finishAutoSegment('auto'); return; }
           if (elapsed > 18000 && !this.speechHeard) { const mr = this.mediaRecorder; this.mediaRecorder = null; if (mr) { mr.__wvcPurpose = 'auto-reset'; try { if (mr.state !== 'inactive') mr.stop(); else if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } catch { if (this.autoActive) { this.startAutoSegment(); this.scheduleVad(); } } } return; }
           if (elapsed > 26000) { this.finishAutoSegment('auto-max'); return; }
           this.scheduleVad();
@@ -481,9 +481,20 @@ window.__ModuleLoader__.load({
         this.reveal = entry ? { entryId: entry.id, text: entry.text || '', cues: [], searchFrom: 0 } : null;
         this.emit();
         try {
-          for (const segment of (segments || [])) {
+          const raw = (segments || []).map(item => String(item || '').trim()).filter(Boolean);
+          const pieces = [];
+          if (raw.length) {
+            const first = raw[0]; const cutMatch = first.slice(0, 34).match(/[，,。！？!?；;：:]/); const cut = cutMatch ? cutMatch.index + 1 : -1;
+            if (cut >= 4 && cut < first.length - 1) { pieces.push(first.slice(0, cut)); pieces.push(first.slice(cut)); for (const rest of raw.slice(1)) pieces.push(rest); }
+            else pieces.push(...raw);
+          }
+          // Fire every TTS request immediately; play in order as each resolves (the short first clause starts audio sooner).
+          const tasks = pieces.map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
+          for (let index = 0; index < pieces.length; index++) {
+            const segment = pieces[index];
             if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            const response = await api('call.speak', { callId: callId || this.call.id, text: segment });
+            const response = await tasks[index];
+            if (response && response.__error) throw response.__error;
             if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
             const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
             const reveal = this.reveal;
@@ -608,6 +619,7 @@ window.__ModuleLoader__.load({
       ".wvc-settings{max-width:980px;margin:0 auto;padding:26px 28px 80px;color:var(--dsw-alias-label-primary);font-family:inherit;box-sizing:border-box}",
       ".wvc-settings *{box-sizing:border-box}",
       ".wvc-kicker{font-size:11px;font-weight:700;letter-spacing:.16em;color:var(--dsw-alias-label-tertiary);text-transform:uppercase}",
+      ".wvc-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
       ".wvc-title{margin:7px 0 6px;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.025em}",
       ".wvc-lede{margin:0;max-width:720px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7}",
       ".wvc-tabs{display:flex;gap:24px;margin:22px 0 20px;border-bottom:1px solid var(--dsw-alias-border-l2);overflow-x:auto;scrollbar-width:none}",
@@ -708,6 +720,21 @@ window.__ModuleLoader__.load({
       ".wvc-style-desc{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary)}",
       ".wvc-style-selected{display:flex;align-items:center;gap:8px;margin-top:10px;font-size:12px;color:var(--dsw-alias-label-secondary)}",
       ".wvc-style-selected strong{color:var(--dsw-alias-label-primary)}",
+      ".wvc-nav-label{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}",
+      ".wvc-nav-version{font-size:10px;line-height:1.2;font-weight:600;letter-spacing:.02em;opacity:.62;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-nav-update{display:inline-flex;align-items:center;padding:1px 6px;border-radius:999px;background:#16a34a;color:#fff;font-size:10px;line-height:1.5;font-weight:700;cursor:pointer;white-space:nowrap}",
+      ".wvc-version-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:10px;padding:10px 12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base)}",
+      ".wvc-version-main{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-version-main strong{font-size:13px;color:var(--dsw-alias-label-primary)}",
+      ".wvc-update-pill{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#16a34a;color:#fff}",
+      ".wvc-about-section{display:flex;flex-direction:column;gap:12px}",
+      ".wvc-about-heading{font-size:15px;font-weight:700;color:var(--dsw-alias-label-primary);margin:0}",
+      ".wvc-about-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}",
+      ".wvc-link-btn{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border-radius:11px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);text-decoration:none;font-size:13px;font-weight:600;transition:border-color .16s ease,transform .16s ease}",
+      ".wvc-link-btn:hover{border-color:#2563eb;transform:translateY(-1px)}",
+      ".wvc-link-btn svg{display:block;flex:0 0 auto}",
+      ".wvc-about-thanks{margin:2px 0 0;font-size:12px;font-style:italic;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-about-credit{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0}",
       ".wvc-recent-list{display:flex;flex-direction:column;gap:0}",
       ".wvc-recent-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:12px;line-height:1.5}",
       ".wvc-recent-row:last-child{border-bottom:0}",
@@ -745,7 +772,7 @@ window.__ModuleLoader__.load({
       ".wvc-retry{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:26px 0}",
       "@media(max-width:720px){.wvc-settings{padding:18px 14px 70px}.wvc-title{font-size:24px}.wvc-grid2{grid-template-columns:1fr}.wvc-section{padding:16px;border-radius:14px}.wvc-row{align-items:flex-start}.wvc-tabs{gap:20px}.wvc-btn{min-height:44px}.wvc-gallery{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}}",
       "/* —— telephone scene artwork: deliberately independent from DSH theme tokens —— */",
-      ".wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(1,4,10,.72);backdrop-filter:blur(22px);-webkit-backdrop-filter:blur(22px);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#f6f9ff;box-sizing:border-box}",
+      ".wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--dsw-alias-bg-base,#0b1020);background:color-mix(in srgb,var(--dsw-alias-bg-base,#0b1020) 92%,transparent);background-image:radial-gradient(1100px 520px at 50% 0%,color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 14%,transparent),transparent 72%);backdrop-filter:blur(30px) saturate(1.25);-webkit-backdrop-filter:blur(30px) saturate(1.25);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#f6f9ff;box-sizing:border-box}",
       ".wvc-portal *{box-sizing:border-box}",
       ".wvc-phone{position:relative;display:flex;flex-direction:column;width:min(420px,100%);height:min(820px,calc(100dvh - 32px));min-height:570px;border-radius:42px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;background:radial-gradient(130% 75% at 50% 0%,#263d66 0%,#101a30 36%,#070b14 72%,#04060b 100%);box-shadow:0 40px 110px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.14);isolation:isolate}",
       ".wvc-phone::before{content:\"\";position:absolute;z-index:0;left:50%;top:12%;width:360px;height:360px;transform:translateX(-50%);background:radial-gradient(circle,rgba(77,124,255,.36),rgba(29,154,207,.11) 45%,transparent 70%);filter:blur(22px);pointer-events:none}",
@@ -848,7 +875,7 @@ window.__ModuleLoader__.load({
       ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
       ".wvc-stage{position:absolute;inset:0;z-index:0;min-height:0;border-radius:0;overflow:hidden;background:radial-gradient(120% 64% at 50% 16%,#2c4e8f 0%,#172744 38%,#080d17 74%,#04060b 100%)}",
       ".wvc-live2d-stage{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}",
-      ".wvc-stage-fallback{position:absolute;left:50%;top:1.4%;width:88%;max-width:none;height:auto;transform:translateX(-50%);object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;opacity:0;transition:opacity .65s ease;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%)}",
+      ".wvc-stage-fallback{position:absolute;left:50%;top:1.2%;width:54%;max-width:none;height:auto;transform:translateX(-50%);object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;opacity:0;transition:opacity .65s ease;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%)}",
       ".wvc-stage-fallback--ready{opacity:1}",
       ".wvc-stage-fallback--hidden{opacity:0}",
       ".wvc-live2d-host{position:absolute;inset:0;z-index:2;opacity:0;transition:opacity .7s ease}",
@@ -1025,7 +1052,7 @@ window.__ModuleLoader__.load({
         try { const count = this.cm.getParameterCount(); for (let i = 0; i < count; i++) { const id = this.cm.getParameterId(i); const name = id && typeof id.getString === 'function' ? id.getString().s : ''; if (name) this.present.add(name); } } catch {}
         const idManager = vendor.CubismFramework && typeof vendor.CubismFramework.getIdManager === 'function' ? vendor.CubismFramework.getIdManager() : null;
         const getHandle = name => { if (!idManager || !this.present.has(name)) return null; try { return idManager.getId(name); } catch { return null; } };
-        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamAngleZ']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
+        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleZ']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
         this.keyHandles = {}; for (let i = 1; i <= 13; i++) { const handle = getHandle('key' + i); if (handle) this.keyHandles['key' + i] = handle; }
         this.moveHandles = {}; for (const name of ['Movement1', 'Movement2', 'Movement3']) { const handle = getHandle(name); if (handle) this.moveHandles[name] = handle; }
         this.emotion = 'neutral'; this.intensity = 0; this.emotionUntil = 0; this.lastStageAt = 0; this.lastSpeakingAt = 0; this.gesture = 'none'; this.gestureUntil = 0; this.gestureCooldownUntil = 0; this.lastGestureAt = 0;
@@ -1034,13 +1061,8 @@ window.__ModuleLoader__.load({
         this.im.on('beforeModelUpdate', this.onBeforeModelUpdate);
       }
       beginStage(stage, now) {
-        const emotion = stage && Object.prototype.hasOwnProperty.call(LIVE2D_RECIPES, stage.emotion) ? stage.emotion : 'neutral';
-        this.emotion = emotion; this.intensity = Math.max(0, Math.min(1, Number(stage && stage.intensity) || 0));
-        this.emotionUntil = now + (this.intensity >= 0.55 ? 4200 : 3200);
-        const desired = stage && stage.gesture;
-        if (desired && desired !== 'none' && this.gesture === 'none' && now >= this.gestureCooldownUntil && now - this.lastGestureAt > 3800) {
-          this.gesture = desired; this.gestureUntil = now + 4200; this.lastGestureAt = now; this.gestureCooldownUntil = now + 7500;
-        }
+        // Keep one neutral face before, during and after a reply. Speaking gestures are a later feature.
+        this.lastStageAt = now; this.emotion = 'neutral'; this.intensity = 0; this.gesture = 'none';
       }
       targetFor() {
         const recipe = LIVE2D_RECIPES[this.emotion]; if (!recipe || this.intensity <= 0.01) return {};
@@ -1065,8 +1087,10 @@ window.__ModuleLoader__.load({
         if (this.gesture === 'grass') moveGoal.Movement1 = 1; else if (this.gesture === 'chest_hand') moveGoal.Movement2 = 1; else if (this.gesture === 'finger_up') moveGoal.Movement3 = 1;
         for (const key of Object.keys(moveGoal)) this.movement[key] += (moveGoal[key] - this.movement[key]) * alpha;
         const strongEyes = Math.max(this.eyeValues.key3, this.eyeValues.key4, this.eyeValues.key5, this.eyeValues.key6) > 0.08;
-        if (strongEyes) { this.blinkOpen = 1; this.blinkStart = 0; this.nextBlinkAt = now + 1800; }
-        else {
+        if (phase === 'speaking' || strongEyes) {
+          // Never blink while speaking: a mid-blink frame at the start of a reply looked like a different expression.
+          this.blinkOpen = 1; this.blinkStart = 0; this.nextBlinkAt = now + 1800;
+        } else {
           if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
           if (this.blinkStart) {
             const t = (now - this.blinkStart) / 230;
@@ -1082,7 +1106,7 @@ window.__ModuleLoader__.load({
         }
         for (const key of Object.keys(eyeGoal)) writes[key] = Math.max(0, Math.min(1, this.eyeValues[key]));
         for (const key of Object.keys(moveGoal)) writes[key] = Math.max(0, Math.min(1, this.movement[key]));
-        this.writeState = { writes, eyeOpen: this.blinkOpen, mouth, breath: 0.5 + 0.5 * Math.sin((now / 4200) * Math.PI * 2), eyeX: Math.sin(now / 2300) * 0.16 + Math.sin(now / 700) * 0.04, eyeY: Math.sin(now / 3100) * 0.10, sway: Math.sin((now / 4200) * Math.PI * 2) * 0.35, swayZ: Math.sin(now / 5200) * 0.45 };
+        this.writeState = { writes, eyeOpen: this.blinkOpen, mouth, breath: 0.5 + 0.5 * Math.sin((now / 4200) * Math.PI * 2), eyeX: Math.sin(now / 2300) * 0.16 + Math.sin(now / 700) * 0.04, eyeY: Math.sin(now / 3100) * 0.10, sway: Math.sin((now / 4200) * Math.PI * 2) * 2.3, swayZ: Math.sin((now / 5200) * Math.PI * 2) * 1.1, headX: Math.sin((now / 4700) * Math.PI * 2 + 0.6) * 1.4, headZ: Math.sin((now / 6100) * Math.PI * 2) * 1.0 };
       }
       writeParameters() {
         const state = this.writeState; if (!state) return; const cm = this.cm;
@@ -1090,7 +1114,10 @@ window.__ModuleLoader__.load({
         for (const [id, handle] of Object.entries(this.moveHandles)) { try { cm.setParameterValueById(handle, state.writes[id] || 0); } catch {} }
         const set = (name, value) => { const handle = this.paramHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } };
         set('ParamMouthOpenY', state.mouth); set('ParamEyeLOpen', state.eyeOpen); set('ParamEyeROpen', state.eyeOpen); set('ParamBreath', state.breath); set('ParamEyeBallX', state.eyeX); set('ParamEyeBallY', state.eyeY);
-        try { if (this.paramHandles.ParamBodyAngleX) cm.addParameterValueById(this.paramHandles.ParamBodyAngleX, state.sway); if (this.paramHandles.ParamAngleZ) cm.addParameterValueById(this.paramHandles.ParamAngleZ, state.swayZ); } catch {}
+        try {
+          const add = (name, value) => { const handle = this.paramHandles[name]; if (handle) cm.addParameterValueById(handle, value); };
+          add('ParamBodyAngleX', state.sway); add('ParamBodyAngleZ', state.swayZ * 0.6); add('ParamAngleX', state.headX); add('ParamAngleZ', state.headZ);
+        } catch {}
       }
       destroy() { try { this.im.off('beforeModelUpdate', this.onBeforeModelUpdate); } catch {} }
     }
@@ -1160,11 +1187,11 @@ window.__ModuleLoader__.load({
               if (!model || !app) return; const w = app.screen.width, h = app.screen.height;
               const mw = (model.internalModel && Number(model.internalModel.width)) || Number(model.width) || 852; const mh = (model.internalModel && Number(model.internalModel.height)) || Number(model.height) || 852;
               if (!(w > 0 && h > 0 && mw > 0 && mh > 0)) return;
-              // Full-bleed knee-up framing: head near the top, cropped around the knees, feet never shown.
-              const scale = Math.max(h / (mh * 0.64), (w / mw) * 2.85);
+              // Reference framing: large but not a face close-up — shoulders about 85% of the screen width, head near the top.
+              const scale = (w / mw) * 1.85;
               model.scale.set(scale);
               const canvasH = mh * scale;
-              model.position.set(w / 2, h * 0.055 + canvasH * 0.46);
+              model.position.set(w / 2, h * 0.04 + canvasH * 0.42);
             };
             fit();
             try {
@@ -1174,6 +1201,8 @@ window.__ModuleLoader__.load({
               }
             } catch {}
             driver = new Live2DDriver({ vendor, model, engine, stageAssets: assets });
+            // Prime neutral parameters before the first visible frame so the model's default "loading" expression never flashes.
+            try { driver.update(16); model.update(16); } catch {}
             tickerCallback = () => { if (!driver || !model || !app) return; driver.update(app.ticker.deltaMS); model.update(app.ticker.deltaMS); };
             app.ticker.add(tickerCallback, null, (PIXI.UPDATE_PRIORITY && PIXI.UPDATE_PRIORITY.HIGH) || 0);
             onVisibility = () => { if (!app) return; try { if (document.hidden) app.ticker.stop(); else app.ticker.start(); } catch {} };
@@ -1452,6 +1481,91 @@ window.__ModuleLoader__.load({
       { key: 'prompt', label: '人设提示词', placeholder: '写下你希望 TA 在通话里保持的身份、性格与说话方式。' },
     ];
 
+    const GITHUB_MARK = 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12';
+    function GitHubMark({ size }) { return h('svg', { viewBox: '0 0 24 24', width: size || 16, height: size || 16, fill: 'currentColor', 'aria-hidden': 'true' }, h('path', { d: GITHUB_MARK })); }
+    let updateInfoPromise = null; let updateInfoAt = 0;
+    function loadUpdateInfo(force) {
+      if (!force && updateInfoPromise && Date.now() - updateInfoAt < 300000) return updateInfoPromise;
+      updateInfoAt = Date.now();
+      updateInfoPromise = api('update.check').then(result => result || { current: '0.1.0', updateAvailable: false }).catch(error => ({ current: '0.1.0', updateAvailable: false, updatable: false, reason: error && error.message || String(error) }));
+      return updateInfoPromise;
+    }
+    function VersionStatus({ compact }) {
+      const [info, setInfo] = useState(null); const [busy, setBusy] = useState(false); const [note, setNote] = useState('');
+      useEffect(() => { let cancelled = false; loadUpdateInfo(false).then(value => { if (!cancelled) setInfo(value); }); return () => { cancelled = true; }; }, []);
+      async function runUpdate(event) {
+        if (event) { try { event.preventDefault(); event.stopPropagation(); } catch {} }
+        if (busy || !info || !info.updateAvailable) return;
+        setBusy(true); setNote('');
+        try { const result = await api('update.apply', { version: info.latest }); updateInfoAt = 0; setInfo(Object.assign({}, info, { current: result.version || info.latest, latest: result.version || info.latest, updateAvailable: false })); setNote('已触发 DSH 更新，插件会自动重新加载'); }
+        catch (error) { setNote(error && error.message || String(error)); }
+        finally { setBusy(false); }
+      }
+      const current = info && info.current || '0.1.0';
+      if (compact) {
+        return h(React.Fragment, null,
+          h('small', { className: 'wvc-nav-version' }, 'v' + current),
+          info && info.updateAvailable ? h('span', { className: 'wvc-nav-update', role: 'button', tabIndex: 0, title: info.updatable ? ('通过 DSH 更新到 ' + info.latest) : (info.reason || '有可用更新'), onClick: runUpdate, onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') runUpdate(event); } }, busy ? '更新中…' : '可更新') : null,
+          note ? h('small', { className: 'wvc-nav-version', title: note }, '更新提示') : null
+        );
+      }
+      return h('div', { className: 'wvc-version-row' },
+        h('div', { className: 'wvc-version-main' },
+          h('span', null, '当前版本'), h('strong', null, 'v' + current),
+          info && info.updateAvailable ? h('span', { className: 'wvc-update-pill' }, '可更新 → v' + info.latest) : null,
+          note ? h('span', null, note) : null
+        ),
+        info && info.updateAvailable ? h('button', { type: 'button', className: 'wvc-btn wvc-btn--small wvc-btn--primary', disabled: busy, onClick: runUpdate }, busy ? '更新中…' : (info.updatable ? '可更新' : '可更新（需市场安装）')) : (info && info.reason && !info.updateAvailable ? h('span', { className: 'wvc-muted', style: { fontSize: 12 } }, info.reason) : null)
+      );
+    }
+    function NavLabel() { return h('span', { className: 'wvc-nav-label' }, h('span', null, '鲸语来电'), h(VersionStatus, { compact: true })); }
+    function computeNotificationMutes({ enabled, whaleIds, currentMuted, managed }) {
+      const current = Array.isArray(currentMuted) ? currentMuted.filter(id => typeof id === 'string' && id) : [];
+      const previousManaged = Array.isArray(managed) ? managed.filter(id => typeof id === 'string' && id) : [];
+      const base = current.filter(id => previousManaged.indexOf(id) === -1);
+      if (!enabled) return { next: base.slice(0, 200), managed: [] };
+      const wanted = Array.from(new Set((Array.isArray(whaleIds) ? whaleIds : []).filter(id => typeof id === 'string' && id))).slice(0, 200);
+      const added = wanted.filter(id => base.indexOf(id) === -1);
+      const next = Array.from(new Set(base.concat(added))).slice(0, 200);
+      return { next, managed: added };
+    }
+    function NotificationGuard({ sessions }) {
+      const [enabled, setEnabled] = useState(true);
+      const subscribe = useCallback(listener => sessions.list.subscribe(listener), [sessions]);
+      const getSnapshot = useCallback(() => sessions.list.getSnapshot(), [sessions]);
+      const snapshot = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+      useEffect(() => {
+        let cancelled = false;
+        api('bootstrap', { includeSessions: false }).then(value => { if (!cancelled) setEnabled(!(value && value.settings && value.settings.interceptNotifications === false)); }).catch(() => {});
+        const onSaved = event => { try { const next = event && event.detail && event.detail.settings && event.detail.settings.interceptNotifications; if (typeof next === 'boolean') setEnabled(next); } catch {} };
+        window.addEventListener('wvc-settings-saved', onSaved);
+        return () => { cancelled = true; window.removeEventListener('wvc-settings-saved', onSaved); };
+      }, []);
+      const whaleKey = useMemo(() => {
+        try { const snap = snapshot || {}; const byId = snap.byId || {}; return Object.values(byId).filter(item => item && item.projectionValues && item.projectionValues.agentPreset === 'whale-voice-call').map(item => item.id).filter(Boolean).sort().join(','); } catch { return ''; }
+      }, [snapshot]);
+      useEffect(() => {
+        let stopped = false; const managedKey = 'whaleVoiceCall.notifyManaged';
+        const readManaged = () => { try { const raw = JSON.parse(localStorage.getItem(managedKey) || '[]'); return Array.isArray(raw) ? raw.filter(id => typeof id === 'string') : []; } catch { return []; } };
+        const writeManaged = list => { try { if (list && list.length) localStorage.setItem(managedKey, JSON.stringify(list)); else localStorage.removeItem(managedKey); } catch {} };
+        const sync = () => {
+          if (stopped) return; const bridge = window.__dshNotifyMe; if (!bridge || typeof bridge.setConfig !== 'function') return;
+          let current = []; try { const config = bridge.config || {}; current = Array.isArray(config.mutedSessions) ? config.mutedSessions : []; } catch { return; }
+          const managed = readManaged(); const whaleIds = whaleKey ? whaleKey.split(',') : [];
+          const calc = computeNotificationMutes({ enabled, whaleIds, currentMuted: current, managed });
+          const changed = calc.next.length !== current.length || calc.next.some((id, index) => id !== current[index]);
+          const managedChanged = calc.managed.length !== managed.length || calc.managed.some((id, index) => id !== managed[index]);
+          if (changed) { try { bridge.setConfig({ mutedSessions: calc.next }); } catch {} }
+          if (managedChanged) writeManaged(calc.managed);
+        };
+        sync();
+        const timer = setInterval(sync, 1200);
+        const onFocus = () => sync(); window.addEventListener('focus', onFocus); document.addEventListener('visibilitychange', onFocus);
+        return () => { stopped = true; clearInterval(timer); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus); };
+      }, [enabled, whaleKey]);
+      return null;
+    }
+
     function SettingsPage() {
       const [boot, setBoot] = useState(null); const [sessions, setSessions] = useState([]); const [draft, setDraft] = useState(null);
       const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState(''); const [tab, setTab] = useState('call');
@@ -1535,7 +1649,7 @@ window.__ModuleLoader__.load({
       }
       async function saveSettings(patch, message) {
         if (saving) return; setSaving(true); setSaveError('');
-        try { const result = await api('settings.save', patch); applySettingsResult(result); flash(message || '设置已保存'); }
+        try { const result = await api('settings.save', patch); applySettingsResult(result); try { window.dispatchEvent(new CustomEvent('wvc-settings-saved', { detail: { settings: result.settings } })); } catch {} flash(message || '设置已保存'); }
         catch (error) { setNotice(''); setSaveError(error && error.message || String(error)); } finally { setSaving(false); }
       }
       async function refreshSessions() { setRefreshing(true); setSaveError(''); try { const listed = await api('sessions.list'); setSessions(sessionListItems(listed)); const refreshedAt = sessionListRefreshedAt(listed); if (refreshedAt) setBoot(previous => previous ? Object.assign({}, previous, { lastSessionsRefreshAt: refreshedAt }) : previous); } catch (error) { setSaveError(error && error.message || String(error)); } finally { setRefreshing(false); } }
@@ -1634,7 +1748,7 @@ window.__ModuleLoader__.load({
       if (loadError || !boot || !draft) return h('div', { className: 'wvc-settings' }, h('style', null, CSS), h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-retry' }, h('div', { className: 'wvc-banner-error' }, '读取设置失败：' + (loadError || '未知错误')), h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: loadEverything }, '重试')));
       const speechReady = liveSpeechReady; const ttsReady = liveTtsReady;
       const speechBusyNow = deploying || liveSpeechBusy;
-      const tabs = [['call', '通话与声音'], ['memory', '记忆'], ['persona', '人设'], ['cards', '卡片']];
+      const tabs = [['call', '通话与声音'], ['memory', '记忆'], ['persona', '人设'], ['cards', '卡片'], ['about', '关于']];
       function renderTabs() {
         return h('div', { className: 'wvc-tabs', role: 'tablist', 'aria-label': '鲸语来电设置' }, tabs.map(item => h('button', { key: item[0], type: 'button', role: 'tab', 'aria-selected': tab === item[0], className: 'wvc-tab' + (tab === item[0] ? ' wvc-tab--active' : ''), onClick: () => changeTab(item[0]) }, item[1])));
       }
@@ -1647,6 +1761,7 @@ window.__ModuleLoader__.load({
           : '未找到模型：' + (live2dStatus.error || '请填写模型目录；留空时会尝试在工作区中自动查找。');
         return h(React.Fragment, null,
           h('div', { className: 'wvc-save-reminder', role: 'note' }, '记得在最下方保存通话设置'),
+          h(VersionStatus),
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '选择通话会话'), h('p', { className: 'wvc-hint' }, '你和 TA 的语音会以普通消息写入会话，通话模型沿用该会话所选模型。'))),
             h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-session-select' }, '对话会话'),
@@ -1676,6 +1791,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '通话能力'))),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '允许联网搜索并打开结果网页'), h('div', { className: 'wvc-row-desc' }, '通话里只允许联网搜索和打开结果网页。文件读写、终端、桌面控制、浏览器操作、子代理与其他插件工具始终禁止，不能在这里打开；高级技术细节见插件说明。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(draft.allowSearch), 'aria-label': '允许联网搜索并打开结果网页', onClick: () => patchDraft({ allowSearch: !draft.allowSearch }) })),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '通话中隐藏说话内容'), h('div', { className: 'wvc-row-desc' }, '开启后通话时不显示任何对话文字，只保留角色、声音与按钮，更接近真实聊天；记录仍会写入会话。默认关闭。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(draft.hideTranscriptInCall), 'aria-label': '通话中隐藏说话内容', onClick: () => patchDraft({ hideTranscriptInCall: !draft.hideTranscriptInCall }) })),
+            h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '拦截其它插件的弹窗提醒'), h('div', { className: 'wvc-row-desc' }, '仅拦截会话模式为鲸语来电的会话通知，支持拦截插件：dsh-notify-me')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': draft.interceptNotifications !== false, 'aria-label': '拦截其它插件的弹窗提醒', onClick: () => patchDraft({ interceptNotifications: draft.interceptNotifications === false }) })),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '挂断音'), h('div', { className: 'wvc-row-desc' }, '默认「暖木轻扣」；也可以换成「玻璃风铃」。保存后挂断电话时播放。')), h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'flex-end' } }, h('select', { className: 'wvc-select', style: { width: 174, flex: '0 0 auto' }, 'aria-label': '挂断音', value: draft.hangupSound || 'wood', onChange: event => patchDraft({ hangupSound: event.target.value }) }, HANGUP_SOUND_OPTIONS.map(item => h('option', { key: item.id, value: item.id }, item.label))), h('button', { type: 'button', className: 'wvc-btn wvc-btn--small', onClick: previewHangupSound }, '试听'))),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '默认说话方式'), h('div', { className: 'wvc-row-desc' }, '自动免提会等你说完后自动提交；点按说话则每句由你点按开始和结束。通话界面里随时可以切换。')), h('select', { className: 'wvc-select', style: { width: 142, flex: '0 0 auto' }, 'aria-label': '默认说话方式', value: draft.callMode, onChange: event => patchDraft({ callMode: event.target.value }) }, h('option', { value: 'auto' }, '自动免提'), h('option', { value: 'tap' }, '点按说话'))),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '思考档位固定为关闭（off）'), h('div', { className: 'wvc-row-desc' }, '鲸语来电模式下，模型始终以 off 档运行，降低回应延迟并减少通用助手口吻。若在模型菜单里改档，宿主会立即改回 off；当前所选模型需支持 off（DeepSeek 账号与官方路由支持）。')), h('span', { className: 'wvc-badge' }, '固定 off'))
@@ -1687,7 +1803,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wvc-field', style: { marginTop: 12 } }, h('label', { className: 'wvc-label', htmlFor: 'wvc-live2d-dir' }, 'Live2D 模型目录'), h('input', { id: 'wvc-live2d-dir', className: 'wvc-input', value: live2dDraft.modelDir || '', onChange: event => patchLive2d({ modelDir: event.target.value }), placeholder: '例如 C:\\Users\\你\\Documents\\...\\DeepSeek' }), h('p', { className: 'wvc-hint', style: { color: live2dStatus.available ? undefined : 'var(--dsw-alias-state-error-primary)' } }, live2dHint)),
             h('p', { className: 'wvc-hint' }, '模型「大肥鱼」署名：原画及拆分 神宫凉子；Live2D 建模 霓虹猫_NeonNeko。请勿再分发完整模型文件。Live2D Core 首次加载时由宿主从 Live2D 官方站点获取并缓存，模型文件只读。')
           ),
-          h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving || selectedMissing, onClick: () => saveSettings({ sessionId: draft.sessionId, language: draft.language, voice: draft.voice, allowSearch: draft.allowSearch, callMode: draft.callMode, nickname: draft.nickname || '', hideTranscriptInCall: Boolean(draft.hideTranscriptInCall), hangupSound: draft.hangupSound || 'wood', live2d: live2dDraft }, '通话设置已保存') }, saving ? '保存中…' : '保存通话设置'))
+          h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving || selectedMissing, onClick: () => saveSettings({ sessionId: draft.sessionId, language: draft.language, voice: draft.voice, allowSearch: draft.allowSearch, callMode: draft.callMode, nickname: draft.nickname || '', hideTranscriptInCall: Boolean(draft.hideTranscriptInCall), hangupSound: draft.hangupSound || 'wood', interceptNotifications: draft.interceptNotifications !== false, live2d: live2dDraft }, '通话设置已保存') }, saving ? '保存中…' : '保存通话设置'))
         );
       }
 
@@ -1823,6 +1939,31 @@ window.__ModuleLoader__.load({
           )
         );
       }
+      function renderAboutTab() {
+        const linkButton = (href, label, options = {}) => h('a', { className: 'wvc-link-btn', href, target: '_blank', rel: 'noreferrer', ...(options || {}) }, options.icon || null, label);
+        return h(React.Fragment, null,
+          h('section', { className: 'wvc-section wvc-about-section' },
+            h('h3', { className: 'wvc-about-heading' }, '插件作者'),
+            h('div', { className: 'wvc-about-links' },
+              linkButton('https://github.com/Depthinker925/whale-voice-call', '点 Star 支持作者', { icon: h(GitHubMark, { size: 16 }) }),
+              linkButton('https://space.bilibili.com/3546624609486931', 'B站主页')
+            ),
+            h('p', { className: 'wvc-about-thanks' }, '感谢下载与使用 :D  ——Depthinker')
+          ),
+          h('section', { className: 'wvc-section wvc-about-section' },
+            h('h3', { className: 'wvc-about-heading' }, 'Live2D模型作者'),
+            h('div', { className: 'wvc-about-links' }, linkButton('https://space.bilibili.com/13737731', '神宫凉子')),
+            h('p', { className: 'wvc-about-credit' }, 'Live2D 建模：霓虹猫_NeonNeko · 模型发布：神宫凉子免费配布模型。模型文件不随插件分发。')
+          ),
+          h('section', { className: 'wvc-section wvc-about-section' },
+            h('h3', { className: 'wvc-about-heading' }, 'AI娘形象来源'),
+            h('div', { className: 'wvc-about-links' },
+              linkButton('https://space.bilibili.com/4168597', 'ZipZipPipe'),
+              linkButton('https://space.bilibili.com/zh-Hans/4456176', '上善无形')
+            )
+          )
+        );
+      }
       function renderNewSessionDialog() {
         if (!workspacesOpen) return null;
         const workspace = pendingWorkspace;
@@ -1865,7 +2006,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'wvc-settings' },
         h('style', null, CSS),
         h('div', { className: 'wvc-toolbar' },
-          h('div', null, h('h2', { className: 'wvc-title' }, '鲸语来电'), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
+          h('div', null, h('div', { className: 'wvc-title-row' }, h('h2', { className: 'wvc-title' }, '鲸语来电'), h(VersionStatus, { compact: true })), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
           h('div', { className: 'wvc-toolbar-right' }, h('div', { className: 'wvc-status-row' },
             speechReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 就绪') : (speechBusyNow ? h('span', { className: 'wvc-badge wvc-badge--busy', role: 'status' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 准备中…') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: startDeploy, disabled: deploying, 'aria-controls': 'wvc-deploy-panel', title: '点击部署本地 SenseVoice 模型' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 未就绪 | 点击部署')),
             ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因')
@@ -1876,7 +2017,7 @@ window.__ModuleLoader__.load({
         renderTabs(),
         notice ? h('div', { className: 'wvc-toast', role: 'status' }, notice) : null,
         saveError ? h('div', { className: 'wvc-banner-error', role: 'alert' }, saveError) : null,
-        tab === 'call' ? renderCallTab() : tab === 'memory' ? renderMemoryTab() : tab === 'persona' ? renderPersonaTab() : renderCardsTab(),
+        tab === 'call' ? renderCallTab() : tab === 'memory' ? renderMemoryTab() : tab === 'persona' ? renderPersonaTab() : tab === 'about' ? renderAboutTab() : renderCardsTab(),
         renderNewSessionDialog(),
         renderDeleteDialog()
       );
@@ -1886,10 +2027,11 @@ window.__ModuleLoader__.load({
       installReasoningLockUi();
       const sessions = ctx.sessions;
       ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'whale-voice-call-overlay', order: 80 }, CallOverlay));
-      ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'whale-voice-call', order: 80, label: () => '鲸语来电' }, SettingsPage));
+      ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'whale-voice-call-notify-guard', order: 79 }, function NotificationGuardSlot() { return h(NotificationGuard, { sessions }); }));
+      ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'whale-voice-call', order: 80, label: () => h(NavLabel) }, SettingsPage));
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

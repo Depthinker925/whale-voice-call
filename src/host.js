@@ -128,6 +128,9 @@ function publicPreparation(raw) {
   return prep;
 }
 
+function parseSemver(value) { const m = String(value || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/); if (!m) return null; return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), pre: m[4] || '' }; }
+function compareSemver(a, b) { const x = parseSemver(a), y = parseSemver(b); if (!x || !y) return 0; for (const key of ['major', 'minor', 'patch']) { if (x[key] !== y[key]) return x[key] > y[key] ? 1 : -1; } if (x.pre === y.pre) return 0; if (!x.pre) return 1; if (!y.pre) return -1; return x.pre > y.pre ? 1 : -1; }
+export { compareSemver };
 export class VoiceCallHost {
   constructor(ctx, options = {}) {
     this.ctx = ctx;
@@ -317,6 +320,13 @@ export class VoiceCallHost {
     try { model = (agent.model && typeof agent.model.current === 'function' && agent.model.current() || {}).model || ''; } catch {}
     return buildTextModePrompt({ settings: this.state.settings, now: Date.now(), modelLabel: model });
   }
+  /** One complete system-prompt section for this preset: it replaces DSH's generic agent/tool scaffolding. */
+  companionPromptFor(agent) {
+    const parts = [this.identityPromptFor(agent), '', this.memoryPromptFor(agent)];
+    const mode = this.modePromptFor(agent);
+    if (mode) parts.push('', mode);
+    return parts.join('\n');
+  }
   /** Whale Voice Call mode always runs with thinking disabled. */
   forceModeReasoning(agent) {
     if (!agent || agent.disposed) return false;
@@ -336,13 +346,11 @@ export class VoiceCallHost {
     if (existing && existing.agent === agent) return;
     if (existing) this.dropModeAgent(agent.id);
     if (!this.isModeAgent(agent)) return;
-    const entry = { agent, disposePrompt: null, disposeIdentity: null, disposeMemory: null, disposeReasoningGuard: null, disposeGuard: null, disposeRestrict: null };
+    const entry = { agent, disposePrompt: null, disposeReasoningGuard: null, disposeGuard: null, disposeRestrict: null };
     try {
       const systemPrompt = agent.ctx && agent.ctx.systemPrompt;
       if (systemPrompt && typeof systemPrompt.section === 'function') {
-        entry.disposeIdentity = systemPrompt.section({ name: 'whale-voice-call:identity', order: 290, text: () => this.identityPromptFor(agent) });
-        entry.disposeMemory = systemPrompt.section({ name: 'whale-voice-call:memory', order: 295, text: () => this.memoryPromptFor(agent) });
-        entry.disposePrompt = systemPrompt.section({ name: 'whale-voice-call:mode', order: 300, text: () => this.modePromptFor(agent) });
+        entry.disposePrompt = systemPrompt.section({ name: 'whale-voice-call:companion', order: 0, complete: true, text: () => this.companionPromptFor(agent) });
       }
     } catch (error) { this.warn('mode prompt could not be installed', error.message); }
     try {
@@ -375,7 +383,7 @@ export class VoiceCallHost {
   dropModeAgent(id) {
     const entry = this.modeAgents.get(id); if (!entry) return;
     this.modeAgents.delete(id);
-    for (const key of ['disposePrompt', 'disposeIdentity', 'disposeMemory', 'disposeReasoningGuard', 'disposeRestrict', 'disposeGuard']) {
+    for (const key of ['disposePrompt', 'disposeReasoningGuard', 'disposeRestrict', 'disposeGuard']) {
       const dispose = entry[key];
       try { if (typeof dispose === 'function') dispose(); else if (dispose && typeof dispose.dispose === 'function') dispose.dispose(); } catch (error) { this.warn('mode cleanup warning', error.message); }
     }
@@ -1061,7 +1069,8 @@ export class VoiceCallHost {
     const cleaned = cleanSpeechText(parsed.text);
     if (!cleaned) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
     const normalized = await this.normalizeSpeechLanguage(call, cleaned);
-    const stage = parsed.stage || await this.chooseStage(call, normalized.speech, options.userText || '');
+    // Stage selection is local and never blocks the reply/TTS path. The character keeps a stable face while speaking.
+    const stage = inferStage(normalized.speech);
     return { speech: normalized.speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
   }
 
@@ -1157,10 +1166,69 @@ export class VoiceCallHost {
     return { ended: true, midReply, call: this.serializeCall(call), durationText: formatDuration(call.durationMs) };
   }
 
+  async currentVersion() {
+    try { const pkg = JSON.parse(await fs.readFile(path.join(this.pluginRoot, 'package.json'), 'utf8')); return String(pkg && pkg.version || '0.1.0'); } catch { return '0.1.0'; }
+  }
+  async fetchLatestPublished() {
+    const fetchImpl = this.options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') return null;
+    const attempt = async (url, headers) => {
+      const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 6000); if (timer.unref) timer.unref();
+      try { const response = await fetchImpl(url, { headers: { 'user-agent': 'whale-voice-call', accept: 'application/json', ...(headers || {}) }, signal: controller.signal }); if (!response.ok) return null; return await response.json(); }
+      catch { return null; } finally { clearTimeout(timer); }
+    };
+    const npm = await attempt('https://registry.npmjs.org/whale-voice-call/latest');
+    if (npm && typeof npm.version === 'string' && parseSemver(npm.version)) return { latest: npm.version, source: 'npm', url: 'https://www.npmjs.com/package/whale-voice-call' };
+    const gh = await attempt('https://api.github.com/repos/Depthinker925/whale-voice-call/releases/latest');
+    if (gh && typeof gh.tag_name === 'string' && parseSemver(gh.tag_name)) return { latest: gh.tag_name.replace(/^v/i, ''), source: 'github', url: gh.html_url || 'https://github.com/Depthinker925/whale-voice-call' };
+    return null;
+  }
+  /** Check for plugin updates through DSH's plugin manager first, then public registries for display. */
+  async checkForUpdate() {
+    await this.ready;
+    const current = await this.currentVersion();
+    let pm = null; try { pm = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager') : this.ctx.pluginManager; } catch {}
+    let pmReason = ''; let pmSource = ''; let pmRegistry = ''; let latest = current;
+    if (pm && typeof pm.listVersions === 'function') {
+      try {
+        const info = await pm.listVersions('whale-voice-call', {});
+        if (info && info.status === 'listed' && Array.isArray(info.versions)) {
+          pmSource = 'dsh'; pmRegistry = info.registry || '';
+          for (const item of info.versions) { const version = String(item && item.version || ''); if (parseSemver(version) && compareSemver(version, latest) > 0) latest = version; }
+          return { current, latest, updateAvailable: compareSemver(latest, current) > 0, updatable: true, source: 'dsh', registry: pmRegistry, reason: '' };
+        }
+        if (info && info.status === 'refused') pmReason = String(info.reason || info.problem || '当前安装方式不支持自动更新');
+      } catch (error) { pmReason = error && error.message || String(error); }
+    }
+    const published = await this.fetchLatestPublished();
+    if (published) {
+      latest = published.latest;
+      return { current, latest, updateAvailable: compareSemver(latest, current) > 0, updatable: false, source: published.source, url: published.url, reason: pmReason || '当前为本地或非插件市场安装，检测到新版本后请发布为 npm 包后通过 DSH 更新，或手动更新本地文件。' };
+    }
+    return { current, latest: current, updateAvailable: false, updatable: false, source: '', reason: pmReason || '暂未在 npm 或 GitHub 查询到已发布版本' };
+  }
+  async applyUpdate(payload = {}) {
+    await this.ready;
+    let pm = null; try { pm = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager') : this.ctx.pluginManager; } catch {}
+    if (!pm || typeof pm.updateBundle !== 'function' || typeof pm.listVersions !== 'function') throw new AppError('UPDATE_UNAVAILABLE', '当前 DSH 插件管理接口不可用，无法自动更新。');
+    let info;
+    try { info = await pm.listVersions('whale-voice-call', {}); } catch (error) { throw new AppError('UPDATE_CHECK_FAILED', '检查更新失败：' + (error && error.message || String(error))); }
+    if (!info || info.status !== 'listed' || !Array.isArray(info.versions)) throw new AppError('NOT_UPDATABLE', '当前插件不是通过插件市场安装的版本，无法由 DSH 自动更新。' + (info && info.reason ? '（' + info.reason + '）' : ''));
+    const target = String(payload.version || '');
+    let latest = '';
+    for (const item of info.versions) { const version = String(item && item.version || ''); if (parseSemver(version) && !target && compareSemver(version, latest || '0.0.0') > 0) latest = version; }
+    const version = target || latest;
+    const current = await this.currentVersion();
+    if (!parseSemver(version) || compareSemver(version, current) <= 0) throw new AppError('UP_TO_DATE', '当前已经是最新版本。');
+    try {
+      const result = await pm.updateBundle('whale-voice-call', version, { registry: info.registry || undefined });
+      return { updated: true, version, result };
+    } catch (error) { throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + (error && error.message || String(error))); }
+  }
   async bootstrap(payload = {}) {
     await this.ready;
     let sessions = []; let sessionError = ''; if (payload.includeSessions !== false) { try { const result = await this.sessions(); sessions = result.items; } catch (error) { sessionError = error.message || String(error); } }
-    return { version: '0.1.0', settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), cardStyles: CARD_STYLES, activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
+    return { version: await this.currentVersion(), settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), cardStyles: CARD_STYLES, activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
   }
   recentCalls() {
     return Object.values(this.state.calls).filter(call => call && call.endedAt).sort((a, b) => b.startedAt - a.startedAt).slice(0, 6).map(call => ({ id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle || '', startedAt: call.startedAt, endedAt: call.endedAt, durationMs: call.durationMs, durationText: formatDuration(call.durationMs), model: call.model, turns: (call.transcript || []).length, lastMemoryUpdate: call.lastMemoryUpdate || null }));
@@ -1305,6 +1373,8 @@ export class VoiceCallHost {
       case 'deploy.start': return this.deployStart();
       case 'persona.restorePrevious': return this.restorePreviousPersona();
       case 'settings.save': return this.saveSettings(payload);
+      case 'update.check': return this.checkForUpdate();
+      case 'update.apply': return this.applyUpdate(payload);
       case 'memory.read': return this.memoryRead(payload);
       case 'memory.save': return this.memorySave(payload);
       case 'memory.undo': return this.memoryUndo(payload);

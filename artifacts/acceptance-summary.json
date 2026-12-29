@@ -169,5 +169,28 @@
       "previous": "0c31e90",
       "feature": "94ad475"
     }
+  },
+  "round3": {
+    "recordedAt": "2026-12-29T12:33:29.285Z",
+    "tests": {
+      "passed": 46,
+      "total": 46
+    },
+    "checks": [
+      "根因：测试-I 新提示已生效但系统提示 31,363 字符包含 DSH 通用 agent/Task planning/cua 教程；改用 systemPrompt.section({complete:true}) 单个 whale-voice-call:companion 段后系统提示降至 9,360 字符且无通用段",
+      "真实测试-I 回归：带工程任务单与 /depthinker-deliberation 字样的消息得到 1.2 秒的简短角色回复",
+      "延迟：移除 call.turn 同步舞台导演 LLM；VAD 静音等待 850→480ms；TTS 全部片段并发预取并按序播放，首句逗号前短子句优先合成",
+      "Live2D：1.85× 整屏比例、首帧前写入中性参数、回话期间禁用眨眼与表情/手势切换、待机 ParamBreath/ParamBodyAngleX/Z/ParamAngleX/Z 轻微摆动；真实通话已渲染 Live2D 而非预览回退",
+      "设置：左侧导航与标题显示 v0.1.0；update.check/update.apply 接 DSH pluginManager（当前 link 安装如实显示不可更新）；关于页标题/链接/GitHub 图标/斜体致谢在真实界面可访问",
+      "通知拦截：默认开启并真实将测试-I/II/III 静音；关闭保存后“静音”标记消失，再开启恢复；非鲸语会话未被改动",
+      "空行清理：cleanSpeechText 不再把换行/空行变为逗号；46 项自动测试全通过",
+      "6 张卡片预览 PNG 已复制到 C:\\Users\\Depth\\Pictures\\AI娘\\卡片预览-2026-12-29"
+    ],
+    "limitations": [
+      "0.5 秒仅按插件侧额外等待优化，外部 STT/LLM/TTS 时延及当前服务拥塞不在控制内，未完成稳定网络全链路实测",
+      "“可更新”真实安装更新需插件发布为 npm 包或带完整 commit 的 Git 安装，当前本地 link 安装不可自动更新",
+      "Live2D 与参考图模型头身比例不同，无法几何 1:1；采用观感对齐，说话时手势动作按用户要求留待后续",
+      "真实手机性能/触摸与录音器未实测"
+    ]
   }
 }

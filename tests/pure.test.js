@@ -25,6 +25,10 @@ test('speech cleanup strips Markdown, code and URLs', () => {
   assert.ok(!plain.includes('http'));
   assert.ok(!/[#*`]/.test(plain));
   assert.ok(plain.includes('你好') && plain.includes('世界'));
+  const multiline = cleanSpeechText('第一句。\n\n第二句，\n\n\n第三句。');
+  assert.equal(multiline, '第一句。第二句，第三句。');
+  assert.ok(!multiline.includes('，第二句') && !multiline.includes('，，'));
+  assert.equal(cleanSpeechText('hello\n\nworld'), 'hello world');
 });
 
 test('speech splitting keeps every sentence under the cap', () => {
@@ -54,6 +58,7 @@ test('settings validate and preserve partial updates', () => {
   assert.deepEqual(base.live2d, { enabled: true, mobileEnabled: false, modelDir: '' });
   assert.deepEqual(base.cards, { enabled: true, style: 'corporate' });
   assert.equal(base.persona.colloquial, true);
+  assert.equal(base.interceptNotifications, true);
   const next = mergeSettings(base, { language: 'ja', persona: { prompt: '海边', background: '旧背景应被忽略', colloquial: false }, allowSearch: false, callMode: 'tap' }, dir);
   assert.equal(next.language, 'ja');
   assert.equal(next.persona.prompt, '海边');
@@ -76,6 +81,8 @@ test('settings validate and preserve partial updates', () => {
   const styled = mergeSettings(base, { cards: { enabled: false, style: 'outrun' } }, dir);
   assert.deepEqual(styled.cards, { enabled: false, style: 'outrun' });
   assert.equal(mergeSettings(base, { persona: { prompt: '只改人设' } }, dir).persona.colloquial, true);
+  assert.equal(mergeSettings(base, { interceptNotifications: false }, dir).interceptNotifications, false);
+  assert.throws(() => mergeSettings(base, { interceptNotifications: 'yes' }, dir), SettingsError);
   assert.equal(resolveMemoryPath('note.md', dir), path.resolve(dir, 'note.md'));
   assert.throws(() => resolveMemoryPath('note.exe', dir), SettingsError);
 });

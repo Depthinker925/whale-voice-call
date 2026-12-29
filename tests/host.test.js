@@ -193,17 +193,18 @@ test('silence nudges use a clean decision step and store only spoken assistant m
     host.activeCall = call;
     const opener = await host.callNudge({ callId: call.id, kind: 'opener' });
     assert.equal(opener.speak, true); assert.equal(opener.assistantText, '在呀，怎么啦？');
-    assert.deepEqual(opener.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
+    assert.ok(opener.stage && typeof opener.stage.emotion === 'string'); assert.equal(opener.stage.gesture, 'none');
+    assert.equal(llmCalls, 0, 'opener replies immediately without a blocking director call');
     assert.equal(followups.length, 1); assert.equal(followups[0].source.kind, 'whale-voice-call');
     assert.equal(call.transcript.length, 2); assert.equal(call.transcript[1].role, 'assistant'); assert.ok(!call.transcript[1].text.includes('wvc-stage'));
-    assert.equal(call.lastUserSpeechAt, t0); assert.equal(llmCalls, 1, 'opener uses one director call, not a silence decision');
+    assert.equal(call.lastUserSpeechAt, t0);
     const beforeFollowups = followups.length; const beforeTranscript = call.transcript.length;
     const quiet = await host.callNudge({ callId: call.id, kind: 'silence-30' });
-    assert.equal(quiet.speak, false); assert.equal(llmCalls, 2); assert.match(memoryText, /valid JSON/); assert.match(memoryText, /USER: 你好。/);
+    assert.equal(quiet.speak, false); assert.equal(llmCalls, 1); assert.match(memoryText, /valid JSON/); assert.match(memoryText, /USER: 你好。/);
     assert.equal(followups.length, beforeFollowups, 'a quiet decision does not trigger a model turn'); assert.equal(call.transcript.length, beforeTranscript);
     decisionRaw = '{"speak":true}';
     const spoke = await host.callNudge({ callId: call.id, kind: 'silence-60' });
-    assert.equal(spoke.speak, true); assert.equal(llmCalls, 4); assert.equal(followups.length, beforeFollowups + 1); assert.equal(call.transcript.length, beforeTranscript + 1);
+    assert.equal(spoke.speak, true); assert.equal(llmCalls, 2); assert.equal(followups.length, beforeFollowups + 1); assert.equal(call.transcript.length, beforeTranscript + 1);
     assert.equal(call.transcript[call.transcript.length - 1].role, 'assistant'); assert.equal(call.lastUserSpeechAt, t0, 'AI speech never resets the user silence anchor');
     assert.equal(injected.filter(item => item.source && item.source.event === 'call-connected').length, 0);
     assert.equal(injected.filter(item => /LIVE VOICE CALL/.test(item.content[0].text)).length, 1);
@@ -337,17 +338,21 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
   const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
   try {
     await host.ready;
-    assert.ok(sections['whale-voice-call:identity']); assert.ok(sections['whale-voice-call:memory']); assert.ok(sections['whale-voice-call:mode']);
+    assert.ok(sections['whale-voice-call:companion']); assert.equal(sections['whale-voice-call:companion'].complete, true, 'whale mode replaces DSH generic agent scaffolding with one complete prompt section');
+    assert.deepEqual(Object.keys(sections), ['whale-voice-call:companion'], 'only one complete system prompt section is registered');
     assert.ok(guardFn);
-    const identity = sections['whale-voice-call:identity'].text(); const memory = sections['whale-voice-call:memory'].text(); const mode = sections['whale-voice-call:mode'].text();
-    assert.match(mode, /WHALE VOICE CALL MODE/);
-    assert.ok(identity.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
-    assert.match(identity, /PRIORITY ORDER/);
-    assert.match(identity, /像人类一样说口语化的短句/);
-    assert.match(identity, /one to three sentences/);
-    assert.ok(!/technical, planning, coding/i.test(identity));
-    assert.ok(!identity.includes('用户喜欢下雨天'), 'identity stays free of mutable memory');
-    assert.ok(memory.includes('WHALE VOICE CALL — MEMORY'));
+    const full = sections['whale-voice-call:companion'].text();
+    assert.match(full, /WHALE VOICE CALL MODE/);
+    assert.ok(full.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
+    assert.match(full, /PRIORITY ORDER/);
+    assert.match(full, /像人类一样说口语化的短句/);
+    assert.match(full, /one to three sentences/);
+    assert.match(full, /THIS IS A COMPANION CHAT, NOT A TASK-EXECUTION SESSION/);
+    assert.match(full, /depthinker-deliberation/);
+    assert.ok(!/You are an AI agent powered by DeepSeek Harness/.test(full), 'generic agent identity is not part of the companion prompt');
+    assert.ok(!/Task planning with Timeline/.test(full), 'timeline planning instructions are excluded');
+    assert.ok(!/technical, planning, coding/i.test(full));
+    assert.ok(full.includes('WHALE VOICE CALL — MEMORY'));
     assert.equal(selection.reasoningEffort, 'off'); assert.ok(selectCalls >= 1);
     assert.equal(typeof preStep, 'function'); selection.reasoningEffort = 'high';
     assert.deepEqual(await preStep({ modelSelection: { ...selection, reasoningEffort: 'high' } }, () => 'allowed'), { kind: 'reject' }); assert.equal(selection.reasoningEffort, 'off');
@@ -356,16 +361,16 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/);
     await host.saveSettings({ allowSearch: false, persona: { prompt: '编号 07 的鲸鱼娘' }, nickname: '阿澄' });
     assert.match(guardFn({ name: 'web_search', arguments: {} }), /ALL tools are disabled/);
-    assert.ok(sections['whale-voice-call:identity'].text().includes('编号 07 的鲸鱼娘'));
-    assert.ok(sections['whale-voice-call:identity'].text().includes('阿澄'));
-    assert.match(sections['whale-voice-call:mode'].text(), /Web lookup is disabled/);
-    assert.match(sections['whale-voice-call:identity'].text(), /is ON/);
+    assert.ok(sections['whale-voice-call:companion'].text().includes('编号 07 的鲸鱼娘'));
+    assert.ok(sections['whale-voice-call:companion'].text().includes('阿澄'));
+    assert.match(sections['whale-voice-call:companion'].text(), /Web lookup is disabled/);
+    assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
     await host.saveSettings({ persona: { colloquial: false } });
-    assert.match(sections['whale-voice-call:identity'].text(), /is OFF/);
-    assert.ok(!sections['whale-voice-call:identity'].text().includes('one to three sentences'));
+    assert.match(sections['whale-voice-call:companion'].text(), /is OFF/);
+    assert.ok(!sections['whale-voice-call:companion'].text().includes('one to three sentences'));
     assert.equal(host.state.settings.persona.prompt, '编号 07 的鲸鱼娘', 'toggling keeps the custom persona');
     await host.saveSettings({ persona: { colloquial: true } });
-    assert.match(sections['whale-voice-call:identity'].text(), /is ON/);
+    assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
     const session = { id: 's-mode' };
     host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 3 } });
     host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u1', role: 'user', content: [{ type: 'text', text: '我叫阿澄，喜欢下雨天。' }], source: { kind: 'user' } } });
@@ -375,14 +380,14 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.equal(llmCalls, 1);
     const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8');
     assert.ok(fileText.includes('用户叫阿澄')); assert.ok(fileText.includes('用户喜欢下雨天'));
-    assert.ok(sections['whale-voice-call:memory'].text().includes('用户叫阿澄'));
-    assert.ok(!sections['whale-voice-call:identity'].text().includes('用户叫阿澄'));
+    assert.ok(sections['whale-voice-call:companion'].text().includes('用户叫阿澄'));
     assert.equal(host.state.dialogues.length, 2, 'completed text turns are persisted for cards');
     assert.equal(host.state.dialogues[0].role, 'user'); assert.equal(host.state.dialogues[0].sessionId, 's-mode'); assert.equal(host.state.dialogues[0].model.model, 'm');
     assert.equal(host.state.dialogues[1].role, 'assistant'); assert.ok(host.state.dialogues[1].text.includes('阿澄'));
     host.activeCall = { sessionId: 's-mode' };
-    assert.equal(sections['whale-voice-call:mode'].text(), '', 'only the text-mode rules are withdrawn during a call');
-    assert.ok(sections['whale-voice-call:identity'].text().includes('编号 07 的鲸鱼娘'), 'identity stays active during a call');
+    assert.ok(!sections['whale-voice-call:companion'].text().includes('WHALE VOICE CALL MODE'), 'text-mode rules are withdrawn during a call');
+    assert.ok(sections['whale-voice-call:companion'].text().includes('编号 07 的鲸鱼娘'), 'identity stays active during a call');
+    assert.ok(sections['whale-voice-call:companion'].text().includes('WHALE VOICE CALL — MEMORY'), 'memory stays active during a call');
     host.onModeSessionEvent(session, { type: 'turn/start', data: { turn: 4 } });
     host.onModeSessionEvent(session, { type: 'user/message', data: { id: 'u2', role: 'user', content: [{ type: 'text', text: '我住在杭州。' }], source: { kind: 'user' } } });
     host.onModeSessionEvent(session, { type: 'assistant/message', data: { turn: 4, step: 1, message: { id: 'a2', role: 'assistant', content: [{ type: 'text', text: '好的。' }], source: { kind: 'model', provider: 'p', model: 'm' } } } });
@@ -592,5 +597,27 @@ test('post-call follow-up decides privately, sends at most one text, cancels on 
     assert.ok(await waitFor(() => followups.length === beforeDispose + 1));
     const pendingId = followups[followups.length - 1].id;
     host.dispose(); assert.equal(host.postCallFollowup, null); assert.ok(removed.includes(pendingId), 'dispose removes a queued follow-up');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+
+test('update check and DSH update apply are wired through pluginManager', async () => {
+  const dir = await makeDir(); const updates = [];
+  const pluginManager = {
+    listVersions: async (name, options) => ({ status: 'listed', installed: '0.1.0', registry: 'https://registry.example/', versions: [{ version: '0.1.0' }, { version: '0.2.0' }] }),
+    updateBundle: async (name, version, options) => { updates.push({ name, version, options }); return { from: '0.1.0', to: version, step: 'install', result: { ok: true } }; },
+  };
+  const ctx = { get: (name) => name === 'pluginManager' ? pluginManager : undefined };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const checked = await host.dispatch('update.check', {});
+    assert.equal(checked.current, '0.1.0'); assert.equal(checked.latest, '0.2.0'); assert.equal(checked.updateAvailable, true); assert.equal(checked.updatable, true);
+    const applied = await host.dispatch('update.apply', { version: '0.2.0' });
+    assert.equal(applied.updated, true); assert.equal(updates.length, 1); assert.equal(updates[0].version, '0.2.0');
+    pluginManager.listVersions = async () => ({ status: 'refused', problem: 'not-updatable', reason: '本地安装' });
+    const local = await host.dispatch('update.check', {});
+    assert.equal(local.updatable, false); assert.match(local.reason, /本地|插件市场|非/);
+    await assert.rejects(() => host.dispatch('update.apply', {}), error => error.code === 'NOT_UPDATABLE');
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
