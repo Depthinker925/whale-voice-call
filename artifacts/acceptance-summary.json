@@ -261,6 +261,10 @@
     ],
     "limitations": [
       "自动测试无法替代听觉验证；若仍有噪音，下一步需排查 DeepSeek TTS 返回 PCM 或系统音频链路"
-    ]
+    ],
+    "git": {
+      "previous": "05c7480",
+      "feature": "1f1b354"
+    }
   }
 }
