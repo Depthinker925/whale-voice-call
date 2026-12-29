@@ -2058,7 +2058,7 @@ window.__ModuleLoader__.load({
           ),
           h('section', { className: 'wvc-section wvc-about-section' },
             h('h3', { className: 'wvc-about-heading' }, 'Live2D模型作者'),
-            h('div', { className: 'wvc-about-links' }, linkButton('https://space.bilibili.com/13737731', '神宫凉子'), linkButton('https://space.bilibili.com/354672561881331', '霓虹猫_NeonNeko')),
+            h('div', { className: 'wvc-about-links' }, linkButton('https://space.bilibili.com/13737731', '神宫凉子'), linkButton('https://space.bilibili.com/3546725618813315', '霓虹猫_NeonNeko')),
             h('p', { className: 'wvc-about-credit' }, 'Live2D 建模：霓虹猫_NeonNeko\n模型发布：神宫凉子免费配布模型。\n模型经作者许可随插件开源仓库附带。')
           ),
           h('section', { className: 'wvc-section wvc-about-section' },
