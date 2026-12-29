@@ -619,7 +619,8 @@ window.__ModuleLoader__.load({
       ".wvc-settings{max-width:980px;margin:0 auto;padding:26px 28px 80px;color:var(--dsw-alias-label-primary);font-family:inherit;box-sizing:border-box}",
       ".wvc-settings *{box-sizing:border-box}",
       ".wvc-kicker{font-size:11px;font-weight:700;letter-spacing:.16em;color:var(--dsw-alias-label-tertiary);text-transform:uppercase}",
-      ".wvc-title-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}",
+      ".wvc-title-block{display:flex;flex-direction:column;align-items:flex-start;min-width:0}",
+      ".wvc-title-subrow{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}",
       ".wvc-title{margin:7px 0 6px;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-.025em}",
       ".wvc-lede{margin:0;max-width:720px;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7}",
       ".wvc-tabs{display:flex;gap:24px;margin:22px 0 20px;border-bottom:1px solid var(--dsw-alias-border-l2);overflow-x:auto;scrollbar-width:none}",
@@ -666,6 +667,7 @@ window.__ModuleLoader__.load({
       ".wvc-btn--danger:hover{background:var(--dsw-alias-interactive-bg-hover-danger)}",
       ".wvc-btn--small{min-height:32px;padding:0 11px;font-size:12px;border-radius:8px}",
       ".wvc-btn:disabled{opacity:.42;cursor:not-allowed}",
+      ".wvc-btn svg{display:block;flex:0 0 auto}",
       ".wvc-switch{position:relative;flex:0 0 auto;width:40px;height:24px;border-radius:999px;border:0;padding:0;background:var(--dsw-alias-border-l3);cursor:pointer;transition:background .16s ease}",
       ".wvc-switch::after{content:\"\";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:var(--dsw-alias-bg-base);box-shadow:0 1px 3px rgba(0,0,0,.22);transition:transform .16s ease}",
       ".wvc-switch[aria-checked=\"true\"]{background:var(--dsw-alias-state-business-primary)}",
@@ -730,10 +732,7 @@ window.__ModuleLoader__.load({
       ".wvc-about-section{display:flex;flex-direction:column;gap:12px}",
       ".wvc-about-heading{font-size:15px;font-weight:700;color:var(--dsw-alias-label-primary);margin:0}",
       ".wvc-about-links{display:flex;align-items:center;gap:10px;flex-wrap:wrap}",
-      ".wvc-link-btn{display:inline-flex;align-items:center;gap:7px;min-height:36px;padding:0 14px;border-radius:11px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);text-decoration:none;font-size:13px;font-weight:600;transition:border-color .16s ease,transform .16s ease}",
-      ".wvc-link-btn:hover{border-color:#2563eb;transform:translateY(-1px)}",
-      ".wvc-link-btn svg{display:block;flex:0 0 auto}",
-      ".wvc-about-thanks{margin:2px 0 0;font-size:12px;font-style:italic;color:var(--dsw-alias-label-secondary)}",
+      ".wvc-about-thanks{margin:2px 0 0;font-size:12px;font-style:italic;color:var(--dsw-alias-label-secondary);white-space:pre-wrap}",
       ".wvc-about-credit{font-size:12px;color:var(--dsw-alias-label-secondary);margin:0}",
       ".wvc-recent-list{display:flex;flex-direction:column;gap:0}",
       ".wvc-recent-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--dsw-alias-border-l2);font-size:12px;line-height:1.5}",
@@ -1504,15 +1503,15 @@ window.__ModuleLoader__.load({
       const current = info && info.current || '0.1.0';
       if (compact) {
         return h(React.Fragment, null,
-          h('small', { className: 'wvc-nav-version' }, 'v' + current),
+          h('small', { className: 'wvc-nav-version' }, current),
           info && info.updateAvailable ? h('span', { className: 'wvc-nav-update', role: 'button', tabIndex: 0, title: info.updatable ? ('通过 DSH 更新到 ' + info.latest) : (info.reason || '有可用更新'), onClick: runUpdate, onKeyDown: event => { if (event.key === 'Enter' || event.key === ' ') runUpdate(event); } }, busy ? '更新中…' : '可更新') : null,
           note ? h('small', { className: 'wvc-nav-version', title: note }, '更新提示') : null
         );
       }
       return h('div', { className: 'wvc-version-row' },
         h('div', { className: 'wvc-version-main' },
-          h('span', null, '当前版本'), h('strong', null, 'v' + current),
-          info && info.updateAvailable ? h('span', { className: 'wvc-update-pill' }, '可更新 → v' + info.latest) : null,
+          h('span', null, '当前版本'), h('strong', null, current),
+          info && info.updateAvailable ? h('span', { className: 'wvc-update-pill' }, '可更新 → ' + info.latest) : null,
           note ? h('span', null, note) : null
         ),
         info && info.updateAvailable ? h('button', { type: 'button', className: 'wvc-btn wvc-btn--small wvc-btn--primary', disabled: busy, onClick: runUpdate }, busy ? '更新中…' : (info.updatable ? '可更新' : '可更新（需市场安装）')) : (info && info.reason && !info.updateAvailable ? h('span', { className: 'wvc-muted', style: { fontSize: 12 } }, info.reason) : null)
@@ -1572,6 +1571,7 @@ window.__ModuleLoader__.load({
       const [notice, setNotice] = useState(''); const [saveError, setSaveError] = useState(''); const [saving, setSaving] = useState(false); const [refreshing, setRefreshing] = useState(false); const [cardBusy, setCardBusy] = useState(false);
       const [memLoaded, setMemLoaded] = useState(false); const [memLoading, setMemLoading] = useState(false); const [memSaving, setMemSaving] = useState(false); const [memPath, setMemPath] = useState(''); const [memContent, setMemContent] = useState(''); const [memHash, setMemHash] = useState(''); const [memExists, setMemExists] = useState(false); const [memAutoCount, setMemAutoCount] = useState(0);
       const [deploying, setDeploying] = useState(false); const [deployAttempted, setDeployAttempted] = useState(false); const [deployError, setDeployError] = useState('');
+      const [resetMemoryOpen, setResetMemoryOpen] = useState(false); const [resettingMemory, setResettingMemory] = useState(false);
       const [ttsReasonOpen, setTtsReasonOpen] = useState(false); const [ttsRecheckNote, setTtsRecheckNote] = useState(''); const [personaRestoring, setPersonaRestoring] = useState(false);
       const [workspacesOpen, setWorkspacesOpen] = useState(false); const [workspaces, setWorkspaces] = useState([]); const [workspacesLoading, setWorkspacesLoading] = useState(false); const [workspacesError, setWorkspacesError] = useState('');
       const [pendingWorkspace, setPendingWorkspace] = useState(null); const [creatingWhale, setCreatingWhale] = useState(false); const [createWhaleError, setCreateWhaleError] = useState('');
@@ -1720,6 +1720,21 @@ window.__ModuleLoader__.load({
       async function loadMemory(pathValue) { setMemLoading(true); setSaveError(''); try { const result = await api('memory.read', { path: pathValue || undefined }); setMemPath(result.path); setMemContent(result.content); setMemHash(result.baseHash); setMemExists(Boolean(result.exists)); setMemAutoCount(result.autoEntries || 0); setMemLoaded(true); } catch (error) { setSaveError(error && error.message || String(error)); setMemLoaded(true); } finally { setMemLoading(false); } }
       async function saveMemory() { if (memSaving) return; setMemSaving(true); setSaveError(''); try { const result = await api('memory.save', { path: memPath, content: memContent, baseHash: memHash }); setMemContent(result.content); setMemHash(result.baseHash); setMemPath(result.path); setMemExists(true); setMemAutoCount(result.autoEntries || 0); setBoot(previous => { if (!previous) return previous; const next = Object.assign({}, previous); next.settings = Object.assign({}, previous.settings, { memoryPath: result.path }); next.memory = Object.assign({}, previous.memory, { path: result.path, exists: true, bytes: new TextEncoder().encode(result.content).length, autoEntries: result.autoEntries || 0, undoAvailable: false }); return next; }); setDraft(current => current ? Object.assign({}, current, { memoryPath: result.path }) : current); flash('记忆已保存'); } catch (error) { if (error && error.code === 'MEMORY_CONFLICT' && error.extra) { setMemContent(error.extra.content || ''); setMemHash(error.extra.baseHash || ''); setMemPath(error.extra.path || memPath); setMemLoaded(true); } setNotice(''); setSaveError(error && error.message || String(error)); } finally { setMemSaving(false); } }
       async function undoMemory() { if (memSaving) return; setMemSaving(true); setSaveError(''); try { const result = await api('memory.undo'); setMemContent(result.content); setMemHash(result.baseHash); setMemPath(result.path); setMemAutoCount(result.autoEntries || 0); setBoot(previous => previous ? Object.assign({}, previous, { memory: Object.assign({}, previous.memory, { undoAvailable: false, autoEntries: result.autoEntries || 0, path: result.path }) }) : previous); flash('已撤销最近一次自动记忆更新'); } catch (error) { setSaveError(error && error.message || String(error)); } finally { setMemSaving(false); } }
+      function openResetMemory() { if (memSaving || resettingMemory) return; setSaveError(''); setResetMemoryOpen(true); }
+      function closeResetMemory() { if (resettingMemory) return; setResetMemoryOpen(false); }
+      async function confirmResetMemory() {
+        if (resettingMemory) return;
+        setResettingMemory(true); setSaveError('');
+        try {
+          const result = await api('memory.reset', { path: memPath });
+          setMemContent(result.content); setMemHash(result.baseHash); setMemPath(result.path); setMemExists(true); setMemAutoCount(result.autoEntries || 0);
+          setBoot(previous => { if (!previous) return previous; const next = Object.assign({}, previous); next.settings = Object.assign({}, previous.settings, { memoryPath: result.path }); next.memory = Object.assign({}, previous.memory, { path: result.path, exists: true, bytes: new TextEncoder().encode(result.content).length, autoEntries: result.autoEntries || 0, undoAvailable: false }); return next; });
+          setDraft(current => current ? Object.assign({}, current, { memoryPath: result.path }) : current);
+          setResetMemoryOpen(false);
+          flash('记忆已恢复默认');
+        } catch (error) { setResetMemoryOpen(false); setSaveError(error && error.message || String(error)); }
+        finally { setResettingMemory(false); }
+      }
       async function generateTodayCard() { setCardBusy(true); setSaveError(''); try { await api('cards.generate', {}); const cards = await api('cards.list'); setBoot(previous => previous ? Object.assign({}, previous, { cards }) : previous); flash('今日卡片已生成'); } catch (error) { setNotice(''); setSaveError(error && error.message || String(error)); } finally { setCardBusy(false); } }
       function selectCardStyle(styleId) { setDraft(current => current ? Object.assign({}, current, { cards: Object.assign({}, current.cards, { style: styleId }) }) : current); }
       function retryStyleSamples() { setStyleSamplesError(''); }
@@ -1754,14 +1769,13 @@ window.__ModuleLoader__.load({
       }
       function renderCallTab() {
         const selectedMissing = draft.sessionId && !(sessions || []).some(item => item.id === draft.sessionId);
-        const live2dDraft = draft.live2d || { enabled: true, mobileEnabled: false, modelDir: '' };
+        const live2dDraft = draft.live2d || { enabled: true, mobileEnabled: false };
         const live2dStatus = boot.live2d || {};
         const live2dHint = live2dStatus.available
-          ? '已找到模型「大肥鱼」' + (live2dStatus.modelDir ? '：' + live2dStatus.modelDir : '') + (live2dStatus.coreCached ? ' · Core 已缓存' : ' · Core 将在首次加载时获取')
-          : '未找到模型：' + (live2dStatus.error || '请填写模型目录；留空时会尝试在工作区中自动查找。');
+          ? '模型「大肥鱼」已就绪' + (live2dStatus.coreCached ? ' · Core 已缓存' : ' · Core 将在首次加载时获取')
+          : '模型不可用：' + (live2dStatus.error || '仓库内模型文件缺失。');
         return h(React.Fragment, null,
           h('div', { className: 'wvc-save-reminder', role: 'note' }, '记得在最下方保存通话设置'),
-          h(VersionStatus),
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '选择通话会话'), h('p', { className: 'wvc-hint' }, '你和 TA 的语音会以普通消息写入会话，通话模型沿用该会话所选模型。'))),
             h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-session-select' }, '对话会话'),
@@ -1782,10 +1796,10 @@ window.__ModuleLoader__.load({
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '声音与语言'), h('p', { className: 'wvc-hint' }, '回答按提交字符计费，最终价格以 DeepSeek 官方账单为准。'))),
             h('div', { className: 'wvc-grid2' },
-              h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-language-select' }, '合成输出的语言'), h('select', { id: 'wvc-language-select', className: 'wvc-select', value: draft.language, onChange: event => patchDraft({ language: event.target.value }) }, (boot.languages || []).map(item => h('option', { key: item.code, value: item.code }, item.label + (item.code === 'auto' ? '' : ' · ' + item.native)))), h('p', { className: 'wvc-hint' }, '若单独选定其中一种语言, 则AI仅能回答该限定语言')),
+              h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-language-select' }, '合成输出的语言'), h('select', { id: 'wvc-language-select', className: 'wvc-select', value: draft.language, onChange: event => patchDraft({ language: event.target.value }) }, (boot.languages || []).map(item => h('option', { key: item.code, value: item.code }, item.label + (item.code === 'auto' ? '' : ' · ' + item.native)))), h('p', { className: 'wvc-hint' }, '若单独选定其中一种语言，则AI仅能回答该限定语言。')),
               h('div', { className: 'wvc-field' }, h('label', { className: 'wvc-label', htmlFor: 'wvc-voice-select' }, 'TA 的声音'), h('select', { id: 'wvc-voice-select', className: 'wvc-select', value: draft.voice, onChange: event => patchDraft({ voice: event.target.value }) }, (boot.voices || []).map(item => h('option', { key: item.id, value: item.id }, item.label))), h('p', { className: 'wvc-hint' }, 'DeepSeek 合成目前提供两种音色'))
             ),
-            h('div', { className: 'wvc-field', style: { marginTop: 14 } }, h('label', { className: 'wvc-label', htmlFor: 'wvc-nickname' }, 'TA 怎么称呼你'), h('input', { id: 'wvc-nickname', className: 'wvc-input', value: draft.nickname || '', maxLength: 40, onChange: event => patchDraft({ nickname: event.target.value }), placeholder: '例如：阿澄（留空时提示用“对方”）' }), h('p', { className: 'wvc-hint' }, '用于沉默提示里对你的称呼；留空时提示写“对方”，TA 仍可从记忆里判断怎么叫你。'))
+            h('div', { className: 'wvc-field', style: { marginTop: 14 } }, h('label', { className: 'wvc-label', htmlFor: 'wvc-nickname' }, 'TA 怎么称呼你'), h('input', { id: 'wvc-nickname', className: 'wvc-input', value: draft.nickname || '', maxLength: 40, onChange: event => patchDraft({ nickname: event.target.value }), placeholder: '留空时提示用“对方”' }), h('p', { className: 'wvc-hint' }, '用于沉默提示里对你的称呼；留空时提示写“对方”，TA 仍可从记忆里判断怎么叫你。'))
           ),
           h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '通话能力'))),
@@ -1797,11 +1811,11 @@ window.__ModuleLoader__.load({
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '思考档位固定为关闭（off）'), h('div', { className: 'wvc-row-desc' }, '鲸语来电模式下，模型始终以 off 档运行，降低回应延迟并减少通用助手口吻。若在模型菜单里改档，宿主会立即改回 off；当前所选模型需支持 off（DeepSeek 账号与官方路由支持）。')), h('span', { className: 'wvc-badge' }, '固定 off'))
           ),
           h('section', { className: 'wvc-section' },
-            h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, 'Live2D 角色'), h('p', { className: 'wvc-hint' }, '在通话里显示大肥鱼；模型与 Live2D Core 不随插件分发。'))),
+            h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, 'Live2D 角色'), h('p', { className: 'wvc-hint' }, '在通话里显示大肥鱼；模型随插件附带，Live2D Core 不随插件分发。'))),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '启用 Live2D 动画'), h('div', { className: 'wvc-row-desc' }, '关闭或加载失败时显示静态立绘，不影响通话。桌面使用 2048 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': live2dDraft.enabled !== false, 'aria-label': '启用 Live2D 动画', onClick: () => patchLive2d({ enabled: !(live2dDraft.enabled !== false) }) })),
             h('div', { className: 'wvc-row' }, h('div', { className: 'wvc-row-copy' }, h('div', { className: 'wvc-row-title' }, '手机上允许 Live2D'), h('div', { className: 'wvc-row-desc' }, '手机默认不加载 Live2D；开启后会先检测 WebGL2 与纹理上限，不满足时自动回退静态立绘。手机使用 1024 档纹理缓存。')), h('button', { type: 'button', role: 'switch', className: 'wvc-switch', 'aria-checked': Boolean(live2dDraft.mobileEnabled), 'aria-label': '手机上允许 Live2D', onClick: () => patchLive2d({ mobileEnabled: !live2dDraft.mobileEnabled }) })),
-            h('div', { className: 'wvc-field', style: { marginTop: 12 } }, h('label', { className: 'wvc-label', htmlFor: 'wvc-live2d-dir' }, 'Live2D 模型目录'), h('input', { id: 'wvc-live2d-dir', className: 'wvc-input', value: live2dDraft.modelDir || '', onChange: event => patchLive2d({ modelDir: event.target.value }), placeholder: '例如 C:\\Users\\你\\Documents\\...\\DeepSeek' }), h('p', { className: 'wvc-hint', style: { color: live2dStatus.available ? undefined : 'var(--dsw-alias-state-error-primary)' } }, live2dHint)),
-            h('p', { className: 'wvc-hint' }, '模型「大肥鱼」署名：原画及拆分 神宫凉子；Live2D 建模 霓虹猫_NeonNeko。请勿再分发完整模型文件。Live2D Core 首次加载时由宿主从 Live2D 官方站点获取并缓存，模型文件只读。')
+            h('p', { className: 'wvc-hint', style: { marginTop: 12, color: live2dStatus.available ? undefined : 'var(--dsw-alias-state-error-primary)' } }, live2dHint),
+            h('p', { className: 'wvc-hint' }, '模型「大肥鱼」署名：原画及拆分 神宫凉子；Live2D 建模 霓虹猫_NeonNeko。模型经作者许可随开源仓库附带；Live2D Core 首次加载时由宿主从 Live2D 官方站点获取并缓存。')
           ),
           h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', disabled: saving || selectedMissing, onClick: () => saveSettings({ sessionId: draft.sessionId, language: draft.language, voice: draft.voice, allowSearch: draft.allowSearch, callMode: draft.callMode, nickname: draft.nickname || '', hideTranscriptInCall: Boolean(draft.hideTranscriptInCall), hangupSound: draft.hangupSound || 'wood', interceptNotifications: draft.interceptNotifications !== false, live2d: live2dDraft }, '通话设置已保存') }, saving ? '保存中…' : '保存通话设置'))
         );
@@ -1816,7 +1830,7 @@ window.__ModuleLoader__.load({
           !memLoaded ? h('div', { className: 'wvc-section' }, h('div', { className: 'wvc-loading' }, Spinner(), '正在读取记忆文件…')) : h('section', { className: 'wvc-section' },
             h('div', { className: 'wvc-section-head' }, h('div', null, h('h3', { className: 'wvc-section-title' }, '编辑记忆'), h('p', { className: 'wvc-hint' }, '自动记忆区 ' + memAutoCount + ' 条。如果文件在你编辑时被自动更新或被别处修改，保存会提示冲突并载入最新内容。')), (boot.memory && boot.memory.undoAvailable) ? h('button', { type: 'button', className: 'wvc-btn wvc-btn--small wvc-btn--ghost', onClick: undoMemory, disabled: memSaving }, '撤销最近自动更新') : null),
             h('textarea', { className: 'wvc-textarea wvc-textarea--memory', 'aria-label': '记忆文件内容', value: memContent, onChange: event => setMemContent(event.target.value), spellCheck: false }),
-            h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: saveMemory, disabled: memSaving || memLoading }, memSaving ? '保存中…' : '保存记忆'), h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: () => loadMemory(memPath), disabled: memLoading || memSaving }, '重新载入'))
+            h('div', { className: 'wvc-inline-actions' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: saveMemory, disabled: memSaving || memLoading }, memSaving ? '保存中…' : '保存记忆'), h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: () => loadMemory(memPath), disabled: memLoading || memSaving }, '重新载入'), h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: openResetMemory, disabled: memLoading || memSaving || resettingMemory }, '恢复默认'))
           )
         );
       }
@@ -1940,7 +1954,7 @@ window.__ModuleLoader__.load({
         );
       }
       function renderAboutTab() {
-        const linkButton = (href, label, options = {}) => h('a', { className: 'wvc-link-btn', href, target: '_blank', rel: 'noreferrer', ...(options || {}) }, options.icon || null, label);
+        const linkButton = (href, label, options = {}) => h('a', { className: 'wvc-btn', href, target: '_blank', rel: 'noreferrer', ...(options || {}) }, options.icon || null, label);
         return h(React.Fragment, null,
           h('section', { className: 'wvc-section wvc-about-section' },
             h('h3', { className: 'wvc-about-heading' }, '插件作者'),
@@ -1948,12 +1962,12 @@ window.__ModuleLoader__.load({
               linkButton('https://github.com/Depthinker925/whale-voice-call', '点 Star 支持作者', { icon: h(GitHubMark, { size: 16 }) }),
               linkButton('https://space.bilibili.com/3546624609486931', 'B站主页')
             ),
-            h('p', { className: 'wvc-about-thanks' }, '感谢下载与使用 :D  ——Depthinker')
+            h('p', { className: 'wvc-about-thanks' }, '感谢下载 :D    ——Depthinker  2026-12-29')
           ),
           h('section', { className: 'wvc-section wvc-about-section' },
             h('h3', { className: 'wvc-about-heading' }, 'Live2D模型作者'),
             h('div', { className: 'wvc-about-links' }, linkButton('https://space.bilibili.com/13737731', '神宫凉子')),
-            h('p', { className: 'wvc-about-credit' }, 'Live2D 建模：霓虹猫_NeonNeko · 模型发布：神宫凉子免费配布模型。模型文件不随插件分发。')
+            h('p', { className: 'wvc-about-credit' }, 'Live2D 建模：霓虹猫_NeonNeko · 模型发布：神宫凉子免费配布模型。模型经作者许可随插件开源仓库附带。')
           ),
           h('section', { className: 'wvc-section wvc-about-section' },
             h('h3', { className: 'wvc-about-heading' }, 'AI娘形象来源'),
@@ -1989,6 +2003,20 @@ window.__ModuleLoader__.load({
         );
         return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
       }
+      function renderResetMemoryDialog() {
+        if (!resetMemoryOpen) return null;
+        const dialog = h('div', { className: 'wvc-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget && !resettingMemory) closeResetMemory(); } },
+          h('div', { className: 'wvc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '确认恢复默认记忆' },
+            h('div', { className: 'wvc-modal-head' }, h('h3', { className: 'wvc-modal-title' }, '恢复默认记忆？'), h('p', { className: 'wvc-modal-hint' }, '恢复前请确认')),
+            h('div', { className: 'wvc-modal-body' }, h('p', { className: 'wvc-modal-confirm' }, '会将当前记忆文件恢复为初始模板，手写记忆与自动记忆都会被清空，且无法撤销。')),
+            h('div', { className: 'wvc-modal-foot' },
+              h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: closeResetMemory, disabled: resettingMemory }, '取消'),
+              h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: confirmResetMemory, disabled: resettingMemory }, resettingMemory ? '正在恢复…' : '确认恢复')
+            )
+          )
+        );
+        return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
+      }
       function renderDeleteDialog() {
         if (!deleteTarget) return null;
         const dialog = h('div', { className: 'wvc-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget && !deleting) setDeleteTarget(''); } },
@@ -2006,7 +2034,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'wvc-settings' },
         h('style', null, CSS),
         h('div', { className: 'wvc-toolbar' },
-          h('div', null, h('div', { className: 'wvc-title-row' }, h('h2', { className: 'wvc-title' }, '鲸语来电'), h(VersionStatus, { compact: true })), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
+          h('div', { className: 'wvc-title-block' }, h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-title-subrow' }, h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。'), h(VersionStatus, { compact: true }))),
           h('div', { className: 'wvc-toolbar-right' }, h('div', { className: 'wvc-status-row' },
             speechReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 就绪') : (speechBusyNow ? h('span', { className: 'wvc-badge wvc-badge--busy', role: 'status' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 准备中…') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: startDeploy, disabled: deploying, 'aria-controls': 'wvc-deploy-panel', title: '点击部署本地 SenseVoice 模型' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 未就绪 | 点击部署')),
             ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因')
@@ -2019,7 +2047,8 @@ window.__ModuleLoader__.load({
         saveError ? h('div', { className: 'wvc-banner-error', role: 'alert' }, saveError) : null,
         tab === 'call' ? renderCallTab() : tab === 'memory' ? renderMemoryTab() : tab === 'persona' ? renderPersonaTab() : tab === 'about' ? renderAboutTab() : renderCardsTab(),
         renderNewSessionDialog(),
-        renderDeleteDialog()
+        renderDeleteDialog(),
+        renderResetMemoryDialog()
       );
     }
 

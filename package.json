@@ -21,7 +21,8 @@
     "cordis.patch.yml",
     "artifacts",
     "vendor",
-    "assets"
+    "assets",
+    "docs"
   ],
   "engines": {
     "dsh": "^0.4.0-alpha.1",

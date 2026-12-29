@@ -3,7 +3,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileExists } from './files.js';
-import { expandHome } from './settings.js';
 
 export const LIVE2D_MODEL_FILE = '大肥鱼.model3.json';
 const LIVE2D_PREVIEW_FILE = '大肥鱼.png';
@@ -24,11 +23,6 @@ export const LIVE2D_MOTIONS = Object.freeze([
   ['GrassOpen', ['狗尾草切换出来.motion3.json']], ['GrassClose', ['狗尾草切回默认手.motion3.json']],
   ['Special', ['脱捕.motion3.json']],
 ]);
-
-export function normalizeLive2DModelDir(input) {
-  const raw = String(input ?? '').trim(); if (!raw) return '';
-  return path.resolve(expandHome(raw));
-}
 
 /** True only when target is inside root (case-insensitive on Windows). */
 export function isPathInside(root, target) {
@@ -77,11 +71,11 @@ export class Live2DHostService {
     this.coreJob = null; this.textureJobs = new Map(); this.metaKey = ''; this.meta = null;
   }
 
-  configuredModelDir() { return normalizeLive2DModelDir(this.getSettings()?.live2d?.modelDir); }
+  /** The companion model ships inside the plugin; no user-configured directory is read. */
+  bundledModelDir() { return path.join(this.pluginRoot, 'assets', 'live2d', 'dafeiyu'); }
 
   async resolveModel() {
-    const dir = this.configuredModelDir();
-    if (!dir) throw new Error('还没有配置 Live2D 模型目录');
+    const dir = this.bundledModelDir();
     const model3Path = path.join(dir, LIVE2D_MODEL_FILE);
     if (!(await fileExists(model3Path))) throw new Error('模型目录里没有找到 ' + LIVE2D_MODEL_FILE);
     const modelStat = await fs.stat(model3Path);
@@ -184,7 +178,7 @@ export class Live2DHostService {
     try {
       const model = await this.resolveModel();
       return { available: true, modelDir: model.dir, fingerprint: model.fingerprint, textures: model.textures.length, coreCached: await fileExists(this.coreFile), caps: [...LIVE2D_TEXTURE_CAPS] };
-    } catch (error) { return { available: false, modelDir: this.configuredModelDir(), error: error && error.message || String(error), coreCached: await fileExists(this.coreFile).catch(() => false), caps: [...LIVE2D_TEXTURE_CAPS] }; }
+      } catch (error) { return { available: false, modelDir: this.bundledModelDir(), error: error && error.message || String(error), coreCached: await fileExists(this.coreFile).catch(() => false), caps: [...LIVE2D_TEXTURE_CAPS] }; }
   }
 
   async handleGet(rel, url, res) {

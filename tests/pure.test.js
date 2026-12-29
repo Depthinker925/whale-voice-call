@@ -8,7 +8,7 @@ import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAut
 import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
 import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from '../src/stage.js';
-import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS } from '../src/live2d.js';
+import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS, Live2DHostService } from '../src/live2d.js';
 
 test('languages cover auto plus ten DeepSeek TTS languages', () => {
   assert.equal(LANGUAGES.length, 11);
@@ -55,7 +55,7 @@ test('settings validate and preserve partial updates', () => {
   assert.equal(base.language, 'auto');
   assert.equal(base.voice, 'stella');
   assert.equal(base.nickname, ''); assert.equal(base.hideTranscriptInCall, false); assert.equal(base.hangupSound, 'wood');
-  assert.deepEqual(base.live2d, { enabled: true, mobileEnabled: false, modelDir: '' });
+  assert.deepEqual(base.live2d, { enabled: true, mobileEnabled: false });
   assert.deepEqual(base.cards, { enabled: true, style: 'corporate' });
   assert.equal(base.persona.colloquial, true);
   assert.equal(base.interceptNotifications, true);
@@ -69,7 +69,7 @@ test('settings validate and preserve partial updates', () => {
   assert.equal(next.callMode, 'tap');
   const extras = mergeSettings(next, { nickname: ' 阿澄 ', hideTranscriptInCall: true, hangupSound: 'glass', live2d: { enabled: false, mobileEnabled: true, modelDir: ' C:\\model ' } }, dir);
   assert.equal(extras.nickname, '阿澄'); assert.equal(extras.hideTranscriptInCall, true); assert.equal(extras.hangupSound, 'glass');
-  assert.deepEqual(extras.live2d, { enabled: false, mobileEnabled: true, modelDir: 'C:\\model' });
+  assert.deepEqual(extras.live2d, { enabled: false, mobileEnabled: true }, 'modelDir is no longer a setting');
   assert.throws(() => mergeSettings(base, { language: 'fr' }, dir), SettingsError);
   assert.throws(() => mergeSettings(base, { voice: 'bad' }, dir), SettingsError);
   assert.throws(() => mergeSettings(base, { hangupSound: 'siren' }, dir), SettingsError);
@@ -228,6 +228,10 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
   assert.match(identity, /one to three sentences/);
   assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
+  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/);
+  assert.match(identity, /“不是……而是……”/);
+  assert.match(identity, /Great question/);
+  assert.match(identity, /one to three sentences in text or voice/);
   assert.match(identity, /never claim you used a tool/i);
   assert.ok(!/Honesty and safety always come first/i.test(identity), 'the plugin no longer repeats a safety-first priority');
   assert.ok(!identity.includes('这 8 条是插件改动需求'), 'old technical-request example removed');
@@ -237,6 +241,8 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('ONLY internet search'));
   const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
   assert.match(plain, /is OFF/); assert.ok(!plain.includes('one to three sentences')); assert.ok(plain.includes('灯塔'));
+  assert.match(plain, /NATURAL VOICE — DE-AI STYLE/);
+  assert.match(plain, /without forcing short replies/);
   assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
   const memory = buildMemoryPrompt({ memoryText: '用户喜欢雨声。' });
   assert.ok(memory.includes('用户喜欢雨声'));
@@ -347,4 +353,23 @@ test('deployed hangup sound assets exist and are PCM WAV files', () => {
     assert.equal(bytes.toString('ascii', 0, 4), 'RIFF'); assert.equal(bytes.toString('ascii', 8, 12), 'WAVE');
     assert.ok(bytes.length > 200000);
   }
+});
+
+
+test('bundled Live2D model is complete and loads from assets/live2d/dafeiyu', async () => {
+  const root = path.resolve('assets', 'live2d', 'dafeiyu');
+  const raw = JSON.parse(fs.readFileSync(path.join(root, '大肥鱼.model3.json'), 'utf8'));
+  const refs = raw.FileReferences;
+  for (const rel of [refs.Moc, ...refs.Textures, refs.Physics, refs.DisplayInfo, '大肥鱼.png', 'Animation/IDLE.motion3.json']) {
+    assert.ok(fs.existsSync(path.join(root, rel)), 'missing bundled Live2D file: ' + rel);
+  }
+  assert.equal(LIVE2D_EXPRESSIONS.every(([, file]) => fs.existsSync(path.join(root, 'Exp3', file))), true);
+  const service = new Live2DHostService({ dataDir: path.join(root, '.cache-not-used'), pluginRoot: process.cwd() });
+  const model = await service.resolveModel();
+  assert.equal(model.dir, path.resolve(root));
+  assert.equal(model.textures.length, 5);
+  const assets = await service.stageAssets(model);
+  assert.equal(Object.keys(assets.expressions).length, LIVE2D_EXPRESSIONS.length);
+  assert.ok(assets.expressions.blush && assets.expressions.loading);
+  assert.ok(assets.motions.Ambient && assets.motions.Ambient.includes('IDLE.motion3.json'));
 });

@@ -46,11 +46,13 @@
 - Live2D Cubism Core 受 Live2D 株式会社自己的许可协议约束，**不属于**本插件的 MIT 许可范围。使用者应自行从 Live2D 官方渠道获取 Core，并自行确认、遵守其适用条款；本插件仅调用页面已加载的 `window.Live2DCubismCore`。
 - CDN 内容可能更新，上述哈希只代表探测当时的文件；本仓库不保存该文件，也不在构建时下载它。
 
-## 4. Live2D 模型「大肥鱼」（不随插件分发）
+## 4. Live2D 模型「大肥鱼」（经作者许可随仓库附带）
 
-- 本插件包与本仓库**不包含**任何 Live2D 模型文件（包括但不限于 `.moc3`、模型配置 `.model3.json`、纹理图集、`.motion3.json`、`.exp3.json`、`.physics3.json`、`.pose3.json` 等），`vendor/live2d-vendor.js` 中也没有任何模型数据。
-- 模型署名：**原画及拆分：神宫凉子；Live2D 建模：霓虹猫_NeonNeko**。
-- 模型「大肥鱼」的相关权利归原作者/权利人所有。使用者应自行从作者公开渠道取得模型文件，并遵守作者的使用条款；**不得再分发完整模型文件**，不得将模型文件提交到本仓库或随本插件包发布。插件只在运行时从用户本地或用户自行提供的路径/URL 加载模型。
+- **模型位置**：`assets/live2d/dafeiyu/`，随本仓库与本插件包附带；仅保留插件运行所需文件（`.model3.json`、`.moc3`、物理与显示配置、5 张纹理、表情、动作与静态预览图）。
+- **许可更新**：模型原作者的使用须知禁止擅自重新分发完整模型文件。2026-12-29，模型作者**神宫凉子**通过 B 站私信确认，允许在 `whale-voice-call` 开源仓库中附带该模型；作者同时说明，大肥鱼模型上架于 **B 站工房橱窗**，并非 B 站会员购。此前“模型不随插件分发”的说明由本轮起更新为本节。
+- **模型署名**：模型名称 DeepSeek-chan（大肥鱼）；**原画及拆分：神宫凉子；Live2D 建模：霓虹猫_NeonNeko；模型来源：神宫凉子免费配布模型**。
+- 模型及其原画、建模等权利仍归原作者/权利人所有，不因本仓库附带而改变。不得二次销售、冒充原作者或虚假标注来源；商业代言、企业宣传或作为付费商品一部分等用途仍应事先联系作者确认。
+- Live2D Cubism Core 仍不随仓库分发，插件运行时只从 Live2D 官方站点获取并缓存到最后一次下载位置；见第 3 节。
 
 ## 5. 构建与校验方式
 
@@ -158,3 +160,12 @@ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## 7. 去 AI 味技能来源（MIT）
+
+`src/voice-style.js` 把以下两个技能包提炼为适合日常聊天与电话短回复的风格约束，随系统提示生效：
+
+- **Humanizer-zh**，2026-09-23 修订，Copyright (c) 2026 歸藏，MIT License。
+- **Humanizer 5.0.2**，Copyright (c) 2025 Siqi Chen，MIT License。
+
+两篇完整原文与各自的许可副本保存在仓库的 `docs/humanizer/`；两者均使用上文第 6 节列出的 MIT License 条款。运行时不发送完整原文，只使用 `src/voice-style.js` 中的精简规则。

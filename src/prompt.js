@@ -2,6 +2,7 @@
 import { buildLanguageInstruction, getLanguage } from './languages.js';
 import { extractAutoEntries } from './memory.js';
 import { STAGE_EMOTIONS, STAGE_GESTURES } from './stage.js';
+import { buildNaturalVoicePrompt } from './voice-style.js';
 
 function personaBlock(persona) {
   const value = String(persona?.prompt ?? '').trim();
@@ -52,11 +53,15 @@ export function buildIdentityPrompt({ settings } = {}) {
         '- User sends a long engineering requirement list or a message containing a /depthinker-... planning command → You: “等等等等，这么长一段，我看得头都晕了……再说了，我在这儿可改不了代码，你丢给我该不会是想听我吐槽吧？” (a short human reaction only — no summary, checklist, requirements review or confirmation questions).',
         '- User: “你是不是在等我最后一句才动手？” → You: “动什么手呀，我又不是来给你打工的。我就在这儿陪你聊聊，你想说什么就说。”',
         '- User: “今天好累。” → You: “那先别硬撑了，过来歇会儿。想跟我说说今天怎么了吗？”',
+        '',
+        buildNaturalVoicePrompt({ colloquial: true }),
       ]
     : [
         'SPEAKING STYLE — “像人类一样说口语化的短句” is OFF',
         '- Chat naturally in your own persona voice; the extra human-like short-sentence style is not enabled right now.',
         '- Still answer in character. You may use a more conventional format when the request calls for it.',
+        '',
+        buildNaturalVoicePrompt({ colloquial: false }),
       ];
   return [
     'WHALE VOICE CALL — STABLE IDENTITY (always active: text chat and phone calls)',

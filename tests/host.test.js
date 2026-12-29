@@ -7,7 +7,7 @@ import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection, pars
 import { DEFAULT_PERSONA_PROMPT } from '../src/default-persona.js';
 import { checkCallTool, isAllowedSearchProgram } from '../src/tool-policy.js';
 import { pcm16ToWav, decodeBase64Pcm } from '../src/audio.js';
-import { AUTO_START } from '../src/memory.js';
+import { AUTO_START, defaultMemoryTemplate } from '../src/memory.js';
 
 async function makeDir() { return fs.mkdtemp(path.join(os.tmpdir(), 'wvc-host-')); }
 
@@ -63,6 +63,10 @@ test('host memory read/save/conflict/undo keeps handwritten text', async () => {
     const file = host.state.settings.memoryPath; const now = await fs.readFile(file, 'utf8'); assert.ok(now.includes('手写：喜欢傍晚。')); assert.ok(now.includes('用户喜欢傍晚散步'));
     const undone = await host.memoryUndo(); assert.equal(undone.content, custom);
     await assert.rejects(() => host.memoryUndo(), error => error instanceof AppError && error.code === 'NO_UNDO');
+    const reset = await host.memoryReset({ path: file });
+    assert.equal(reset.content, defaultMemoryTemplate()); assert.equal(reset.autoEntries, 0); assert.equal(reset.undoAvailable, false);
+    assert.equal(await fs.readFile(file, 'utf8'), defaultMemoryTemplate());
+    assert.equal(host.state.settings.memoryPath, file);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
@@ -619,5 +623,20 @@ test('update check and DSH update apply are wired through pluginManager', async 
     const local = await host.dispatch('update.check', {});
     assert.equal(local.updatable, false); assert.match(local.reason, /本地|插件市场|非/);
     await assert.rejects(() => host.dispatch('update.apply', {}), error => error.code === 'NOT_UPDATABLE');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+
+test('bundled Live2D model resolves without user configuration', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const status = await host.live2d.status();
+    assert.equal(status.available, true, status.error || 'bundled model should load');
+    assert.equal(status.modelDir, path.resolve('assets', 'live2d', 'dafeiyu'));
+    assert.equal(status.textures, 5);
+    const stage = await host.live2d.stageAssets();
+    assert.ok(stage.expressions.blush && stage.expressions.squeeze_eyes);
+    assert.ok(stage.motions.Ambient && stage.motions.Ambient.length === 1);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });

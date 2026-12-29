@@ -14,7 +14,7 @@ export const PERSONA_FIELDS = [
 ];
 export const DEFAULT_PERSONA = Object.freeze({ prompt: DEFAULT_PERSONA_PROMPT, colloquial: true });
 export const HANGUP_SOUND_IDS = Object.freeze(['wood', 'glass']);
-export const DEFAULT_LIVE2D = Object.freeze({ enabled: true, mobileEnabled: false, modelDir: '' });
+export const DEFAULT_LIVE2D = Object.freeze({ enabled: true, mobileEnabled: false });
 
 export function defaultMemoryPath(dataDir) { return path.join(dataDir, 'memory.md'); }
 
@@ -80,7 +80,6 @@ export function mergeSettings(current, patch, dataDir) {
     live2d: {
       enabled: typeof oldLive2d.enabled === 'boolean' ? oldLive2d.enabled : DEFAULT_LIVE2D.enabled,
       mobileEnabled: typeof oldLive2d.mobileEnabled === 'boolean' ? oldLive2d.mobileEnabled : DEFAULT_LIVE2D.mobileEnabled,
-      modelDir: typeof oldLive2d.modelDir === 'string' ? oldLive2d.modelDir : DEFAULT_LIVE2D.modelDir,
     },
   };
   const next = { ...base };
@@ -126,7 +125,6 @@ export function mergeSettings(current, patch, dataDir) {
     const live2d = { ...base.live2d };
     if ('enabled' in patch.live2d) live2d.enabled = bool(patch.live2d.enabled, 'Live2D 角色开关');
     if ('mobileEnabled' in patch.live2d) live2d.mobileEnabled = bool(patch.live2d.mobileEnabled, '手机 Live2D 开关');
-    if ('modelDir' in patch.live2d) live2d.modelDir = text(patch.live2d.modelDir ?? '', 'Live2D 模型目录', 500).trim();
     next.live2d = live2d;
   }
   // Always normalize a persisted/previous path, so a moved DSH_HOME still gets a usable default.

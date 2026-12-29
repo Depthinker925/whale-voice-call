@@ -10,10 +10,10 @@ import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAut
 import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, DEFAULT_CARD_STYLE, normalizeCardStyle, sampleCardData } from './cards.js';
 import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, SILENCE_KINDS } from './prompt.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from './stage.js';
-import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, fileExists, sha256, newId, SerialQueue } from './files.js';
+import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
-import { Live2DHostService, normalizeLive2DModelDir, LIVE2D_MODEL_FILE } from './live2d.js';
+import { Live2DHostService } from './live2d.js';
 
 export const API_PREFIX = '/whale-voice-call/api';
 const MAX_HTTP_BODY = 16 * 1024 * 1024;
@@ -200,7 +200,6 @@ export class VoiceCallHost {
     if (changed) await this.persistState();
     await this.refreshMemoryCache({ createDefault: true });
     this.installModeRuntime();
-    await this.adoptLive2DModelDir().catch(error => this.warn('Live2D model auto-detect failed', error.message));
     if (!this.options.disableScheduler) {
       this.scheduleNextCardTimer();
       setImmediate(() => { this.generateDueCards(Date.now(), 'startup').catch(error => this.warn('startup card catch-up failed', error.message)); });
@@ -252,34 +251,7 @@ export class VoiceCallHost {
     try { return typeof this.ctx.get === 'function' ? this.ctx.get('workspaceRegistry') : this.ctx.workspaceRegistry; }
     catch { return undefined; }
   }
-  /** If no model directory is configured yet, look for the bundled companion model in DSH workspaces. */
-  async adoptLive2DModelDir() {
-    const configured = normalizeLive2DModelDir(this.state.settings.live2d.modelDir);
-    if (configured) return configured;
-    const candidates = new Set();
-    try { candidates.add(process.cwd()); } catch {}
-    try {
-      const registry = this.workspaceService();
-      if (registry && typeof registry.list === 'function') {
-        for (const workspace of registry.list()) {
-          try { const dir = registry.environments && typeof registry.environments.mainDirectory === 'function' ? registry.environments.mainDirectory(workspace.defaultEnvironmentId) : ''; if (dir) candidates.add(dir); } catch {}
-        }
-      }
-    } catch {}
-    for (const base of candidates) {
-      for (const modelDir of [base, path.join(base, 'DeepSeek免费公皮', 'DeepSeek'), path.join(base, 'DeepSeek'), path.join(base, '大肥鱼')]) {
-        try {
-          if (!(await fileExists(path.join(modelDir, LIVE2D_MODEL_FILE)))) continue;
-          this.state.settings = mergeSettings(this.state.settings, { live2d: { ...this.state.settings.live2d, modelDir } }, this.dataDir);
-          await this.persistState();
-          return modelDir;
-        } catch {}
-      }
-    }
-    return '';
-  }
   async live2dStatus() {
-    await this.adoptLive2DModelDir().catch(() => '');
     return this.live2d.status();
   }
   isModeAgent(agent) {
@@ -1251,7 +1223,6 @@ export class VoiceCallHost {
     this.state.settings = next;
     if (next.memoryPath !== old.memoryPath) await this.refreshMemoryCache({ createDefault: true });
     await this.persistState();
-    if (Object.prototype.hasOwnProperty.call(patch, 'live2d') && !String(next.live2d.modelDir || '').trim()) await this.adoptLive2DModelDir().catch(() => '');
     if (this.activeCall && next.allowSearch !== old.allowSearch) { try { const agent = await this.ensureAgent(this.activeCall); this.disposeCallScope(this.activeCall); await this.applyCallScope(this.activeCall, agent); } catch (error) { this.warn('settings change could not reapply active call scope', error.message); } }
     if (next.cards.style !== previousCardStyle) await this.refreshCardStyles(next.cards.style);
     if (!this.options.disableScheduler) this.scheduleNextCardTimer();
@@ -1358,6 +1329,19 @@ export class VoiceCallHost {
     this.state.memoryUndo = null; this.memoryCache = { path: undo.path, content: undo.before, exists: true }; await this.persistState();
     return { path: undo.path, content: undo.before, baseHash: sha256(undo.before), autoEntries: extractAutoEntries(undo.before).length };
   }
+  /** Restore the selected memory file to the initial template; used by the confirmed "恢复默认" action. */
+  async memoryReset(payload = {}) {
+    await this.ready;
+    let file; try { file = resolveMemoryPath(payload.path ?? this.state.settings.memoryPath, this.dataDir); } catch (error) { throw new AppError('BAD_MEMORY_PATH', error.message); }
+    const content = defaultMemoryTemplate();
+    await this.memoryFileQueue.run(async () => { await ensureDir(path.dirname(file)); await writeTextAtomic(file, content); });
+    let changed = false;
+    if (this.state.memoryUndo && this.state.memoryUndo.path === file) { this.state.memoryUndo = null; changed = true; }
+    if (file !== this.state.settings.memoryPath) { this.state.settings = mergeSettings(this.state.settings, { memoryPath: file }, this.dataDir); changed = true; }
+    if (changed) await this.persistState();
+    this.memoryCache = { path: file, content, exists: true };
+    return { path: file, content, baseHash: sha256(content), autoEntries: 0, undoAvailable: false };
+  }
   async cardsGenerate(payload = {}) { await this.ready; const date = payload.date && /^\d{4}-\d{2}-\d{2}$/.test(payload.date) ? payload.date : dateKeyOf(Date.now()); if (this.state.deletedCards && this.state.deletedCards[date]) { delete this.state.deletedCards[date]; await this.persistState(); } return this.generateCardForDate(date, Date.now(), 'manual'); }
   async cardsList() { await this.ready; return this.listCards(); }
   async cardFile(payload = {}) { await this.ready; const date = String(payload.date || ''); if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new AppError('BAD_DATE', '卡片日期格式不正确'); const card = this.state.cards[date]; if (!card) throw new AppError('CARD_NOT_FOUND', '还没有这一天的卡片'); const format = payload.format === 'svg' ? 'svg' : 'png'; if (format === 'png' && !card.hasPng) throw new AppError('CARD_NOT_FOUND', '这一天的 PNG 尚未生成'); const file = format === 'svg' ? card.svgPath : card.pngPath; try { return { bytes: await fs.readFile(file), contentType: format === 'svg' ? 'image/svg+xml; charset=utf-8' : 'image/png', filename: 'whale-voice-call-' + date + '.' + format }; } catch { throw new AppError('CARD_NOT_FOUND', '卡片文件不存在了'); } }
@@ -1378,6 +1362,7 @@ export class VoiceCallHost {
       case 'memory.read': return this.memoryRead(payload);
       case 'memory.save': return this.memorySave(payload);
       case 'memory.undo': return this.memoryUndo(payload);
+      case 'memory.reset': return this.memoryReset(payload);
       case 'call.start': return this.startCall(payload);
       case 'call.transcribe': return this.transcribe(payload);
       case 'call.turn': return this.callTurn(payload);
