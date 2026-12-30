@@ -105,11 +105,21 @@ window.__ModuleLoader__.load({
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
     }
-    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 2.25 });
-    /** Slow asymptotic creep used only while waiting, so the bar never looks frozen when generation stalls. */
+    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 2.25, linearSeconds: 1 });
+    const PROGRESS_CREEP_RATE = PROGRESS_CREEP.cap / PROGRESS_CREEP.tauSeconds;
+    const PROGRESS_CREEP_EDGE = PROGRESS_CREEP_RATE * PROGRESS_CREEP.linearSeconds;
+    const PROGRESS_CREEP_TAIL_TAU = (PROGRESS_CREEP.cap - PROGRESS_CREEP_EDGE) / PROGRESS_CREEP_RATE;
+    /** First second is a uniform-speed ramp; afterwards it eases asymptotically to the cap. */
     function progressCreepRatio(elapsedSeconds) {
       const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
-      return PROGRESS_CREEP.cap * (1 - Math.exp(-elapsed / PROGRESS_CREEP.tauSeconds));
+      if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE * elapsed;
+      return PROGRESS_CREEP.cap - (PROGRESS_CREEP.cap - PROGRESS_CREEP_EDGE) * Math.exp(-(elapsed - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
+    }
+    /** Instantaneous progress speed (per second); constant for 0..1s so the opening motion never accelerates from a crawl. */
+    function progressCreepSpeed(elapsedSeconds) {
+      const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
+      if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE;
+      return PROGRESS_CREEP_RATE * Math.exp(-(elapsed - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
     }
 
     const HANGUP_SOUND_OPTIONS = [
@@ -1118,15 +1128,16 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           if (activeNow) waitElapsed += dt;
           if (atlas) {
             clearTimeout(fallbackFinishTimer); fallbackFinishTimer = 0;
-            const maxIndex = atlas.total - 1; let targetFrame; let desiredSpeed;
+            const maxIndex = atlas.total - 1; let targetFrame; let desiredSpeed; let feedCreep = false;
             if (activeNow) {
               const live = Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes));
               const liveFrame = clamp((live - 0.04) / 0.92, 0, 1) * maxIndex;
               // Even when generation stalls, let the bar keep creeping slowly toward the finish cap so waiting never looks frozen.
               const creepFrame = progressCreepRatio(waitElapsed) * maxIndex;
               targetFrame = Math.min(maxIndex, Math.max(liveFrame, creepFrame)); finishStarted = false;
+              feedCreep = creepFrame >= liveFrame - 0.0001;
               const gap = Math.max(0, targetFrame - displayFrame);
-              desiredSpeed = gap > 0.001 ? Math.min(180, gap * 14) : 0;
+              desiredSpeed = feedCreep ? progressCreepSpeed(waitElapsed) * maxIndex : (gap > 0.001 ? Math.min(180, gap * 14) : 0);
             } else {
               targetFrame = maxIndex;
               if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.min(360, Math.max(120, remaining / 0.45)) : 120; }
@@ -1134,12 +1145,12 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
               desiredSpeed = gap > 0.001 ? Math.min(finishSpeed, Math.max(18, gap * 14)) : 0;
             }
             const tau = activeNow ? 0.10 : 0.12;
-            velocity += (desiredSpeed - velocity) * (1 - Math.exp(-dt / tau));
+            if (feedCreep) velocity = desiredSpeed; else velocity += (desiredSpeed - velocity) * (1 - Math.exp(-dt / tau));
             if (velocity < 0.02 && desiredSpeed === 0) velocity = 0;
             const gapNow = Math.max(0, targetFrame - displayFrame);
             const maxStep = Math.min(1, Math.max(0, velocity * dt), gapNow);
             displayFrame = advanceProgressFrame(displayFrame, targetFrame, maxStep);
-            if (targetFrame - displayFrame <= 0.0001) { displayFrame = targetFrame; velocity = 0; }
+            if (targetFrame - displayFrame <= 0.0001) { displayFrame = targetFrame; if (!feedCreep) velocity = 0; }
             paintAtlas(displayFrame);
             if (!activeNow && displayFrame >= maxIndex - 0.0001) { finish(); return; }
           } else {
@@ -2451,6 +2462,6 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, advanceProgressFrame, progressCreepRatio, PROGRESS_CREEP, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, advanceProgressFrame, progressCreepRatio, progressCreepSpeed, PROGRESS_CREEP, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

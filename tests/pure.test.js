@@ -383,6 +383,7 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
   assert.ok(source.includes("phoneAccessReady ? h('button'") && source.includes("'手机访问'"), 'settings shows the phone access indicator beside synthesis status');
   assert.ok(source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'green phone access badge exposes the local HTTPS call portal');
+  assert.ok(source.includes('progressCreepSpeed(waitElapsed) * maxIndex') && source.includes('if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE * elapsed'), 'opening creep uses a feed-forward uniform-speed ramp');
   assert.ok(source.includes('@keyframes wvc-call-pop-user') && source.includes('@keyframes wvc-call-pop-assistant'), 'both user and assistant captions have dedicated pop keyframes');
   assert.ok(source.includes('@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter,.wvc-call-bubble--user.wvc-call-bubble--enter{animation:none}'), 'reduced-motion suppresses both user and assistant bubble animations');
   assert.ok(source.includes('.wvc-call-bubble--enter{animation:wvc-call-pop-assistant') && source.includes('.wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-pop-user'), 'AI captions use the pop-in animation by default');

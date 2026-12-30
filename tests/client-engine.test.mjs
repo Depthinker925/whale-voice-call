@@ -368,11 +368,16 @@ test('waiting progress creeps slowly when generation stalls without reaching the
   const { mod } = makeHarness(); const creep = mod.__test.progressCreepRatio;
   assert.equal(typeof creep, 'function');
   assert.equal(creep(0), 0);
-  assert.ok(creep(1) > 0.25 && creep(1) < 0.32, 'visibly advances within the first second at 4x initial speed');
+  assert.ok(creep(1) > 0.33 && creep(1) < 0.36, 'reaches the uniform-speed ramp end after one second');
+  const speed = mod.__test.progressCreepSpeed;
+  assert.ok(Math.abs(speed(0.5) - speed(1)) < 1e-9, 'speed is uniform across 0.5s..1s');
+  assert.ok(speed(0.1) > 0 && Math.abs(speed(0.1) - speed(0.9)) < 1e-9, 'starts at full uniform speed without ramp-up');
+  assert.ok(speed(1.1) < speed(1), 'eases only after the first second');
   assert.ok(creep(3) > creep(1) && creep(6) > creep(3), 'keeps moving while waiting');
   assert.ok(creep(60) > 0.77 && creep(60) <= mod.__test.PROGRESS_CREEP.cap);
   assert.ok(mod.__test.PROGRESS_CREEP.cap < 0.85, 'leaves room for the finish animation');
   assert.equal(mod.__test.PROGRESS_CREEP.tauSeconds, 2.25, 'creep speed is 2x the previous 4.5s time constant');
+  assert.equal(mod.__test.PROGRESS_CREEP.linearSeconds, 1, 'opening second is a constant-speed phase');
 });
 
 test('waiting progress appears 500ms after sending and clears when audio is ready', async () => {
