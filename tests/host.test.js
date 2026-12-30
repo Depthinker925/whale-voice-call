@@ -7,7 +7,7 @@ import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection, pars
 import { DEFAULT_PERSONA_PROMPT } from '../src/default-persona.js';
 import { checkCallTool, isAllowedSearchProgram } from '../src/tool-policy.js';
 import { pcm16ToWav, decodeBase64Pcm } from '../src/audio.js';
-import { AUTO_START, defaultMemoryTemplate } from '../src/memory.js';
+import { AUTO_START, defaultMemoryTemplate, mergeAutoEntries, mergeCoreUpdates, extractMemoryTiers } from '../src/memory.js';
 
 async function makeDir() { return fs.mkdtemp(path.join(os.tmpdir(), 'wvc-host-')); }
 
@@ -60,7 +60,7 @@ test('host memory read/save/conflict/undo keeps handwritten text', async () => {
     host.ctx.llm = { stream: async function* () { yield { type: 'text-delta', text: '{"updates":["用户喜欢傍晚散步"]}' }; yield { type: 'finish', reason: { kind: 'stop' } }; } };
     const update = await host.updateMemoryFromTurn(call, '我傍晚喜欢散步', '我会记得的。');
     assert.deepEqual(update.added, ['用户喜欢傍晚散步']);
-    const file = host.state.settings.memoryPath; const now = await fs.readFile(file, 'utf8'); assert.ok(now.includes('手写：喜欢傍晚。')); assert.ok(now.includes('用户喜欢傍晚散步'));
+    const file = host.state.settings.memoryPath; const now = await fs.readFile(file, 'utf8'); assert.ok(now.includes('手写：喜欢傍晚。')); assert.match(now, /- \[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\] 用户喜欢傍晚散步/);
     const undone = await host.memoryUndo(); assert.equal(undone.content, custom);
     await assert.rejects(() => host.memoryUndo(), error => error instanceof AppError && error.code === 'NO_UNDO');
     const reset = await host.memoryReset({ path: file });
@@ -352,7 +352,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.ok(full.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
     assert.match(full, /PRIORITY ORDER/);
     assert.match(full, /像人类一样说口语化的短句/);
-    assert.match(full, /one to three sentences/);
+    assert.match(full, /one or two short sentences/);
     assert.match(full, /THIS IS A COMPANION CHAT, NOT A TASK-EXECUTION SESSION/);
     assert.match(full, /depthinker-deliberation/);
     assert.ok(!/You are an AI agent powered by DeepSeek Harness/.test(full), 'generic agent identity is not part of the companion prompt');
@@ -373,7 +373,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
     await host.saveSettings({ persona: { colloquial: false } });
     assert.match(sections['whale-voice-call:companion'].text(), /is OFF/);
-    assert.ok(!sections['whale-voice-call:companion'].text().includes('one to three sentences'));
+    assert.ok(!sections['whale-voice-call:companion'].text().includes('short replies of one or two sentences'));
     assert.equal(host.state.settings.persona.prompt, '编号 07 的鲸鱼娘', 'toggling keeps the custom persona');
     await host.saveSettings({ persona: { colloquial: true } });
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
@@ -644,20 +644,22 @@ test('bundled Live2D model resolves without user configuration', async () => {
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('call LLM requests keep system/developer instructions and latest 50 conversational messages', async () => {
+test('call LLM requests dedupe superseded prompts and batch-trim only past 200 messages', async () => {
   const dir = await makeDir(); const captured = []; let nextCalls = 0;
   const ctx = {
     on: () => () => {},
     llm: { stream: async function* (options) { captured.push(options); yield { type: 'text-delta', text: 'ok' }; yield { type: 'finish', reason: { kind: 'stop' } }; } },
   };
   const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  const notice = 'From this point onward, the following complete system prompt replaces all earlier system-prompt sections.';
   try {
     await host.ready; host.activeCall = { id: 'call-1', sessionId: 's1', status: 'active' };
     const messages = [
-      { role: 'system', content: [{ type: 'text', text: 'ORIGINAL SYSTEM ONE' }] },
+      { role: 'system', content: [{ type: 'text', text: notice + ' OLD SYSTEM' }] },
       { role: 'user', content: [{ type: 'text', text: 'LIVE VOICE CALL — CALL RULES' }] },
-      { role: 'system', content: [{ type: 'text', text: 'ORIGINAL SYSTEM TWO' }] },
+      { role: 'system', content: [{ type: 'text', text: notice + ' NEW SYSTEM' }] },
       { role: 'developer', content: [{ type: 'text', text: 'DEVELOPER INSTRUCTIONS' }] },
+      { role: 'system', content: [{ type: 'text', text: 'OTHER SYSTEM NOTE' }] },
     ];
     for (let i = 1; i <= 70; i++) messages.push({ role: i % 2 ? 'user' : 'assistant', content: [{ type: 'text', text: 'm' + i }] });
     const options = { sessionId: 's1', system: 'ORIGINAL SYSTEM PROMPT', maxTokens: 4321, messages };
@@ -665,16 +667,80 @@ test('call LLM requests keep system/developer instructions and latest 50 convers
     assert.equal(nextCalls, 0); assert.equal(captured.length, 1);
     assert.equal(host.activeCall.generation.llmChars, 2, 'actual streamed LLM characters are counted');
     const slim = captured[0]; assert.equal(slim.system, 'ORIGINAL SYSTEM PROMPT'); assert.equal(slim.maxTokens, 4321);
-    assert.deepEqual(slim.messages.filter(item => item.role === 'system').map(item => item.content[0].text), ['ORIGINAL SYSTEM ONE', 'ORIGINAL SYSTEM TWO']);
+    const systems = slim.messages.filter(item => item.role === 'system').map(item => item.content[0].text);
+    assert.deepEqual(systems, [notice + ' NEW SYSTEM', 'OTHER SYSTEM NOTE'], 'only the latest complete replacement prompt survives');
     assert.ok(slim.messages.some(item => item.role === 'developer' && item.content[0].text === 'DEVELOPER INSTRUCTIONS'), 'developer instructions are preserved');
-    const nonSystem = slim.messages.filter(item => item.role !== 'system' && item.role !== 'developer'); assert.equal(nonSystem.length, 50);
-    assert.match(nonSystem[0].content[0].text, /LIVE VOICE CALL/);
-    assert.equal(nonSystem[nonSystem.length - 1].content[0].text, 'm70');
-    assert.ok(nonSystem.some(item => item.content[0].text === 'm22'), 'the most recent 49 turns are kept');
-    assert.ok(!nonSystem.some(item => ['m1', 'm6', 'm21'].includes(item.content[0].text)), 'oldest turns are trimmed');
-    assert.equal(host.handleCallLlmStream(slim, () => 'passthrough'), 'passthrough', 'the trimmed request is not trimmed again recursively');
+    const nonSystem = slim.messages.filter(item => item.role !== 'system' && item.role !== 'developer');
+    assert.equal(nonSystem.length, 71, 'short calls keep the call rule and complete conversation for stable prompt caching');
+    assert.match(nonSystem[0].content[0].text, /LIVE VOICE CALL/); assert.equal(nonSystem[nonSystem.length - 1].content[0].text, 'm70');
+    assert.equal(host.handleCallLlmStream(slim, () => 'passthrough'), 'passthrough', 'the slim request is not trimmed again recursively');
     assert.equal(host.handleCallLlmStream({ sessionId: 'other-session', messages }, () => 'passthrough'), 'passthrough');
     assert.equal(host.handleCallLlmStream({ sessionId: 's1', messages: [{ role: 'user', content: '普通对话' }] }, () => 'passthrough'), 'passthrough');
+    // Past the hard limit, trim once to 140 messages and keep the live call rule.
+    const longMessages = [
+      { role: 'system', content: [{ type: 'text', text: notice + ' LONG SYSTEM' }] },
+      { role: 'user', content: [{ type: 'text', text: 'LIVE VOICE CALL — CALL RULES' }] },
+    ];
+    for (let i = 1; i <= 230; i++) longMessages.push({ role: i % 2 ? 'user' : 'assistant', content: [{ type: 'text', text: 'x' + i }] });
+    captured.length = 0;
+    for await (const chunk of host.handleCallLlmStream({ sessionId: 's1', messages: longMessages }, () => 'passthrough')) { /* drain */ }
+    const trimmed = captured[0].messages; const kept = trimmed.filter(item => item.role !== 'system' && item.role !== 'developer');
+    assert.equal(kept.length, 140, 'a long call is batch-trimmed once instead of sliding every turn');
+    assert.match(kept[0].content[0].text, /LIVE VOICE CALL/);
+    assert.equal(kept[1].content[0].text, 'x92'); assert.equal(kept[kept.length - 1].content[0].text, 'x230');
+    assert.ok(!kept.some(item => item.content[0].text === 'x1'));
+  } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('call system prompt stays frozen while memory updates, then returns to live memory', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const agent = { id: 'agent-1', status: 'idle', model: { current: () => ({ provider: 'p', model: 'm' }) } };
+    const initial = host.buildCompanionPrompt(agent);
+    host.activeCall = { id: 'c1', sessionId: 'agent-1', status: 'active', frozenPrompt: initial };
+    assert.equal(host.companionPromptFor(agent), initial);
+    const live = initial + '\n用户刚记住的新事实';
+    host.memoryCache = { path: host.state.settings.memoryPath, content: live, exists: true };
+    assert.equal(host.companionPromptFor(agent), initial, 'memory changes do not alter the in-call system prompt');
+    host.activeCall = null;
+    assert.notEqual(host.companionPromptFor(agent), initial, 'after the call the next prompt sees the updated memory');
+    assert.ok(host.companionPromptFor(agent).includes('用户刚记住的新事实'));
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('memory consolidation archives raw details, writes day/month summaries and updates core memory', async () => {
+  const dir = await makeDir(); let dailyCalls = 0, monthlyCalls = 0;
+  const ctx = {
+    agentDefaultModel: { currentSelection: () => ({ provider: 'p', model: 'm' }) },
+    llm: { stream: async function* (options) {
+      const prompt = options.messages[0].content[0].text; let reply;
+      if (prompt.includes('one closed day')) { dailyCalls++; reply = JSON.stringify({ summary: dailyCalls === 1 ? '她今天想起了青苹果。' : '她今天早早睡下了。', core: dailyCalls === 1 ? { add: ['用户喜欢安宁的早晨'], replace: [{ from: '用户住在杭州', to: '用户搬到了苏州' }], remove: [] } : { add: [], replace: [], remove: [] } }); }
+      else if (prompt.includes('one closed month')) { monthlyCalls++; reply = JSON.stringify({ summary: '这个月她认识了新朋友。' }); }
+      else reply = '{}';
+      yield { type: 'text-delta', text: reply }; yield { type: 'finish', reason: { kind: 'stop' } };
+    } },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const file = host.state.settings.memoryPath;
+    let text = mergeAutoEntries(defaultMemoryTemplate(), ['用户喜欢青苹果', '用户住在杭州'], '2026-12-30 10:15:30').content;
+    text = mergeCoreUpdates(text, { add: ['用户住在杭州'], replace: [], remove: [] }, '2026-12-30').content;
+    text = mergeAutoEntries(text, ['用户今天早睡'], '2026-12-31 22:10:05').content;
+    await fs.writeFile(file, text, 'utf8'); await host.refreshMemoryCache();
+    const result = await host.consolidateMemory(Date.parse('2027-01-01T00:30:00+08:00'));
+    assert.equal(result.daily, 2); assert.equal(result.monthly, 1);
+    const after = await fs.readFile(file, 'utf8');
+    const tiers = extractMemoryTiers(after);
+    assert.equal(tiers.details.length, 0); assert.equal(tiers.daily.length, 0);
+    assert.ok(tiers.monthly.some(entry => entry.stamp === '2026-12' && entry.text.includes('认识了新朋友')));
+    assert.ok(tiers.core.some(entry => entry.text === '用户搬到了苏州')); assert.ok(tiers.core.some(entry => entry.text === '用户喜欢安宁的早晨'));
+    assert.ok(after.includes('手写记忆'));
+    assert.ok(!after.includes('[2026-12-30 10:15:30]'), 'closed-day details are removed from prompt memory');
+    const archive = await fs.readFile(path.join(path.dirname(file), 'memory-archive', '2026-12-30.md'), 'utf8');
+    assert.ok(archive.includes('用户喜欢青苹果') && archive.includes('[2026-12-30 10:15:30]'));
+    assert.equal(dailyCalls, 2); assert.equal(monthlyCalls, 1);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

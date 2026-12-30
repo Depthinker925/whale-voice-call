@@ -10,9 +10,9 @@ import tls from 'node:tls';
 import net from 'node:net';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
-import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries } from './memory.js';
+import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, normalizeMemoryLayout, extractMemoryTiers, detailsForDate, dailySummariesForMonth, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression } from './memory.js';
 import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, normalizeCardStyle, sampleCardData } from './cards.js';
-import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, SILENCE_KINDS } from './prompt.js';
+import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, buildDailyMemoryCompressionPrompt, buildMonthlyMemoryCompressionPrompt, SILENCE_KINDS } from './prompt.js';
 import { parseStageMarker, inferStage, parseSilenceDecision } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
@@ -77,6 +77,11 @@ function messageText(message) {
   return content.filter(block => block && block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('').trim();
 }
 function stampOf(ms) { return dateKeyOf(ms) + ' ' + timeOf(ms); }
+function memoryStampOf(ms = Date.now()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
+  const get = type => (parts.find(part => part.type === type) || {}).value || '';
+  return get('year') + '-' + get('month') + '-' + get('day') + ' ' + get('hour') + ':' + get('minute') + ':' + get('second');
+}
 function friendlyTurnError(kind) {
   if (kind === 'aborted' || kind === 'interrupted') return '回答被中断了，请再说一次。';
   if (kind === 'blocked') return '这一轮被当前会话设置挡住了，换一种说法再试试。';
@@ -165,6 +170,8 @@ export class VoiceCallHost {
     this.memoryQueue = new SerialQueue();
     this.cardQueue = new SerialQueue();
     this.cardTimer = null;
+    this.memoryConsolidationTimer = null;
+    this.consolidatingMemory = null;
     this.postCallFollowup = null;
     this.closed = false;
     this.disposedCleanup = null;
@@ -214,16 +221,19 @@ export class VoiceCallHost {
     }
     if (changed) await this.persistState();
     await this.refreshMemoryCache({ createDefault: true });
+    await this.migrateMemoryLayout();
     this.installModeRuntime();
     if (this.options.enablePhoneHttps) this.phoneHttpsPromise = this.startPhoneHttpsPortal().catch(error => { this.warn('phone HTTPS portal unavailable', error.message); return ''; });
     if (!this.options.disableScheduler) {
       this.scheduleNextCardTimer();
+      this.scheduleNextMemoryTimer();
       setImmediate(() => { this.generateDueCards(Date.now(), 'startup').catch(error => this.warn('startup card catch-up failed', error.message)); });
+      setImmediate(() => { this.consolidateMemory(Date.now(), { reason: 'startup' }).catch(error => this.warn('startup memory consolidation failed', error.message)); });
     }
   }
 
   dispose() {
-    this.closed = true; this.clearCardTimer();
+    this.closed = true; this.clearCardTimer(); this.clearMemoryConsolidationTimer();
     if (this.phoneHttpsServer) { try { this.phoneHttpsServer.close(); } catch {} this.phoneHttpsServer = null; }
     this.cancelPostCallFollowup('dispose');
     this.disposeModeRuntime();
@@ -309,12 +319,19 @@ export class VoiceCallHost {
     try { model = (agent.model && typeof agent.model.current === 'function' && agent.model.current() || {}).model || ''; } catch {}
     return buildTextModePrompt({ settings: this.state.settings, now: Date.now(), modelLabel: model });
   }
-  /** One complete system-prompt section for this preset: it replaces DSH's generic agent/tool scaffolding. */
-  companionPromptFor(agent) {
+  /** Build the companion system prompt. Kept separate so a call can freeze one snapshot. */
+  buildCompanionPrompt(agent) {
     const parts = [this.identityPromptFor(agent), '', this.memoryPromptFor(agent)];
     const mode = this.modePromptFor(agent);
     if (mode) parts.push('', mode);
     return parts.join('\n');
+  }
+  /** One complete system-prompt section for this preset: it replaces DSH's generic agent/tool scaffolding. */
+  companionPromptFor(agent) {
+    const call = this.activeCall;
+    // Memory updates during a call must not make DSH append another full ~3k-token system prompt every few turns.
+    if (call && call.sessionId === agent.id && typeof call.frozenPrompt === 'string') return call.frozenPrompt;
+    return this.buildCompanionPrompt(agent);
   }
   /** Whale Voice Call mode always runs with thinking disabled. */
   forceModeReasoning(agent) {
@@ -407,7 +424,10 @@ export class VoiceCallHost {
     } catch {}
     return '';
   }
-  /** Trim the provider request to the latest 50 non-system messages while leaving the original system prompt and session log untouched. */
+  /**
+   * Keep call requests cache-friendly: drop superseded complete system prompts, keep the latest call rules,
+   * and only batch-trim when the conversation grows past the hard limit. The session log stays untouched.
+   */
   handleCallLlmStream(options, next) {
     const call = this.activeCall;
     if (!call || !options || options.sessionId !== call.sessionId || !Array.isArray(options.messages)) return next();
@@ -419,20 +439,41 @@ export class VoiceCallHost {
       if (item && item.role === 'user' && this.messageTextForFastPath(item).includes('LIVE VOICE CALL')) { ruleIndex = i; break; }
     }
     if (ruleIndex < 0) return next();
-    // Keep every system/developer instruction (same as the 11:00 version) and trim only the conversational tail.
+    // A complete replacement prompt supersedes earlier complete system prompts. Keeping all of them used to send
+    // dozens of copies (~3k tokens each) after every memory update. Preserve developer instructions and other system notes.
+    let lastCompleteSystem = -1;
+    for (let i = 0; i < messages.length; i++) {
+      const item = messages[i];
+      if (item && item.role === 'system' && this.messageTextForFastPath(item).includes('complete system prompt replaces all earlier system-prompt sections')) lastCompleteSystem = i;
+    }
     const nonSystem = [];
     for (let i = 0; i < messages.length; i++) {
       const item = messages[i];
       if (item && item.role !== 'system' && item.role !== 'developer') nonSystem.push(i);
     }
-    let keep = nonSystem.slice(-50);
-    if (!keep.includes(ruleIndex)) keep = [ruleIndex, ...nonSystem.slice(-49)];
+    // Sliding to the latest 50 messages on every turn changed the prompt prefix after 25 turns and made
+    // DeepSeek cache hits collapse. Keep the full call (30 minutes is ~170 messages) and batch-trim rarely.
+    const CALL_CONTEXT_HARD_LIMIT = 200;
+    const CALL_CONTEXT_KEEP = 140;
+    let keep = nonSystem;
+    if (nonSystem.length > CALL_CONTEXT_HARD_LIMIT) {
+      keep = nonSystem.slice(-CALL_CONTEXT_KEEP);
+      if (!keep.includes(ruleIndex)) keep = [ruleIndex, ...nonSystem.slice(-(CALL_CONTEXT_KEEP - 1))];
+    }
     const selected = new Set(keep);
     const slimMessages = [];
     for (let i = 0; i < messages.length; i++) {
       const item = messages[i];
       if (!item) continue;
-      if (item.role === 'system' || item.role === 'developer' || selected.has(i)) slimMessages.push(item);
+      if (item.role === 'system') {
+        if (lastCompleteSystem >= 0 && i !== lastCompleteSystem) {
+          const text = this.messageTextForFastPath(item);
+          if (text.includes('From this point onward') && (text.includes('system prompt') || text.includes('system-prompt'))) continue;
+        }
+        slimMessages.push(item);
+        continue;
+      }
+      if (item.role === 'developer' || selected.has(i)) slimMessages.push(item);
     }
     const slim = Object.assign({}, options, { messages: slimMessages });
     if (!this._callContextRequests) this._callContextRequests = new WeakSet();
@@ -777,6 +818,133 @@ export class VoiceCallHost {
     catch (error) { if (error && error.code === 'ENOENT') return ''; throw error; }
   }
 
+  async migrateMemoryLayout() {
+    const file = this.state.settings.memoryPath;
+    if (!file) return { migrated: false };
+    try {
+      return await this.memoryFileQueue.run(async () => {
+        let current = '';
+        try { current = await this.readMemoryForUpdate(file); } catch { return { migrated: false }; }
+        if (!current) return { migrated: false };
+        const normalized = normalizeMemoryLayout(current);
+        if (!normalized.changed) return { migrated: false };
+        try { await fs.copyFile(file, file + '.before-memory-v2.bak'); } catch {}
+        await ensureDir(path.dirname(file)); await writeTextAtomic(file, normalized.content);
+        if (this.state.settings.memoryPath === file) this.memoryCache = { path: file, content: normalized.content, exists: true };
+        return { migrated: true };
+      });
+    } catch (error) { this.warn('memory layout migration failed', error.message); return { migrated: false }; }
+  }
+
+  memoryConsolidationModel(explicit) {
+    const direct = modelFromProjection(explicit);
+    if (direct) return direct;
+    try {
+      const selection = this.ctx.agentDefaultModel && typeof this.ctx.agentDefaultModel.currentSelection === 'function' ? this.ctx.agentDefaultModel.currentSelection() : null;
+      if (selection && typeof selection.provider === 'string' && typeof selection.model === 'string') return selection;
+    } catch {}
+    try {
+      const calls = Object.values(this.state.calls || {}).filter(call => call && call.model && call.model.provider && call.model.model).sort((a, b) => (Number(b.startedAt) || 0) - (Number(a.startedAt) || 0));
+      if (calls.length) return calls[0].model;
+    } catch {}
+    return null;
+  }
+
+  async archiveMemoryDetails(file, date, details) {
+    if (!Array.isArray(details) || !details.length) return '';
+    const dir = path.join(path.dirname(file), 'memory-archive');
+    const target = path.join(dir, date + '.md');
+    await ensureDir(dir);
+    let existing = '';
+    try { existing = await fs.readFile(target, 'utf8'); } catch {}
+    const known = new Set(existing.split(/\r?\n/).map(line => line.trim()).filter(Boolean));
+    const fresh = details.map(entry => '- [' + entry.stamp + '] ' + entry.text).filter(line => !known.has(line));
+    if (!fresh.length) return target;
+    const header = '# 记忆原始明细 · ' + date + '\n\n> 自动归档的当日明细，不进入模型上下文。\n\n';
+    const prefix = existing ? (existing.endsWith('\n') ? existing : existing + '\n') : header;
+    await writeTextAtomic(target, prefix + fresh.join('\n') + '\n');
+    return target;
+  }
+
+  clearMemoryConsolidationTimer() { if (this.memoryConsolidationTimer) { try { clearTimeout(this.memoryConsolidationTimer); } catch {} this.memoryConsolidationTimer = null; } }
+  scheduleNextMemoryTimer(now = Date.now()) {
+    this.clearMemoryConsolidationTimer();
+    if (this.closed || this.options.disableScheduler) return;
+    // Memory dates use Asia/Shanghai (UTC+8, no DST), matching dateKeyOf/timeOf used by cards and memories.
+    const shifted = now + 8 * 3600 * 1000;
+    const nextMidnight = Math.floor(shifted / 86400000 + 1) * 86400000 - 8 * 3600 * 1000 + 5000;
+    const delay = Math.max(1000, Math.min(nextMidnight - now, 2147483647));
+    this.memoryConsolidationTimer = setTimeout(() => { this.memoryConsolidationTimer = null; this.onMemoryTimer().catch(error => this.warn('memory consolidation timer failed', error.message)); }, delay);
+    if (this.memoryConsolidationTimer && typeof this.memoryConsolidationTimer.unref === 'function') this.memoryConsolidationTimer.unref();
+  }
+  async onMemoryTimer() {
+    try { await this.consolidateMemory(Date.now(), { reason: 'clock' }); } finally { this.scheduleNextMemoryTimer(); }
+  }
+
+  /**
+   * Close finished days and months: archive raw details, write one-sentence summaries and update core memory.
+   * Runs at local midnight, on startup catch-up, and safely retries if the host was offline or the model call failed.
+   */
+  async consolidateMemory(now = Date.now(), options = {}) {
+    await this.ready;
+    if (this.consolidatingMemory) return this.consolidatingMemory;
+    const job = (async () => {
+      const result = { daily: 0, monthly: 0, skipped: '' };
+      const model = this.memoryConsolidationModel(options.model);
+      if (!model) { result.skipped = 'no-model'; return result; }
+      await this.memoryFileQueue.run(async () => {
+        const file = this.state.settings.memoryPath;
+        let raw; try { raw = await this.readMemoryForUpdate(file); } catch (error) { result.skipped = 'read:' + (error && error.message || error); return; }
+        if (!raw) return;
+        let layout = normalizeMemoryLayout(raw);
+        if (layout.changed) { try { await fs.copyFile(file, file + '.before-memory-v2.bak'); } catch {} await ensureDir(path.dirname(file)); await writeTextAtomic(file, layout.content); }
+        let content = layout.content;
+        if (this.state.settings.memoryPath === file) this.memoryCache = { path: file, content, exists: true };
+        const today = dateKeyOf(now); const currentMonth = today.slice(0, 7);
+        for (let guard = 0; guard < 16; guard++) {
+          const tiers = extractMemoryTiers(content);
+          const dueDetail = tiers.details.find(entry => entry.date && entry.date < today);
+          if (dueDetail) {
+            const date = dueDetail.date;
+            const details = detailsForDate(content, date);
+            await this.archiveMemoryDetails(file, date, details);
+            const prompt = buildDailyMemoryCompressionPrompt({ date, details: details.map(entry => '[' + entry.stamp + '] ' + entry.text), existingCore: tiers.core.map(entry => entry.text) });
+            let reply = '';
+            try { reply = await this.generateText(model, prompt, { maxTokens: 700, temperature: 0.15 }); }
+            catch (error) { result.skipped = 'daily:' + (error && error.message || error); break; }
+            const parsed = parseDailyCompression(reply);
+            if (!parsed) { result.skipped = 'daily:invalid-json'; break; }
+            const applied = applyDailyCompression(content, date, parsed.summary, parsed.core);
+            content = applied.content; result.daily++;
+            await writeTextAtomic(file, content);
+            if (this.state.settings.memoryPath === file) this.memoryCache = { path: file, content, exists: true };
+            continue;
+          }
+          const dueMonth = tiers.daily.find(entry => entry.date && entry.date.slice(0, 7) < currentMonth);
+          if (dueMonth) {
+            const month = dueMonth.date.slice(0, 7);
+            const summaries = dailySummariesForMonth(content, month);
+            const prompt = buildMonthlyMemoryCompressionPrompt({ month, dailySummaries: summaries.map(entry => '[' + entry.stamp + '] ' + entry.text) });
+            let reply = '';
+            try { reply = await this.generateText(model, prompt, { maxTokens: 300, temperature: 0.15 }); }
+            catch (error) { result.skipped = 'monthly:' + (error && error.message || error); break; }
+            const summary = parseMonthlyCompression(reply);
+            if (!summary) { result.skipped = 'monthly:invalid-json'; break; }
+            const applied = applyMonthlyCompression(content, month, summary);
+            content = applied.content; result.monthly++;
+            await writeTextAtomic(file, content);
+            if (this.state.settings.memoryPath === file) this.memoryCache = { path: file, content, exists: true };
+            continue;
+          }
+          break;
+        }
+      });
+      return result;
+    })();
+    this.consolidatingMemory = job;
+    try { return await job; } finally { if (this.consolidatingMemory === job) this.consolidatingMemory = null; }
+  }
+
   clearCardTimer() { if (this.cardTimer) { clearTimeout(this.cardTimer); this.cardTimer = null; } }
   scheduleNextCardTimer(now = Date.now()) {
     this.clearCardTimer();
@@ -1115,7 +1283,7 @@ export class VoiceCallHost {
   async updateMemoryFromTurn(call, userText, assistantText) {
     const update = { id: newId('mem'), at: Date.now(), added: [], checked: true, error: '' };
     try {
-      await this.refreshMemoryCache(); const file = this.state.settings.memoryPath; const existing = this.memoryCache.content; const stamp = stampOf(update.at);
+      await this.refreshMemoryCache(); const file = this.state.settings.memoryPath; const existing = this.memoryCache.content; const stamp = memoryStampOf(update.at);
       const prompt = buildMemoryUpdatePrompt({ userText, assistantText, existingMemory: existing, stamp });
       const raw = await this.generateText(call.model, prompt, { maxTokens: 500, temperature: 0.1 });
       const updates = parseMemoryUpdates(raw);
@@ -1160,7 +1328,11 @@ export class VoiceCallHost {
     const now = Date.now();
     const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null, generation: { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0, updatedAt: now } };
     this.activeCall = call;
-    try { await this.refreshMemoryCache(); await this.applyCallScope(call, agent); } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
+    try {
+      await this.refreshMemoryCache(); await this.applyCallScope(call, agent);
+      // Freeze the prompt for this call so background memory updates do not churn the system prompt mid-call.
+      call.frozenPrompt = this.buildCompanionPrompt(agent);
+    } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
     this.notifyCallEvent(agent, buildCallStartedNotice({ at: now }), 'Whale Voice Call connected', { event: 'call-connected' });
     this.syncCallState(call); await this.persistState();
     return { attached: false, call: this.publicCall(call) };

@@ -106,21 +106,31 @@ window.__ModuleLoader__.load({
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
     }
-    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 2.25, linearSeconds: 1 });
-    const PROGRESS_CREEP_RATE = PROGRESS_CREEP.cap / PROGRESS_CREEP.tauSeconds;
+    // Keep the original uniform first second and the original exponential ease. Its tail used to decay below
+    // one visible frame per second after ~8s and then freeze at 0.78; a slow linear floor now keeps the bar
+    // visibly alive through long waits without jumping to the finish before audio is ready.
+    const PROGRESS_CREEP = Object.freeze({ cap: 0.98, initialCap: 0.78, tauSeconds: 2.25, linearSeconds: 1, floorSpeed: 0.005 });
+    const PROGRESS_CREEP_RATE = PROGRESS_CREEP.initialCap / PROGRESS_CREEP.tauSeconds;
     const PROGRESS_CREEP_EDGE = PROGRESS_CREEP_RATE * PROGRESS_CREEP.linearSeconds;
-    const PROGRESS_CREEP_TAIL_TAU = (PROGRESS_CREEP.cap - PROGRESS_CREEP_EDGE) / PROGRESS_CREEP_RATE;
+    const PROGRESS_CREEP_TAIL_TAU = (PROGRESS_CREEP.initialCap - PROGRESS_CREEP_EDGE) / PROGRESS_CREEP_RATE;
+    const PROGRESS_CREEP_FLOOR_AT = PROGRESS_CREEP.linearSeconds + PROGRESS_CREEP_TAIL_TAU * Math.log(PROGRESS_CREEP_RATE / PROGRESS_CREEP.floorSpeed);
+    const PROGRESS_CREEP_FLOOR_RATIO = PROGRESS_CREEP.initialCap - (PROGRESS_CREEP.initialCap - PROGRESS_CREEP_EDGE) * Math.exp(-(PROGRESS_CREEP_FLOOR_AT - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
+    const PROGRESS_CREEP_CAP_AT = PROGRESS_CREEP_FLOOR_AT + (PROGRESS_CREEP.cap - PROGRESS_CREEP_FLOOR_RATIO) / PROGRESS_CREEP.floorSpeed;
     /** First second is a uniform-speed ramp; afterwards it eases asymptotically to the cap. */
     function progressCreepRatio(elapsedSeconds) {
       const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
       if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE * elapsed;
-      return PROGRESS_CREEP.cap - (PROGRESS_CREEP.cap - PROGRESS_CREEP_EDGE) * Math.exp(-(elapsed - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
+      if (elapsed <= PROGRESS_CREEP_FLOOR_AT) return PROGRESS_CREEP.initialCap - (PROGRESS_CREEP.initialCap - PROGRESS_CREEP_EDGE) * Math.exp(-(elapsed - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
+      if (elapsed >= PROGRESS_CREEP_CAP_AT) return PROGRESS_CREEP.cap;
+      return Math.min(PROGRESS_CREEP.cap, PROGRESS_CREEP_FLOOR_RATIO + (elapsed - PROGRESS_CREEP_FLOOR_AT) * PROGRESS_CREEP.floorSpeed);
     }
     /** Instantaneous progress speed (per second); constant for 0..1s so the opening motion never accelerates from a crawl. */
     function progressCreepSpeed(elapsedSeconds) {
       const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
       if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE;
-      return PROGRESS_CREEP_RATE * Math.exp(-(elapsed - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
+      if (elapsed <= PROGRESS_CREEP_FLOOR_AT) return PROGRESS_CREEP_RATE * Math.exp(-(elapsed - PROGRESS_CREEP.linearSeconds) / PROGRESS_CREEP_TAIL_TAU);
+      if (elapsed >= PROGRESS_CREEP_CAP_AT) return 0;
+      return PROGRESS_CREEP.floorSpeed;
     }
 
     const HANGUP_SOUND_OPTIONS = [
@@ -415,14 +425,23 @@ window.__ModuleLoader__.load({
       }
       async afterCallConnected() {
         if (!this.call || this.ended) return;
-        if (this.lanFallback) { this.phase = 'idle'; this.status = '当前是局域网 HTTP 页面：点“说话”会调用手机录音器，录好后自动发送。'; this.emit(); return; }
+        if (this.lanFallback) { this.phase = 'idle'; this.status = '当前是 HTTP 页面：请使用 HTTPS 安全入口直接开麦，或选择系统录音文件。'; this.emit(); return; }
         if (this.preferredMode === 'auto') await this.startAuto(); else { this.phase = 'idle'; this.status = '点一下说话'; this.emit(); }
       }
       chime() { const ctx = this.playCtx; if (!ctx) return; try { const now = ctx.currentTime + 0.03; const notes = [[660, 0, 0.11], [880, 0.14, 0.15]]; for (const note of notes) { const osc = ctx.createOscillator(), gain = ctx.createGain(); osc.type = 'sine'; osc.frequency.value = note[0]; gain.gain.setValueAtTime(0.0001, now + note[1]); gain.gain.exponentialRampToValueAtTime(0.035, now + note[1] + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, now + note[1] + note[2]); osc.connect(gain); gain.connect(ctx.destination); osc.start(now + note[1]); osc.stop(now + note[1] + note[2] + 0.03); } } catch {} }
       async ensureMic() {
-        if (this.lanFallback) { const message = '当前局域网 HTTP 页面不能直接开麦，请点“说话”打开手机录音器。'; this.error = message; throw new Error(message); }
-        if (this.micStream) return;
-        try { this.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
+        if (this.lanFallback) { const message = '当前 HTTP 页面不能直接调用手机麦克风，请改用 HTTPS 安全入口。'; this.error = message; throw new Error(message); }
+        if (this.micStream) {
+          const tracks = typeof this.micStream.getAudioTracks === 'function' ? this.micStream.getAudioTracks() : (typeof this.micStream.getTracks === 'function' ? this.micStream.getTracks() : []);
+          const live = tracks.length > 0 && tracks.every(track => !track || track.readyState !== 'ended');
+          if (live && this.micCtx && this.micAnalyser) {
+            if (this.micCtx.state === 'suspended') { try { await this.micCtx.resume(); } catch {} }
+            return;
+          }
+          try { for (const track of tracks) if (track && typeof track.stop === 'function') track.stop(); } catch {}
+          this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.pcmTap = null; this.pcmSink = null;
+        }
+        try { this.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false }); }
         catch (error) { let message = '没有拿到麦克风权限，请在浏览器或系统设置里允许使用麦克风后重试。'; if (error && error.name === 'NotFoundError') message = '没有找到可用的麦克风。'; else if (error && error.name === 'NotReadableError') message = '麦克风正被其他程序占用，或者暂时无法读取。'; else if (error && error.name === 'SecurityError') message = '当前页面不允许使用麦克风。'; this.error = message; throw new Error(message); }
         const AC = window.AudioContext || window.webkitAudioContext; if (!AC) { const message = '当前浏览器不支持实时麦克风处理，请改用支持开麦的页面。'; this.error = message; throw new Error(message); }
         this.micCtx = new AC(); try { await this.micCtx.resume(); } catch {}
@@ -459,6 +478,7 @@ window.__ModuleLoader__.load({
       async startAuto() {
         if (this.processing || this.nudgeBusy || this.ended || !this.call || this.lanFallback || this.preferredMode !== 'auto' || this.muted) return;
         try { await this.ensureMic(); } catch (error) { this.phase = 'idle'; this.status = '检查麦克风权限后可以再试'; this.emit(); return; }
+        if (this.micCtx && this.micCtx.state === 'suspended') { try { await this.micCtx.resume(); } catch {} }
         if (this.processing || this.nudgeBusy || this.ended || !this.call || this.preferredMode !== 'auto' || this.muted) return;
         try { this.autoActive = false; if (this.vadTimer) { clearTimeout(this.vadTimer); this.vadTimer = null; } this.autoActive = true; this.startAutoSegment(); this.phase = 'listening'; this.status = '我在听…'; this.error = ''; this.emit(); this.scheduleVad(); }
         catch (error) { this.failMic(error); }
@@ -473,6 +493,7 @@ window.__ModuleLoader__.load({
       vadLoop() {
         this.vadTimer = null; if (!this.autoActive || !this.micAnalyser || this.processing || this.ended) return;
         try {
+          if (this.micCtx && this.micCtx.state === 'suspended') { try { this.micCtx.resume().catch(() => {}); } catch {} }
           const now = performance.now(); const samples = new Float32Array(this.micAnalyser.fftSize); this.micAnalyser.getFloatTimeDomainData(samples);
           let sum = 0; for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]; const rms = Math.sqrt(sum / samples.length);
           if (now < this.calibrateUntil) this.noiseFloor = Math.min(0.08, Math.max(0.003, this.noiseFloor * 0.8 + rms * 0.2));
@@ -628,8 +649,19 @@ window.__ModuleLoader__.load({
           this.stopReplyWaiting(); this.emit();
           const reveal = this.reveal;
           if (reveal) { reveal.cues.push({ start: 0, end: reveal.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); reveal.searchFrom = reveal.text.length; this.ensureRevealTimer(); }
-          const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
-          if (gen === this.playbackGen) this.finishReveal();
+          const promises = this.playbackPromises.slice();
+          if (promises.length > 0) {
+            // Some mobile browsers suspend the AudioContext or drop onended after long speech or an interruption.
+            // Never leave the turn stuck in "speaking": wait for onended, but force-stop shortly after the audio's
+            // natural duration so the next listening turn can begin.
+            let timer = 0;
+            const expectedMs = Math.max(500, Math.round((Number(info.duration) || 0) * 1000) + 1200);
+            const timeout = new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), expectedMs); });
+            const outcome = await Promise.race([Promise.all(promises).then(() => 'ended'), timeout]);
+            clearTimeout(timer);
+            if (outcome === 'timeout' && gen === this.playbackGen) { try { this.stopPlayback(); } catch {} }
+            if (gen === this.playbackGen || outcome === 'timeout') this.finishReveal();
+          } else if (gen === this.playbackGen) this.finishReveal();
         } catch (error) {
           if (!this.destroyed && gen === this.playbackGen) { this.stopReplyWaiting(); this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
         }
@@ -1045,6 +1077,18 @@ window.__ModuleLoader__.load({
       ".wvc-mode-btn:disabled{opacity:.4;cursor:default}",
       ".wvc-mode-btn svg{width:21px;height:21px;display:block}",
       ".wvc-call-controls .wvc-primary{width:82px;height:82px;box-shadow:0 14px 36px rgba(18,61,164,.35),inset 0 1px 0 rgba(255,255,255,.18)}",
+      ".wvc-call-controls .wvc-primary--ready{background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.32);color:#ffffff;box-shadow:0 14px 36px rgba(18,61,164,.35),0 0 0 1px rgba(255,255,255,.12),inset 0 1px 0 rgba(255,255,255,.22)}",
+      ".wvc-call-controls .wvc-primary--recording{background:linear-gradient(180deg,#ff6258,#df2f27);border-color:rgba(255,255,255,.32);color:#ffffff;box-shadow:0 0 0 0 rgba(255,69,58,.42),0 14px 36px rgba(236,55,48,.34);animation:wvc-record-pulse 1.35s ease-out infinite}",
+      ".wvc-call-controls .wvc-primary--recording:hover{background:linear-gradient(180deg,#ff7067,#e93a32)}",
+      ".wvc-call-controls .wvc-primary--listening{background:rgba(37,99,235,.5);border-color:rgba(147,197,253,.72);color:#eff7ff;box-shadow:0 0 0 0 rgba(96,165,250,.34),0 14px 36px rgba(29,78,216,.3);animation:wvc-listen-pulse 1.8s ease-out infinite}",
+      ".wvc-call-controls .wvc-primary--busy,.wvc-call-controls .wvc-primary--speaking{background:rgba(255,255,255,.045);border-color:rgba(255,255,255,.08);color:rgba(222,235,255,.4);box-shadow:none;opacity:1}",
+      ".wvc-call-controls .wvc-primary--busy:disabled,.wvc-call-controls .wvc-primary--speaking:disabled{opacity:1;cursor:default}",
+      ".wvc-call-controls .wvc-primary .wvc-spinner{width:28px;height:28px;border-width:2.5px}",
+      "@keyframes wvc-record-pulse{0%{box-shadow:0 0 0 0 rgba(255,69,58,.42),0 14px 36px rgba(236,55,48,.34)}100%{box-shadow:0 0 0 19px rgba(255,69,58,0),0 14px 36px rgba(236,55,48,.34)}}",
+      "@keyframes wvc-listen-pulse{0%{box-shadow:0 0 0 0 rgba(96,165,250,.34),0 14px 36px rgba(29,78,216,.3)}100%{box-shadow:0 0 0 17px rgba(96,165,250,0),0 14px 36px rgba(29,78,216,.3)}}",
+      ".wvc-control-label--recording{color:#ffb2ac;font-weight:650}",
+      ".wvc-control-label--listening{color:#a9ccff;font-weight:600}",
+      ".wvc-control-label--busy,.wvc-control-label--speaking{color:rgba(222,235,255,.42)}",
       ".wvc-call-controls .wvc-hang-btn{width:62px;height:62px}",
       ".wvc-call-controls .wvc-hang-btn svg{width:27px;height:27px}",
       ".wvc-error--inline{flex:0 0 auto;margin:0 2px 6px;padding:7px 10px;border-radius:10px;font-size:11px;line-height:1.5}",
@@ -1060,7 +1104,7 @@ window.__ModuleLoader__.load({
       ".wvc-portal--leaving{background:rgba(1,4,10,0);transition:background .5s ease}",
       "@media(max-width:620px){.wvc-call-surface{padding-left:16px;padding-right:16px}.wvc-call-captions{height:clamp(86px,20vh,146px)}.wvc-call-controls .wvc-primary{width:84px;height:84px}}",
       "@media(max-height:650px){.wvc-call-top .wvc-timer{font-size:22px}.wvc-call-captions{height:84px;margin-top:4px;margin-bottom:2px}.wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:8px}.wvc-call-controls .wvc-primary{width:74px;height:74px}}",
-      "@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter,.wvc-call-bubble--user.wvc-call-bubble--enter{animation:none}.wvc-connecting-ring::after{animation:none}.wvc-call-surface{transition:none}}"
+      "@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter,.wvc-call-bubble--user.wvc-call-bubble--enter{animation:none}.wvc-connecting-ring::after{animation:none}.wvc-call-surface{transition:none}.wvc-primary--recording,.wvc-primary--listening{animation:none}}"
     ].join('\n');
 
     function iconBase(size, children, stroke) {
@@ -1071,6 +1115,7 @@ window.__ModuleLoader__.load({
     function PhoneIcon(size) { return iconBase(size, [h('path', { key: 'p', d: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.37 1.9.73 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.36 1.85.61 2.81.73A2 2 0 0 1 22 16.92z' })]); }
     function HangupIcon(size) { return iconBase(size, [h('path', { key: 'p', d: 'M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.37 1.9.73 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.36 1.85.61 2.81.73A2 2 0 0 1 22 16.92z', transform: 'rotate(135 12 12)' })]); }
     function MicIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z' }), h('path', { key: 'b', d: 'M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8' })]); }
+    function StopIcon(size) { return iconBase(size, [h('rect', { key: 'r', x: 6.5, y: 6.5, width: 11, height: 11, rx: 2.4, fill: 'currentColor' })], false); }
     function WaveIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4' })]); }
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
 function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
@@ -1608,7 +1653,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       const ui = useStore();
       const [boot, setBoot] = useState(null); const [snap, setSnap] = useState(EMPTY_SNAPSHOT); const [hasEngine, setHasEngine] = useState(false);
       const [loadError, setLoadError] = useState(''); const [dialogError, setDialogError] = useState(''); const [busyAction, setBusyAction] = useState(false);
-      const [nowTick, setNowTick] = useState(Date.now()); const [leaving, setLeaving] = useState(false);
+      const [nowTick, setNowTick] = useState(Date.now()); const [leaving, setLeaving] = useState(false); const [insecureRecorder, setInsecureRecorder] = useState(false);
       const engineRef = useRef(null); const fileInputRef = useRef(null); const overlayRef = useRef(null); const captionsRef = useRef(null); const bootRef = useRef(null);
       const autoStartedRef = useRef(false); const leavingRef = useRef(false); const closedRef = useRef(false); const pinnedRef = useRef(true); const closeTimerRef = useRef(null); const hangupAudioRef = useRef(null);
       bootRef.current = boot;
@@ -1617,7 +1662,10 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       const call = snapshot.call || (boot && boot.activeCall) || null;
       const ended = snapshot.phase === 'ended';
       const errorText = loadError || dialogError || (enginePresent && !call && snapshot.error) || '';
-      const connecting = !errorText && (!boot || !enginePresent || snapshot.phase === 'connecting');
+      const phoneHttpsUrl = boot && boot.phoneAccess && boot.phoneAccess.httpsUrl ? String(boot.phoneAccess.httpsUrl) : '';
+      const insecurePhone = typeof window !== 'undefined' && window.isSecureContext === false && phoneHttpsUrl !== '';
+      const secureGate = Boolean(boot && insecurePhone && !insecureRecorder);
+      const connecting = !secureGate && !errorText && (!boot || !enginePresent || snapshot.phase === 'connecting');
       const inlineError = dialogError || (call ? snapshot.error : '') || '';
       const connected = Boolean(enginePresent && call && !ended && !leaving && snapshot.phase !== 'connecting' && snapshot.phase !== 'ending');
       const activeCall = Boolean(enginePresent && call && !ended && !leaving);
@@ -1740,6 +1788,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       useEffect(() => () => { clearTimeout(closeTimerRef.current); try { if (hangupAudioRef.current) hangupAudioRef.current.pause(); } catch {}; destroyEngine(); }, []);
       useEffect(() => {
         if (!ui.open || !boot || autoStartedRef.current) return;
+        if (secureGate) return;
         autoStartedRef.current = true;
         if (boot.activeCall) {
           const engine = engineRef.current || makeEngine();
@@ -1748,6 +1797,12 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         }
         startCall();
       }, [ui.open, boot]);
+      useEffect(() => {
+        if (!ui.open || !boot || !insecureRecorder || autoStartedRef.current || leavingRef.current) return undefined;
+        autoStartedRef.current = true;
+        startCall();
+        return undefined;
+      }, [ui.open, boot, insecureRecorder]);
       useEffect(() => {
         if (!ui.open || !boot) return undefined;
         try {
@@ -1779,6 +1834,21 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         }
       }, [ui.open, hasEngine, snapshot.phase]);
 
+      function renderSecureEntry() {
+        const isHttps = typeof window !== 'undefined' && window.location && window.location.protocol === 'https:';
+        const text = isHttps
+          ? '当前 HTTPS 页面没有被浏览器识别为安全环境，可能是本地证书尚未受信任。请先在手机浏览器中信任/继续访问该证书后刷新页面；也可以改用 dsh-pocket 的 HTTPS 入口。'
+          : '当前是 HTTP 局域网页面，浏览器不允许网页直接调用手机麦克风。请打开插件的 HTTPS 安全入口；进入安全页面后可直接开麦，不会再打开摄像头，也不需要录视频。';
+        return h('div', { className: 'wvc-fail' },
+          h('div', { className: 'wvc-fail-title' }, '手机开麦需要安全页面'),
+          h('div', { className: 'wvc-fail-text' }, text + (phoneHttpsUrl ? '\n' + phoneHttpsUrl : '')),
+          h('div', { className: 'wvc-fail-actions' },
+            (!isHttps && phoneHttpsUrl) ? h('a', { className: 'wvc-btn wvc-btn--primary', href: phoneHttpsUrl, style: { color: '#0c1322', textDecoration: 'none' } }, '打开 HTTPS 安全入口') : null,
+            isHttps ? h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', style: { color: '#0c1322' }, onClick: () => { if (typeof window !== 'undefined' && window.location) window.location.reload(); } }, '刷新页面') : null,
+            h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: () => setInsecureRecorder(true), style: { color: '#f2f7ff', borderColor: 'rgba(255,255,255,.2)' } }, '继续用系统录音')
+          )
+        );
+      }
       function renderConnecting() {
         return h('div', { className: 'wvc-connecting-view' },
           h('div', { className: 'wvc-connecting-ring' }, Spinner()),
@@ -1811,13 +1881,35 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const phase = snapshot.phase;
         const speaking = phase === 'speaking';
         const busyPhase = ['transcribing', 'thinking', 'connecting', 'ending'].includes(phase);
+        const tapMode = !snapshot.lanFallback && snapshot.preferredMode === 'tap';
+        const listening = phase === 'listening'; const recording = phase === 'recording';
+        let primaryState = 'ready';
+        if (recording) primaryState = 'recording';
+        else if (speaking) primaryState = 'speaking';
+        else if (busyPhase) primaryState = 'busy';
+        else if (listening) primaryState = 'listening';
+        else if (snapshot.muted) primaryState = 'busy';
+        let centerLabel = tapMode ? '点按说话' : '自动免提';
+        if (recording) centerLabel = '正在听 · 点按结束';
+        else if (listening) centerLabel = '正在听…';
+        else if (speaking) centerLabel = 'AI 说话中';
+        else if (phase === 'transcribing') centerLabel = '识别中…';
+        else if (phase === 'thinking') centerLabel = '思考中…';
+        else if (phase === 'connecting') centerLabel = '接通中…';
+        else if (phase === 'ending') centerLabel = '挂断中…';
+        else if (snapshot.muted) centerLabel = '已静音';
+        else if (snapshot.lanFallback) centerLabel = '选择录音文件';
+        const primaryIcon = (speaking || busyPhase) ? Spinner() : (recording ? StopIcon(28) : (listening ? WaveIcon(30) : MicIcon(30)));
+        const primaryDisabled = snapshot.muted || (tapMode ? !(phase === 'idle' || phase === 'recording') : phase !== 'idle');
         const modeLabel = snapshot.lanFallback ? '系统录音' : (snapshot.preferredMode === 'tap' ? '点按说话' : '自动免提');
         const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
-        const centerLabel = '说话';
         return h('div', { className: 'wvc-call-controls' },
           h('div', { className: 'wvc-controls-row' },
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
-            h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, disabled: speaking || busyPhase, 'aria-label': '说话', title: '说话' }, MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
+            h('div', { className: 'wvc-control-slot wvc-control-slot--center' },
+              h('button', { type: 'button', className: 'wvc-primary wvc-primary--' + primaryState, onClick: handlePrimary, disabled: primaryDisabled, 'aria-label': centerLabel, title: centerLabel, 'data-state': primaryState }, primaryIcon),
+              h('span', { className: 'wvc-control-label' + (primaryState !== 'ready' ? ' wvc-control-label--' + primaryState : ''), role: 'status', 'aria-live': 'polite' }, centerLabel)
+            ),
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-mode-btn', onClick: handleToggleMode, disabled: snapshot.lanFallback || busyPhase, 'aria-label': '切换说话方式：' + modeLabel, title: '切换说话方式' }, modeIcon), h('span', { className: 'wvc-control-label' }, modeLabel))
           )
         );
@@ -1825,7 +1917,8 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       let portal = null;
       if (ui.open) {
         let body;
-        if (errorText && !call && !leaving) body = renderFailure();
+        if (secureGate) body = renderSecureEntry();
+        else if (errorText && !call && !leaving) body = renderFailure();
         else if (connecting) body = renderConnecting();
         else {
           body = h(React.Fragment, null,
@@ -1837,7 +1930,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
               renderCaptions(),
               inlineError && connected ? h('div', { className: 'wvc-error wvc-error--inline', role: 'alert' }, inlineError) : null,
               renderControls(),
-              h('input', { type: 'file', accept: 'audio/*', capture: '', ref: node => { fileInputRef.current = node; if (node) node.setAttribute('capture', ''); }, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
+              h('input', { type: 'file', accept: 'audio/*', ref: node => { fileInputRef.current = node; }, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
             )
           );
         }
@@ -2422,9 +2515,9 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
             h('div', { className: 'wvc-modal-body' },
               httpsUrl
                 ? h(React.Fragment, null,
-                  h('p', { className: 'wvc-modal-confirm' }, '用手机浏览器打开下面的 HTTPS 地址，就可以在网页里直接开麦。首次打开若提示本地证书不受信任，请选择“继续访问/显示详情后访问”；之后不需要重复设置。'),
+                  h('p', { className: 'wvc-modal-confirm' }, '用手机浏览器打开下面的 HTTPS 地址，就可以在网页里直接调用麦克风。首次打开若提示本地证书不受信任，请选择“继续访问/显示详情后访问”；之后不需要重复设置。'),
                   h('a', { className: 'wvc-phone-url', href: httpsUrl, target: '_blank', rel: 'noreferrer' }, httpsUrl),
-                  h('p', { className: 'wvc-modal-hint' }, '原来的局域网入口仍可继续使用：点“说话”会调用手机录音器。'))
+                  h('p', { className: 'wvc-modal-hint' }, 'HTTP 局域网入口不能直接开麦：打开通话时会提示改用 HTTPS 安全入口，不会再打开摄像头；如暂不方便用 HTTPS，也可选择系统录音文件。'))
                 : h('p', { className: 'wvc-modal-confirm' }, '已检测到 dsh-pocket，但本地 HTTPS 入口还在准备。若刷新后仍没有地址，请确认 dsh-pocket 正在运行；也可以继续使用局域网入口的系统录音器。')
             ),
             h('div', { className: 'wvc-modal-foot' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: () => setPhoneDialogOpen(false) }, '知道了'))

@@ -32,7 +32,7 @@ export function buildNaturalVoicePrompt({ colloquial = true } = {}) {
     '',
     'FINAL FILTER — silently drop any sentence that only announces, summarizes, praises, fills rhythm or repeats the previous one. Keep the first specific reaction. Never invent facts, memories or certainty; never let these checks flatten the persona.',
   ];
-  if (colloquial) lines.push('Length: one to three sentences in text or voice, one thought at a time, unless the user explicitly asks for detail.');
+  if (colloquial) lines.push('Length: one or two short sentences in text or voice, usually just one, one thought at a time. Never add a third sentence unless the user explicitly asks for detail. Stop after the thought lands; no summary, no extra advice, no automatic question.');
   else lines.push('Length and format: follow the current request; these checks only remove AI boilerplate and keep the voice natural, without forcing short replies.');
   return lines.join('\n');
 }

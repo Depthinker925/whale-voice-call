@@ -4,9 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction } from '../src/languages.js';
 import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from '../src/settings.js';
-import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, AUTO_START, AUTO_END } from '../src/memory.js';
+import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, extractMemoryTiers, normalizeMemoryLayout, mergeCoreUpdates, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression, AUTO_START, AUTO_END } from '../src/memory.js';
 import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
-import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
+import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDailyMemoryCompressionPrompt, buildMonthlyMemoryCompressionPrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from '../src/stage.js';
 import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS, Live2DHostService } from '../src/live2d.js';
 
@@ -93,7 +93,7 @@ test('memory merge only touches the automatic section and dedupes', () => {
   assert.deepEqual(first.added, ['用户住在杭州']);
   assert.ok(first.content.includes('手写一行。'));
   assert.ok(first.content.includes('手写尾部'));
-  assert.ok(first.content.includes('- [2026-12-26 20:40] 用户住在杭州'));
+  assert.ok(first.content.includes('- [2026-12-26 20:40:00] 用户住在杭州'));
   assert.equal((first.content.match(/用户喜欢青苹果/g) ?? []).length, 1);
   const second = mergeAutoEntries(first.content, ['用户住在杭州'], '2026-12-26 20:41');
   assert.deepEqual(second.added, []);
@@ -230,6 +230,46 @@ test('card PNG renders for all six styles with readable Chinese fonts', async ()
   fs.writeFileSync(path.join(process.cwd(), 'artifacts', 'sample-card.png'), await renderCardPng(corporate));
 });
 
+test('layered memory keeps handwritten text, details, summaries and core updates intact', () => {
+  let text = defaultMemoryTemplate();
+  const added = mergeAutoEntries(text, ['用户喜欢青苹果', '用户住在杭州'], '2026-12-29 10:00:05');
+  text = added.content; assert.ok(text.includes('手写记忆'));
+  assert.ok(text.includes('### 当日详细')); assert.ok(text.includes('- [2026-12-29 10:00:05] 用户喜欢青苹果'));
+  const core = mergeCoreUpdates(text, { add: ['用户养了一只猫'], replace: [], remove: [] }, '2026-12-29'); text = core.content;
+  assert.ok(text.includes('### 核心记忆')); assert.ok(text.includes('- [2026-12-29] 用户养了一只猫'));
+  const day = applyDailyCompression(text, '2026-12-29', '她们聊起青苹果，也记住了那只猫。', { add: [], replace: [{ from: '用户住在杭州', to: '用户搬到了苏州' }], remove: [] });
+  let tiers = extractMemoryTiers(day.content);
+  assert.equal(tiers.details.filter(entry => entry.date === '2026-12-29').length, 0, 'closed day details leave the prompt memory');
+  assert.ok(tiers.daily.some(entry => entry.stamp === '2026-12-29' && entry.text.includes('青苹果')));
+  assert.ok(tiers.core.some(entry => entry.text === '用户搬到了苏州')); assert.ok(!tiers.core.some(entry => entry.text === '用户住在杭州'));
+  let next = mergeAutoEntries(day.content, ['第二天', '用户今晚早睡'], '2026-12-30 22:30:10').content;
+  next = applyDailyCompression(next, '2026-12-30', '她今天早早睡下了。', {}).content;
+  const month = applyMonthlyCompression(next, '2026-12', '这个月她认识了新朋友，也约好互相照顾。');
+  tiers = extractMemoryTiers(month.content);
+  assert.equal(tiers.daily.length, 0); assert.ok(tiers.monthly.some(entry => entry.stamp === '2026-12'));
+  assert.ok(tiers.core.some(entry => entry.text === '用户养了一只猫'), 'core memory survives monthly compression');
+  assert.ok(!month.content.includes('第二天'), 'daily details do not reappear after compression');
+});
+
+test('memory layout migration preserves handwritten text and legacy entries', () => {
+  const raw = '# 我的记忆\n\n手写一行。\n\n## 自动记忆\n' + AUTO_START + '\n- [2026-12-29 10:00] 用户喜欢青苹果\n' + AUTO_END + '\n\n手写尾部\n';
+  const normalized = normalizeMemoryLayout(raw);
+  assert.equal(normalized.changed, true); assert.ok(normalized.content.startsWith('# 我的记忆\n\n手写一行。'));
+  assert.ok(normalized.content.includes('手写尾部')); assert.ok(normalized.content.includes('### 当日详细'));
+  assert.ok(normalized.content.includes('- [2026-12-29 10:00:00] 用户喜欢青苹果'));
+  const again = normalizeMemoryLayout(normalized.content); assert.equal(again.changed, false);
+});
+
+test('memory compression JSON parsing rejects nonsense and keeps exact operations', () => {
+  const parsed = parseDailyCompression(JSON.stringify({ summary: '今天很开心。', core: { add: ['新事实'], replace: [{ from: '旧事', to: '新事' }], remove: ['旧事二'] } }));
+  assert.equal(parsed.summary, '今天很开心。'); assert.deepEqual(parsed.core.add, ['新事实']); assert.deepEqual(parsed.core.replace, [{ from: '旧事', to: '新事' }]);
+  assert.equal(parseDailyCompression('nonsense'), null); assert.equal(parseMonthlyCompression('{"summary":"这个月很好。"}'), '这个月很好。');
+  const daily = buildDailyMemoryCompressionPrompt({ date: '2026-12-29', details: [{ stamp: '2026-12-29 10:00:00', text: '用户喜欢青苹果' }], existingCore: ['用户养猫'] });
+  assert.match(daily, /valid JSON/); assert.match(daily, /one-sentence daily summary/); assert.ok(daily.includes('用户喜欢青苹果') && daily.includes('用户养猫'));
+  const monthly = buildMonthlyMemoryCompressionPrompt({ month: '2026-12', dailySummaries: [{ date: '2026-12-29', text: '她很开心。' }] });
+  assert.match(monthly, /valid JSON/); assert.ok(monthly.includes('她很开心。'));
+});
+
 test('prompts keep companionship priority, colloquial toggle, language, search policy and clean calls', () => {
   const settings = { language: 'en', allowSearch: true, persona: { prompt: '在海边灯塔工作', background: '旧背景不应进入提示词' } };
   const identity = buildIdentityPrompt({ settings });
@@ -241,12 +281,12 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(identity, /像人类一样说口语化的短句/);
   assert.match(identity, /form of the current request/i);
   assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
-  assert.match(identity, /one to three sentences/);
+  assert.match(identity, /short replies of one or two sentences/);
   assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
-  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/);
+  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /Do not add a third sentence/);
   assert.match(identity, /“不是……而是……”/);
   assert.match(identity, /Great question/);
-  assert.match(identity, /one to three sentences in text or voice/);
+  assert.match(identity, /one or two short sentences in text or voice/);
   assert.match(identity, /never claim you used a tool/i);
   assert.ok(!/Honesty and safety always come first/i.test(identity), 'the plugin no longer repeats a safety-first priority');
   assert.ok(!identity.includes('这 8 条是插件改动需求'), 'old technical-request example removed');
@@ -255,7 +295,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('technical, planning, coding'), 'old technical contract removed');
   assert.ok(!identity.includes('ONLY internet search'));
   const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
-  assert.match(plain, /is OFF/); assert.ok(!plain.includes('one to three sentences')); assert.ok(plain.includes('灯塔'));
+  assert.match(plain, /is OFF/); assert.ok(!plain.includes('short replies of one or two sentences')); assert.ok(plain.includes('灯塔'));
   assert.match(plain, /NATURAL VOICE — DE-AI STYLE/);
   assert.match(plain, /without forcing short replies/);
   assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
@@ -394,8 +434,11 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('width:min(100%,420px);aspect-ratio:800/260;'), 'progress overlay width follows its centered parent, not 100vw');
   assert.ok(source.includes('@media(max-width:1023px){.wvc-portal[data-wvc-portal]') && source.includes('max-width:none!important'), 'call portal overrides DSH Pocket mobile modal max-width');
   assert.ok(source.includes('.wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:#04060b;') && !source.includes('color-mix(in srgb,var(--dsw-alias-bg-base,#0b1020) 96%,transparent)'), 'call portal background is opaque so chat behind cannot show through');
-  assert.ok(source.includes("type: 'file', accept: 'audio/*', capture: '', ref: node => { fileInputRef.current = node; if (node) node.setAttribute('capture', ''); }"), 'LAN fallback requests bare audio capture directly from the phone recorder');
-  assert.ok(!source.includes("capture: 'microphone'"), 'no invalid capture value that iOS interprets as a camcorder');
+  assert.ok(source.includes("type: 'file', accept: 'audio/*'") && !source.includes("capture: ''") && !source.includes("capture: 'microphone'") && !source.includes("setAttribute('capture'"), 'never open the camera app; the fallback picker selects audio files only');
+  assert.ok(source.includes("getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false })"), 'direct microphone access explicitly disables video');
+  assert.ok(source.includes('手机开麦需要安全页面') && source.includes('打开 HTTPS 安全入口'), 'insecure HTTP calls are gated to the HTTPS entry instead of opening the camera');
+  assert.ok(source.includes("className: 'wvc-primary wvc-primary--' + primaryState") && source.includes("primaryState = 'recording'") && source.includes("centerLabel = '正在听 · 点按结束'") && source.includes("centerLabel = 'AI 说话中'"), 'talk button exposes distinct idle, recording, busy and speaking states');
+  assert.ok(source.includes('.wvc-call-controls .wvc-primary--recording{') && source.includes('.wvc-call-controls .wvc-primary--busy,.wvc-call-controls .wvc-primary--speaking{') && source.includes('.wvc-control-label--recording{'), 'talk button states are visually distinct');
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
   assert.ok(source.includes("phoneAccessReady ? h('button'") && source.includes("'手机访问'"), 'settings shows the phone access indicator beside synthesis status');
   assert.ok(source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'green phone access badge exposes the local HTTPS call portal');

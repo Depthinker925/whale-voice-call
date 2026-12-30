@@ -13,7 +13,7 @@ function makeHarness(options = {}) {
     async resume() {} async close() {}
     async decodeAudioData() { const frames = 3200; return { duration: frames / 16000, sampleRate: 16000, length: frames, numberOfChannels: 1, getChannelData: () => new Float32Array(frames).fill(0.1) }; }
     createBuffer(channels, frames, rate) { const data = new Float32Array(frames); return { duration: frames / rate, getChannelData: () => data }; }
-    createBufferSource() { const src = { buffer: null, connect() { return this; }, start() { setTimeout(() => { if (typeof src.onended === 'function') src.onended(); }, 0); }, stop() { setTimeout(() => { if (typeof src.onended === 'function') src.onended(); }, 0); } }; return src; }
+    createBufferSource() { const src = { buffer: null, connect() { return this; }, start() { if (!options.stuckAudio) setTimeout(() => { if (typeof src.onended === 'function') src.onended(); }, 0); }, stop() { if (!options.stuckAudio) setTimeout(() => { if (typeof src.onended === 'function') src.onended(); }, 0); } }; return src; }
     createOscillator() { return { frequency: { value: 0 }, connect() { return this; }, start() {}, stop() {} }; }
     createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() { return this; } }; }
     createMediaStreamSource() { return { connect() {} }; }
@@ -56,7 +56,7 @@ test('LAN HTTP fallback: no getUserMedia, recorder upload reaches STT, reply pla
   try {
     assert.equal(engine.lanFallback, true);
     const started = await engine.start({ sessionId: 's1' }); assert.equal(started, true);
-    let snap = engine.snapshot(); assert.equal(snap.lanFallback, true); assert.equal(snap.mode, 'recorder'); assert.equal(snap.phase, 'idle'); assert.match(snap.status, /手机录音器/); assert.equal(getGetUserMediaCount(), 0);
+    let snap = engine.snapshot(); assert.equal(snap.lanFallback, true); assert.equal(snap.mode, 'recorder'); assert.equal(snap.phase, 'idle'); assert.match(snap.status, /HTTPS 安全入口/); assert.equal(getGetUserMediaCount(), 0);
     engine.togglePreferredMode(); assert.match(engine.snapshot().error, /HTTPS 安全页面/); assert.equal(engine.snapshot().preferredMode, 'auto');
     const blob = new Blob([new Uint8Array(1200)], { type: 'audio/webm' }); await engine.processRecorderBlob(blob);
     snap = engine.snapshot(); assert.equal(snap.phase, 'idle'); assert.equal(snap.captions.length, 2); assert.equal(snap.captions[0].text, '你好'); assert.equal(snap.captions[1].text, '你好呀');
@@ -237,6 +237,18 @@ test('TTS playback synthesizes the complete reply in one buffer and never stream
 });
 
 
+test('stuck audio playback resolves through the duration fallback so the user can speak again', async () => {
+  const { mod } = makeHarness({ secureMic: true, stuckAudio: true });
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' });
+    const started = Date.now();
+    await engine.runTurn('你好');
+    assert.ok(Date.now() - started < 3000, 'playback promise cannot hang forever');
+    assert.equal(engine.processing, false); assert.equal(engine.snapshot().phase, 'listening');
+  } finally { engine.destroy(); }
+});
+
 test('hand and body gestures are removed; only natural posture remains', () => {
   const { mod } = makeHarness();
   assert.equal(mod.__test.selectLive2DGesture, undefined, 'gesture selection is removed from the client');
@@ -375,7 +387,11 @@ test('waiting progress creeps slowly when generation stalls without reaching the
   assert.ok(speed(1.1) < speed(1), 'eases only after the first second');
   assert.ok(creep(3) > creep(1) && creep(6) > creep(3), 'keeps moving while waiting');
   assert.ok(creep(60) > 0.77 && creep(60) <= mod.__test.PROGRESS_CREEP.cap);
-  assert.ok(mod.__test.PROGRESS_CREEP.cap < 0.85, 'leaves room for the finish animation');
+  assert.ok(creep(30) > creep(15) + 0.02 && creep(45) > creep(30) + 0.02, 'keeps visible progress during long waits instead of freezing');
+  assert.ok(speed(20) >= mod.__test.PROGRESS_CREEP.floorSpeed * 0.99 && speed(40) >= mod.__test.PROGRESS_CREEP.floorSpeed * 0.99, 'long waits retain a minimum creep speed');
+  assert.ok(creep(120) <= mod.__test.PROGRESS_CREEP.cap && creep(120) > 0.97);
+  assert.ok(mod.__test.PROGRESS_CREEP.cap < 0.99, 'leaves room for the finish animation');
+  assert.equal(mod.__test.PROGRESS_CREEP.initialCap, 0.78, 'the original ease curve is unchanged before the floor');
   assert.equal(mod.__test.PROGRESS_CREEP.tauSeconds, 2.25, 'creep speed is 2x the previous 4.5s time constant');
   assert.equal(mod.__test.PROGRESS_CREEP.linearSeconds, 1, 'opening second is a constant-speed phase');
 });
