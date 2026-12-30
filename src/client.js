@@ -197,7 +197,7 @@ window.__ModuleLoader__.load({
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
         this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null;
         this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
-        this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null; this.mouthLevel = 0;
+        this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
         this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
         this.silenceTimers = []; this.silenceEpoch = 0; this.nudgeBusy = false; this.lastUserSpeechAt = 0;
         this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.autoActive = false; this.vadTimer = null; this.mediaRecorder = null; this.pcmTap = null; this.pcmSink = null; this.pcmChunks = []; this.pcmFrames = 0; this.pcmCaptureActive = false; this.pcmSourceRate = 0;
@@ -645,7 +645,6 @@ window.__ModuleLoader__.load({
             target = Math.pow(normalized, 0.65);
           } catch { target = 0; }
         } else { this.mouthPeak = 0.08; }
-        this.mouthLevel = target;
         const tau = target > this.mouthEnv ? 0.045 : 0.11; const alpha = 1 - Math.exp(-elapsed / tau);
         this.mouthEnv += (target - this.mouthEnv) * alpha;
         if (target === 0 && this.mouthEnv < 0.004) this.mouthEnv = 0;
@@ -1164,7 +1163,6 @@ window.__ModuleLoader__.load({
         // Smooth state blends, listening/thinking latches, speech tail and spring-damper motion state.
         this.listeningWeight = 0; this.thinkingWeight = 0; this.listeningLatched = false; this.thinkingLatched = false; this.listeningTilt = 0; this.nextListenNodAt = 0; this.listenNodStart = 0; this.thinkingSide = 1;
         this.speechTail = 0; this.tailStart = 0;
-        this.mouthFast = 0; this.mouthSlow = 0; this.nextAccentAt = 0; this.accentPos = 0; this.accentVel = 0;
         this.followX = 0; this.followVX = 0; this.followY = 0; this.followVY = 0; this.followZ = 0; this.followVZ = 0;
         this.gestureName = 'none'; this.gestureIsHand = false; this.gestureStartAt = 0; this.gestureWeight = 0; this.gestureProgress = 0; this.gestureActive = false; this.gestureClosing = false; this.gestureCloseStart = 0; this.gestureCloseFrom = 0; this.gestureDone = true;
         this.onBeforeModelUpdate = () => this.writeParameters();
@@ -1250,22 +1248,6 @@ window.__ModuleLoader__.load({
         } else this.blinkOpen = 1;
         let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
         this.mouthSmooth += (mouth - this.mouthSmooth) * (1 - Math.exp(-dt / 0.16));
-        // Real playback level -> fast/slow envelopes; a sudden syllable accent kicks the head and body springs.
-        const liveLevel = this.engine && Number.isFinite(Number(this.engine.mouthLevel)) ? Math.max(0, Math.min(1, Number(this.engine.mouthLevel))) : mouth;
-        this.mouthFast += (liveLevel - this.mouthFast) * (1 - Math.exp(-dt / 0.07));
-        this.mouthSlow += (liveLevel - this.mouthSlow) * (1 - Math.exp(-dt / (speaking ? 0.6 : 0.8)));
-        if (speaking && now >= this.nextAccentAt && mouth > 0.18) {
-          const emphasis = this.mouthFast - this.mouthSlow;
-          const threshold = Math.max(0.16, this.mouthSlow * 0.55);
-          if (emphasis > threshold) {
-            const strength = Math.max(0.25, Math.min(1, (emphasis - threshold * 0.7) / 0.4));
-            // A capped, non-accumulating impulse: strong syllables only, never a resonant repeating kick.
-            this.accentVel = Math.min(this.accentVel, -(5 + 4 * strength));
-            this.nextAccentAt = now + 420 + Math.random() * 260;
-          }
-        }
-        const acc = springUpdate(this.accentPos, this.accentVel, 0, 80, 12.5, dt);
-        this.accentPos = Math.max(-1.2, Math.min(1.2, acc[0])); this.accentVel = Math.max(-12, Math.min(12, acc[1]));
         const t = now / 1000; const energy = (1 + 0.45 * this.speakEnergy) * (0.86 + 0.28 * this.face.energy); const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
         // Mood drives facial micro-expression targets; all changes are low-pass filtered to avoid expression pops.
         const recipe = MOOD_RECIPES[this.moodName] || MOOD_RECIPES.neutral;
@@ -1296,16 +1278,15 @@ window.__ModuleLoader__.load({
         const breathWave = Math.sin(breathPhase - 0.15 * 2 * Math.PI / breathPeriod);
         let sway = driftBodyX * amp;
         let swayZ = driftBodyZ * amp;
-        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.4 + smoothNoise(t / 6.5, 12.6) * 0.3 + relax * 0.55;
+        let bodyY = -0.45 * this.speakEnergy + smoothNoise(t / 6.5, 12.6) * 0.3 + relax * 0.55;
         let headX = driftHeadX * amp;
-        let headY = driftHeadY * amp * 0.8 + relax * 1.1 - mouthLift * 1.6;
+        let headY = driftHeadY * amp * 0.8 + relax * 1.1;
         let headZ = driftHeadZ * amp * 0.9 + relax * 1.7;
         // Breathing peak lifts head and ShoulderY with a 0.15s lag; listening and thinking blend in with state weights.
         headY += 1.5 * breathWave;
         const shoulderY = 0.2 * breathWave;
         if (lw > 0.001) { headZ += this.listeningTilt * lw; headY -= 0.6 * lw + 4.0 * listenNod * lw; bodyY -= 0.35 * lw; }
         if (tw > 0.001) { headY += 1.6 * tw + 0.35 * smoothNoise(t / 2.6, 61.7) * tw; headZ += 0.9 * smoothNoise(t / 3.1, 62.4) * tw; bodyY += 0.15 * tw; }
-        headY += this.accentPos * 1.3; bodyY += this.accentPos * 0.25;
         headX = Math.max(-9, Math.min(9, headX)); headY = Math.max(-10, Math.min(10, headY)); headZ = Math.max(-9, Math.min(9, headZ));
         if (w > 0) {
           if (this.gestureIsHand) {

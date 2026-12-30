@@ -337,3 +337,26 @@ test('Live2D driver blends listening and thinking states with breathing and spri
     driver.update(16); assert.ok(driver.speechTail > 0.9, 'speech end keeps a 0.6s tail before a new state takes over');
   } finally { driver.destroy(); }
 });
+
+
+test('lip-sync volume drives the face but never shakes the head or body posture', () => {
+  const { mod } = makeHarness();
+  const names = ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile', 'ShoulderY'];
+  for (let i = 1; i <= 13; i++) names.push('key' + i);
+  const core = { getParameterCount() { return names.length; }, getParameterId(i) { return { getString() { return { s: names[i] }; } }; }, setParameterValueById() {}, addParameterValueById() {} };
+  const im = { coreModel: core, width: 852, height: 852, lipSync: true, on() {}, off() {} };
+  let level = 0;
+  const engine = { phase: 'speaking', autoActive: false, speechHeard: false, audioStartedAt: 1, reveal: { text: '测试一句话。' }, captions: [], stage: null, mouthLevel: 0, readMouthOpen() { level = 1 - level; this.mouthLevel = level; return level; } };
+  const driver = new mod.__test.Live2DDriver({ vendor: { CubismFramework: { getIdManager: () => ({ getId: name => name }) } }, model: { internalModel: im }, engine });
+  try {
+    let prevHead = null, prevHeadStep = null, headD2 = 0, prevBody = null, prevBodyStep = null, bodyD2 = 0;
+    for (let i = 0; i < 240; i++) {
+      driver.update(16);
+      const h = driver.writeState.headY; const b = driver.writeState.bodyY;
+      if (prevHead != null) { const step = h - prevHead; if (prevHeadStep != null) headD2 = Math.max(headD2, Math.abs(step - prevHeadStep)); prevHeadStep = step; } prevHead = h;
+      if (prevBody != null) { const step = b - prevBody; if (prevBodyStep != null) bodyD2 = Math.max(bodyD2, Math.abs(step - prevBodyStep)); prevBodyStep = step; } prevBody = b;
+    }
+    assert.ok(headD2 < 0.02, 'syllable-rate lip-sync must not become a head tremor, got ' + headD2.toFixed(4));
+    assert.ok(bodyD2 < 0.02, 'syllable-rate lip-sync must not become a body tremor, got ' + bodyD2.toFixed(4));
+  } finally { driver.destroy(); }
+});
