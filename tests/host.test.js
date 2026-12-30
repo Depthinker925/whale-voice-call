@@ -617,8 +617,9 @@ test('update check and DSH update apply are wired through pluginManager', async 
   const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
   try {
     await host.ready;
+    const packageVersion = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8')).version;
     const checked = await host.dispatch('update.check', {});
-    assert.equal(checked.current, '0.1.0'); assert.equal(checked.latest, '0.2.0'); assert.equal(checked.updateAvailable, true); assert.equal(checked.updatable, true);
+    assert.equal(checked.current, packageVersion); assert.equal(checked.latest, '0.2.0'); assert.equal(checked.updateAvailable, true); assert.equal(checked.updatable, true);
     const applied = await host.dispatch('update.apply', { version: '0.2.0' });
     assert.equal(applied.updated, true); assert.equal(updates.length, 1); assert.equal(updates[0].version, '0.2.0');
     pluginManager.listVersions = async () => ({ status: 'refused', problem: 'not-updatable', reason: '本地安装' });

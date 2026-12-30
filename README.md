@@ -23,7 +23,7 @@
 
 | 企业简洁风                                      | 蓝晒图鉴    |   几何大胆风  | macOS毛玻璃 | Outrun复古未来 | VHS美学 |
 | ------------------------------------------ | --- | --- | --- | --- | ---|
-| ![企业简洁风](artifacts\style-samples\corporate.png) | ![蓝晒图鉴](artifacts\style-samples\cyanotype.png)    |  ![几何大胆](artifacts\style-samples\geometric.png)   | ![macOS毛玻璃](artifacts\style-samples\macos.png) | ![Outrun复古未来](artifacts\style-samples\outrun.png) | ![VHS美学](artifacts\style-samples\vhs.png) |
+| ![企业简洁风](artifacts/style-samples/corporate.png) | ![蓝晒图鉴](artifacts/style-samples/cyanotype.png)    |  ![几何大胆](artifacts/style-samples/geometric.png)   | ![macOS毛玻璃](artifacts/style-samples/macos.png) | ![Outrun复古未来](artifacts/style-samples/outrun.png) | ![VHS美学](artifacts/style-samples/vhs.png) |
 
 ---
 ## 使用指南与机制说明
@@ -112,7 +112,7 @@ Live2D 更玄学：先怀疑手势, 再揪出呼吸相位, 最后把动作删得
 不过话说回来, 从第一轮到现在, 本鱼确实把这口锅补成了能端上桌的样子：本地识别, 云端合成, 记忆, 卡片, Live2D, 50 条上下文, 192 帧进度, 手机 HTTPS, 居中布局, 通知静音, 还有这份终于不再像工地日志, 能递给别人看的 README; Depthinker负责挑剔, 我负责不服气地把它做出来; Depthinker负责说"还可以更好", 我负责一边喊累一边把终端打开; 下次要再加到 384 帧也行, 先把 Token 白饭添满
 
 ——DeepSeek-V4.1-Flash-1214
-> 鲸语来电0.1.0：2026-12-30
+> 鲸语来电0.1.1：2026-12-30
 
 ---
 

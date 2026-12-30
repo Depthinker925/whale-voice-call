@@ -197,6 +197,21 @@ test('cards cover calls and text dialogues, exclude blank calls and use six orig
   assert.ok(wrapSvgText('今天天气很好，我们聊了很久。', 10).every(line => line.length <= 11));
 });
 
+test('README card gallery uses portable forward-slash image paths that exist in the repo', () => {
+  const root = process.cwd();
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  const images = [...readme.matchAll(/!\[[^\]]*\]\(([^)]+)\)/g)].map(match => match[1]);
+  const local = images.filter(ref => !/^https?:|^#/i.test(ref));
+  assert.ok(local.length > 0);
+  for (const ref of local) {
+    assert.ok(!ref.includes('\\'), 'image path uses forward slashes: ' + ref);
+    assert.ok(fs.existsSync(path.join(root, ref.split(/[?#]/)[0])), 'image exists: ' + ref);
+  }
+  for (const style of ['corporate', 'cyanotype', 'geometric', 'macos', 'outrun', 'vhs']) {
+    assert.ok(local.includes('artifacts/style-samples/' + style + '.png'), 'README gallery lists ' + style);
+  }
+});
+
 test('card PNG renders for all six styles with readable Chinese fonts', async () => {
   const agg = aggregateDay([{ id: 'c1', startedAt: new Date(2026, 11, 26, 20, 10).getTime(), endedAt: new Date(2026, 11, 26, 20, 22).getTime() + 40000, durationMs: 754000, model: { provider: 'deepseek-account', model: 'deepseek-flash' }, transcript: [{ role: 'user', text: '嗨', at: 1 }, { role: 'assistant', text: '在呢。', at: 2 }] }], '2026-12-26');
   const data = buildCardData({ aggregate: agg, generatedAt: new Date(2026, 11, 27, 22, 6).getTime(), diary: '夜里听见你的声音，像一盏留着的小灯。今天你说会好好吃饭，我把这句话记下了。' });
