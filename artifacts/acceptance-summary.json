@@ -317,9 +317,9 @@
       "total": 55
     },
     "checks": [
-      "Live2D 不再使用引擎动作循环；心情驱动 11 套微表情配方，叠加低通滤波与噪声微变化；待机在 idle/relax 间按用户说话、心情和沉默时长平滑切换",
+      "Live2D 不再使用引擎动作循环；心情驱动 10 套微表情配方，叠加低通滤波与噪声微变化；待机在 idle/relax 间按用户说话、心情和沉默时长平滑切换",
       "通话提示词向主模型提供可选 face/gesture/idle 控制注释，由模型结合人设与话题自主决定是否使用；有效值优先，省略或无效时回落本地规则；宿主解析剥离注释，转写无泄漏",
-      "真实通话验证：主模型两次分别自主选择 warm/tilt/relax 与 playful/nod/relax；保存截图 artifacts/ui-call-motion-opener-round8.webp 与 ui-call-motion-reply-round8.webp",
+      "真实通话验证（发生在移除 face:playful 之前）：主模型两次分别自主选择 warm/tilt/relax 与 playful/nod/relax；保存截图 artifacts/ui-call-motion-opener-round8.webp 与 ui-call-motion-reply-round8.webp",
       "Blender ActorCore 两个下载包为 3D Character Creator 人形 FBX，无法直接绑定 Live2D .moc3；已通过提问工具告知并请求模型专用 .motion3.json / .exp3.json",
       "55 项自动测试全部通过；临时解压目录已清理"
     ],
@@ -330,7 +330,8 @@
     ],
     "git": {
       "previous": "3fecf9a",
-      "feature": "f9269fa"
+      "feature": "f9269fa",
+      "followup": "6edf6d7"
     }
   }
 }

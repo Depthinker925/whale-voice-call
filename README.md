@@ -73,18 +73,19 @@
 - 待机分为 **idle**（专注、有回应）与 **relax**（放松、安静）两种姿态：本地兜底会根据用户是否正在说话、当前心情与沉默时长平滑切换；模型也可以在舞台控制里直接选择 `idle` 或 `relax`。
 - 手势仍是一次一位：每次回话最多一个手势，音频实际开始后 420–600ms 起手，五阶缓动；不会循环，也不会自动轮播。
 
-### 2. 11 种心情与实时微表情
+### 2. 10 种心情与实时微表情
 
-- 心情底层有 11 套配方：`neutral / warm / happy / excited / playful / shy / tender / sad / pout / curious / surprised`。每套驱动微笑、眼笑、脸红、小虎牙、泪光、汗滴、坏笑眼、眨眼挤眼、眉形与整体能量。
+- 心情底层有 10 套配方：`neutral / warm / happy / excited / shy / tender / sad / pout / curious / surprised`。每套驱动微笑、眼笑、脸红、小虎牙、泪光、汗滴、坏笑眼、眨眼挤眼、眉形与整体能量。
+- 按用户后续要求，**`playful` 表情已从模型可选 `face` 枚举和本地配方中移除**：调皮情绪仍保留在 `emotion` 与手势判断里，但脸部改用 `happy` 配方，模型与本地兜底都不会再生成或应用 `face:"playful"`。
 - 驱动在配方上叠加连续的低幅噪声微变化，并用低通滤波平滑过渡；说话时微笑/眼笑会随口型能量轻微联动，放松或疲惫时眨眼间隔变长。特殊眼型同一时刻只启用一种，避免叠图冲突。
 
 ### 3. 把表情与动作交给主模型自主选择
 
-- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（11 种 + auto）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏控制注释 `<!--wvc-stage {...} -->`；不要求每轮必用，也没有关键词到表情的硬绑定。
+- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（10 种 + auto）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏控制注释 `<!--wvc-stage {...} -->`；不要求每轮必用，也没有关键词到表情的硬绑定。
 - 提示词修复了此前“禁止一切 HTML 注释”与舞台控制规则相互冲突的两句话；并注明注释会在朗读前剥离，不会出现在字幕与通话转写中。
 - 宿主在 `finalizeSpokenReply` 用 `parseStageMarker` 剥离并校验；有效值标记 `source: 'model'`，未提供或字段无效时 `source: 'infer'` 回落本地心情/手势选择。客户端 `resolveReplyDirection` 让模型给出的 `face / gesture / idle` 优先；`auto`、`none` 与无效值分别按约定回落，不会把角色锁死。
-- 真实通话日志确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`；通话转写只保留口语正文，`wvc-stage` 注释被正确剥离。
-- 真实界面截图：[开场：warm / tilt / relax](artifacts/ui-call-motion-opener-round8.webp)、[回应：playful / nod / relax](artifacts/ui-call-motion-reply-round8.webp)。
+- 真实通话日志确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`（该次日志发生在按用户反馈移除 `face:"playful"` 之前）；通话转写只保留口语正文，`wvc-stage` 注释被正确剥离。
+- 真实界面截图：[开场：warm / tilt / relax](artifacts/ui-call-motion-opener-round8.webp)、[回应（旧版 playful 表情，随后已移除）：nod / relax](artifacts/ui-call-motion-reply-round8.webp)。
 
 ### 4. 关于下载的 Blender / ActorCore 动作
 
@@ -365,10 +366,10 @@ pnpm test
 最近验证（2026-12-30，DSH 0.4.0-rc.1）：
 
 - **自动测试 55 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、7 种语境动作、VAD 700ms、有机动作/缓动、心情与 idle 选择，以及模型自导 `face/gesture/idle` 的注释解析、宿主剥离与优先级回退测试。
-- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`；通话转写只包含口语正文，`wvc-stage` 注释未泄漏。两张真实界面截图已保存到 `artifacts/`（见第八轮）。
+- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`（旧版；随后已按用户要求移除 `face:"playful"`，并补充断言确认它不再被接受或由本地配方生成）；通话转写只包含口语正文，`wvc-stage` 注释未泄漏。两张真实界面截图已保存到 `artifacts/`（见第八轮）。
 - **Blender 文件**：两个 ActorCore 包已解压检查，确认为 3D Character Creator 人形 FBX，无法直接绑定 Live2D 模型；已通过提问工具请用户提供模型专用 `.motion3.json` / `.exp3.json`。临时解压目录已清理。
 - **真实设置页与历史验证**：标题、版本对齐、链接按钮、记忆恢复默认、去 AI 味提示与内嵌 Live2D 模型均沿用第七轮验收结果；手机端 Live2D 保持开启。
-- **回退点**：第八轮功能提交为 `f9269fa`，上一稳定提交为 `3fecf9a`；700ms 调整为 `a5bd409`，更早稳定提交为 `9baeb78`。
+- **回退点**：第八轮主功能提交为 `f9269fa`，`face:"playful"` 移除修正为 `6edf6d7`，上一稳定提交为 `3fecf9a`；700ms 调整为 `a5bd409`，更早稳定提交为 `9baeb78`。
 
 ## 许可
 
