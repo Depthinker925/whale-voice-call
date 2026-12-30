@@ -219,15 +219,17 @@ test('auto mode captures raw PCM without waiting for MediaRecorder decoding', as
   } finally { engine.destroy(); }
 });
 
-test('TTS playback buffers whole clauses and never uses streamed PCM chunks', async () => {
+test('TTS playback synthesizes the complete reply in one buffer and never streams PCM chunks', async () => {
   const { mod, calls } = makeHarness();
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
   try {
     await engine.start({ sessionId: 's1' });
-    await engine.speakSegments(['你好呀，今天怎么样？'], 'call_1', { entry: { id: 'e1', text: '你好呀，今天怎么样？', visibleChars: 0 } });
+    const fullText = '你好呀，这回是来真的聊天，还是又接着测我？';
+    await engine.speakSegments(['你好呀，这回是来真的聊天，还是又接着测我？'], 'call_1', { entry: { id: 'e1', text: fullText, visibleChars: 0 }, text: fullText });
+    const speakCalls = calls.filter(c => c.action === 'call.speak');
+    assert.equal(speakCalls.length, 1, 'the whole reply is synthesized once');
+    assert.equal(speakCalls[0].body.text, fullText, 'punctuation stays intact');
     assert.ok(!calls.some(c => c.action === 'call.speak-stream'), 'no streamed chunks');
-    assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '你好呀，'), 'first clause is buffered');
-    assert.ok(calls.some(c => c.action === 'call.speak' && c.body.text === '今天怎么样？'), 'remaining clause is prefetched as a complete buffer');
     assert.equal(engine.snapshot().error, '');
   } finally { engine.destroy(); }
 });
@@ -248,7 +250,7 @@ test('hand and body gestures are removed; only natural posture remains', () => {
 
 test('release timing config and motion helpers stay smooth', () => {
   const { mod } = makeHarness();
-  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 400);
+  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 700);
   assert.ok(mod.__test.VAD_CONFIG.pollMs <= 40);
   const noise = mod.__test.smoothNoise; const ease = mod.__test.smootherStep;
   assert.ok(Math.abs(noise(1.2, 3.4)) <= 1); assert.ok(Math.abs(noise(7.7, 0.2)) <= 1);

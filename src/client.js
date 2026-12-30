@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
       return '本地语音模型部署没有完成，请检查网络连接和磁盘空间后重试。';
     }
     function cloneSettings(settings) { return JSON.parse(JSON.stringify(settings)); }
-    const VAD_CONFIG = Object.freeze({ silenceMs: 400, pollMs: 30, calibrateMs: 350, startGateMs: 320 });
+    const VAD_CONFIG = Object.freeze({ silenceMs: 700, pollMs: 40, calibrateMs: 350, startGateMs: 320 });
     function modelText(model) { return model && model.model ? model.model : '未知模型'; }
     function pcm16ToBase64(pcm) {
       const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength); let binary = ''; const chunk = 0x8000;
@@ -292,7 +292,7 @@ window.__ModuleLoader__.load({
         }
       }
       resetTurnState() {
-        try { if (this.turnController) this.turnController.abort(); } catch {} this.turnController = null; this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
+        this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
         this.clearSilenceTimers(); this.stopReveal(true); clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback();
         this.captionSeq = 0; this.lastUserSpeechAt = 0;
       }
@@ -457,78 +457,24 @@ window.__ModuleLoader__.load({
         const value = String(text || '').trim(); if (!value || !this.call || this.processing || this.ended || this.destroyed) return false;
         this.stopMicWork(); await this.runTurn(value); return true;
       }
-      async streamTurnedReply(text, signal) {
-        let response;
-        try {
-          response = await fetch(new URL("whale-voice-call/api/call.turn-stream", document.baseURI).toString(), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ callId: this.call.id, text }), signal });
-        } catch (error) { if (error && error.name === "AbortError") throw error; throw new Error("连接 DSH 主机失败：" + (error && error.message || error)); }
-        const contentType = response.headers && typeof response.headers.get === "function" ? String(response.headers.get("content-type") || "") : "";
-        if (!response.ok || !response.body || typeof response.body.getReader !== "function" || !/ndjson|event-stream/.test(contentType)) {
-          let body = null; try { body = await response.json(); } catch {}
-          if (body && body.ok === false && body.error) { const error = new Error(body.error.message || "操作失败"); error.code = body.error.code || "UNKNOWN"; throw error; }
-          const error = new Error("stream unavailable"); error.code = "STREAM_UNSUPPORTED"; throw error;
-        }
-        const ctx = this.ensurePlayCtx(); if (!ctx) throw new Error("当前环境不能播放音频。"); try { await ctx.resume(); } catch {}
-        this.stopPlayback();
-        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.015; this.activeSources = 0; this.audioStartedAt = 0;
-        let entry = null; let finalValue = null; let streamError = null;
-        const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
-        const handleEvent = (event) => {
-          if (!event || typeof event !== "object") return;
-          if (event.type === "audio") {
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            const piece = String(event.text || "");
-            if (!entry) { entry = this.pushCaption("assistant", "", { animate: true, visibleChars: 0 }); this.reveal = { entryId: entry.id, text: "", cues: [], searchFrom: 0 }; this.phase = "speaking"; this.status = "正在说话…"; this.emit(); }
-            const info = this.enqueuePcm(ctx, event.audioBase64, event.sampleRate || 24000);
-            const start = entry.text.length; entry.text += piece; entry.visibleChars = Math.min(entry.visibleChars || 0, entry.text.length);
-            if (this.reveal && this.reveal.entryId === entry.id) { this.reveal.text = entry.text; this.reveal.cues.push({ start, end: entry.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); this.reveal.searchFrom = entry.text.length; this.ensureRevealTimer(); }
-          } else if (event.type === "done") { finalValue = event.value || {}; }
-          else if (event.type === "error") { const info = event.error || {}; const error = new Error(info.message || "流式回合失败"); error.code = info.code || "UNKNOWN"; streamError = error; }
-        };
-        try {
-          while (true) {
-            const { value, done } = await reader.read(); if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            let index;
-            while ((index = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, index).trim(); buffer = buffer.slice(index + 1); if (line) { try { handleEvent(JSON.parse(line)); } catch {} } }
-            if (streamError) throw streamError;
-          }
-          buffer += decoder.decode();
-          if (buffer.trim()) { try { handleEvent(JSON.parse(buffer.trim())); } catch {} }
-        } finally { try { if (reader.releaseLock) reader.releaseLock(); } catch {} }
-        if (streamError) throw streamError;
-        if (!finalValue) throw new Error("通话回复意外中断");
-        if (!entry && finalValue.assistantText) { entry = this.pushCaption("assistant", String(finalValue.assistantText), { animate: true, visibleChars: String(finalValue.assistantText).length }); }
-        else if (entry && this.reveal && this.reveal.entryId === entry.id) { this.reveal.text = entry.text; }
-        if (finalValue.stage) this.stage = Object.assign({}, finalValue.stage, { at: Date.now() });
-        const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
-        if (gen === this.playbackGen) this.finishReveal();
-        this.emit();
-        return true;
-      }
-      async runTurn(text) {        this.processing = true; this.error = ''; this.noteUserSpeech();
+      async runTurn(text) {
+        this.processing = true; this.error = ''; this.noteUserSpeech();
         this.pushCaption('user', text, { animate: true });
         this.phase = 'thinking'; this.status = ''; this.emit();
         let assistantEntry = null;
         try {
           if (!this.call) throw new Error('通话已经结束，请重新拨打。');
-          const controller = typeof AbortController === 'function' ? new AbortController() : null; this.turnController = controller;
-          let streamed = false;
-          try { streamed = await this.streamTurnedReply(text, controller ? controller.signal : undefined); }
-          catch (error) { if (!error || error.code !== 'STREAM_UNSUPPORTED') throw error; }
-          if (streamed) return;
-          const result = await api('call.turn', { callId: this.call.id, text }, controller ? controller.signal : undefined);
+          const result = await api('call.turn', { callId: this.call.id, text });
           if (this.destroyed || this.ended || !this.call || !result) return;
           assistantEntry = this.pushCaption('assistant', result.assistantText || '', { animate: true, visibleChars: 0 });
           this.emit();
           await this.speakSegments(result.segments || [], result.callId, { entry: assistantEntry, stage: result.stage, text: result.assistantText || '' });
         } catch (error) {
-          try { this.stopPlayback(); } catch {}
-          if (!this.destroyed && !(error && error.name === 'AbortError')) {
+          if (!this.destroyed) {
             if (assistantEntry && assistantEntry.visibleChars === 0) assistantEntry.visibleChars = assistantEntry.text.length;
             this.error = error && error.message || String(error); this.emit();
           }
-        } finally { this.turnController = null; if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
+        } finally { if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
@@ -589,29 +535,14 @@ window.__ModuleLoader__.load({
         this.emit();
         try {
           const raw = (segments || []).map(item => String(item || '').trim()).filter(Boolean);
-          const pieces = [];
-          if (raw.length) {
-            const first = raw[0]; const cutMatch = first.slice(0, 34).match(/[，,。！？!?；;：:]/); const cut = cutMatch ? cutMatch.index + 1 : -1;
-            if (cut >= 4 && cut < first.length - 1) { pieces.push(first.slice(0, cut)); pieces.push(first.slice(cut)); for (const rest of raw.slice(1)) pieces.push(rest); }
-            else pieces.push(...raw);
-          }
-          // Synthesize all clauses in parallel, then play each complete clause as one AudioBuffer.
-          const tasks = pieces.map(text => api('call.speak', { callId: callId || this.call.id, text }).catch(error => ({ __error: error })));
-          for (let index = 0; index < pieces.length; index++) {
-            const segment = pieces[index];
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            const response = await tasks[index];
-            if (response && response.__error) throw response.__error;
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
-            const reveal = this.reveal;
-            if (reveal) {
-              let start = reveal.text.indexOf(segment, reveal.searchFrom); if (start < 0) start = reveal.searchFrom;
-              const end = Math.min(reveal.text.length, start + String(segment).length);
-              reveal.cues.push({ start, end, startAt: info.startAt, duration: Math.max(0.08, info.duration) });
-              reveal.searchFrom = end; this.ensureRevealTimer();
-            }
-          }
+          const fullText = String(options.text || (entry && entry.text) || raw.join('')).trim();
+          if (!fullText) { if (entry) this.finishReveal(); return; }
+          // Synthesize the complete reply as one uninterrupted buffer, then play it.
+          const response = await api('call.speak', { callId: callId || this.call.id, text: fullText });
+          if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+          const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
+          const reveal = this.reveal;
+          if (reveal) { reveal.cues.push({ start: 0, end: reveal.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); reveal.searchFrom = reveal.text.length; this.ensureRevealTimer(); }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
           if (gen === this.playbackGen) this.finishReveal();
         } catch (error) {
@@ -675,7 +606,6 @@ window.__ModuleLoader__.load({
       async end() {
         if (this.ended || !this.call || this.phase === 'ending') return;
         const callId = this.call.id; const midReply = this.isMidReplyActive();
-        try { if (this.turnController) this.turnController.abort(); } catch {}
         this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
         try {
           const result = await api('call.end', { callId, midReply });

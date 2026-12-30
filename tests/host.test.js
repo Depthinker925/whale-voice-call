@@ -665,19 +665,3 @@ test('call fast path keeps the companion system prompt plus the latest 15 messag
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('streaming speech keeps punctuation on the fast first clause and groups the rest by sentence', async () => {
-  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
-  try {
-    await host.ready; host.activeCall = { id: 'c1', status: 'active' };
-    const ttsTexts = [];
-    host.callSpeak = async ({ text }) => { ttsTexts.push(text); return { audioBase64: 'AA==', sampleRate: 24000, durationMs: 10, bytes: 1 }; };
-    const audio = [];
-    const stream = { emit: (event) => audio.push(event), callId: 'c1', pendingText: '', suppress: false, finished: false, closed: false, pieces: [], queue: [], active: 0, firstDone: false, textDone: false, ready: new Map(), nextIndex: 0, failure: null, waiters: [] };
-    host.appendTurnStreamText(stream, '你好呀，这回是来真的聊天，还是又接着测我？');
-    host.flushTurnStreamText(stream);
-    await host.waitTurnStreamAudio(stream);
-    assert.deepEqual(ttsTexts, ['你好呀，', '这回是来真的聊天，还是又接着测我？']);
-    assert.equal(audio.length, 2);
-    assert.equal(audio[0].type, 'audio'); assert.equal(audio[0].text, '你好呀，'); assert.equal(audio[1].text, '这回是来真的聊天，还是又接着测我？');
-  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
-});

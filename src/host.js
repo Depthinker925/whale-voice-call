@@ -1023,102 +1023,6 @@ export class VoiceCallHost {
     return "";
   }
   /** Keep the stable persona prompt and only the current call segment; trim hundreds of unrelated history messages from the provider request. */
-  streamMarkerAt(text) { const value = String(text || ""); const a = value.indexOf("[wvc-stage]"); const b = value.indexOf("<!--wvc-stage"); const found = [a, b].filter(i => i >= 0); return found.length ? Math.min(...found) : -1; }
-  cutTurnStreamBuffer(stream, buffer, final) {
-    let text = String(buffer || "");
-    while (text.length) {
-      const isFirst = stream.pieces.length === 0; const maxLen = isFirst ? 14 : 90;
-      let cut = -1;
-      // Only the first clause is cut short for latency; later audio stays in whole sentences so TTS prosody sounds natural.
-      const marks = isFirst ? "，,。！？!?；;：:…\n" : "。！？!?…\n";
-      for (let i = 0; i < Math.min(text.length, maxLen); i++) { const ch = text[i]; if (!marks.includes(ch)) continue; if (i === 0) continue; cut = i + 1; break; }
-      if (cut < 0 && text.length >= maxLen) {
-        if (isFirst) { const space = text.lastIndexOf(" ", maxLen - 1); cut = space > 2 ? space + 1 : maxLen; }
-        else { let best = -1; for (let i = Math.min(text.length, maxLen) - 1; i >= 3; i--) { if ("，,；;：: ".includes(text[i])) { best = i + 1; break; } } cut = best > 0 ? best : maxLen; }
-      }
-      if (cut < 0 && final) cut = text.length;
-      if (cut < 0) break;
-      let piece = text.slice(0, cut).trim(); text = text.slice(cut).replace(/^\s+/, "");
-      if (!piece) continue;
-      const marker = this.streamMarkerAt(piece);
-      if (marker >= 0) { piece = piece.slice(0, marker).trim(); stream.suppress = true; text = ""; }
-      if (piece) this.dispatchTurnStreamPiece(stream, piece);
-      if (stream.suppress) break;
-    }
-    return text;
-  }
-  appendTurnStreamText(stream, delta) {
-    if (!stream || stream.suppress || !delta || stream.finished) return;
-    let buffer = stream.pendingText + delta;
-    const marker = this.streamMarkerAt(buffer); const hitMarker = marker >= 0;
-    if (hitMarker) { buffer = buffer.slice(0, marker); stream.suppress = true; }
-    let held = "";
-    if (!hitMarker) {
-      for (const markerText of ["[wvc-stage]", "<!--wvc-stage"]) {
-        for (let k = Math.min(markerText.length - 1, buffer.length); k > 0; k--) { if (buffer.endsWith(markerText.slice(0, k))) { held = buffer.slice(buffer.length - k); buffer = buffer.slice(0, buffer.length - k); break; } }
-        if (held) break;
-      }
-    }
-    const rest = this.cutTurnStreamBuffer(stream, buffer, hitMarker);
-    stream.pendingText = hitMarker ? "" : rest + held;
-  }
-  dispatchTurnStreamPiece(stream, piece) {
-    const call = this.activeCall; if (!call || call.id !== stream.callId) return;
-    const text = String(piece || "").trim(); if (!text) return;
-    const index = stream.pieces.length; stream.pieces.push(text);
-    stream.queue.push({ index, text });
-    this.pumpTurnStreamTts(stream);
-  }
-  /** The first clause gets exclusive TTS; the rest prefetch only after it resolves so parallel calls never slow the first sound. */
-  pumpTurnStreamTts(stream) {
-    if (stream.failure) { this.rejectTurnStreamWaiters(stream); return; }
-    const maxParallel = stream.firstDone ? 3 : 1;
-    while (stream.queue.length && stream.active < maxParallel) {
-      const next = stream.queue.shift(); stream.active += 1;
-      this.callSpeak({ callId: stream.callId, text: next.text }).then(result => {
-        if (stream.closed) return;
-        stream.ready.set(next.index, { index: next.index, text: next.text, result });
-        this.drainTurnStreamAudio(stream);
-      }).catch(error => { stream.failure = stream.failure || error; }).finally(() => {
-        stream.active -= 1; if (next.index === 0) stream.firstDone = true;
-        if (stream.failure) { this.rejectTurnStreamWaiters(stream); return; }
-        this.pumpTurnStreamTts(stream);
-        this.settleTurnStreamWaiters(stream);
-      });
-    }
-    this.settleTurnStreamWaiters(stream);
-  }
-  settleTurnStreamWaiters(stream) {
-    if (stream.textDone && stream.active === 0 && stream.queue.length === 0) {
-      const waiters = stream.waiters; stream.waiters = []; for (const waiter of waiters) { try { waiter.resolve(); } catch {} }
-    }
-  }
-  rejectTurnStreamWaiters(stream) {
-    const waiters = stream.waiters; stream.waiters = []; for (const waiter of waiters) { try { waiter.reject(stream.failure || new Error("语音合成失败")); } catch {} }
-  }
-  drainTurnStreamAudio(stream) {
-    while (stream.ready.has(stream.nextIndex)) {
-      const item = stream.ready.get(stream.nextIndex); stream.ready.delete(stream.nextIndex); stream.nextIndex += 1;
-      try { stream.emit({ type: "audio", index: item.index, text: item.text, audioBase64: item.result.audioBase64, sampleRate: item.result.sampleRate || 24000, durationMs: item.result.durationMs || 0 }); } catch {}
-    }
-  }
-  flushTurnStreamText(stream) {
-    if (!stream || stream.finished) return;
-    let buffer = stream.pendingText || ""; stream.pendingText = "";
-    if (stream.suppress) { stream.finished = true; stream.textDone = true; this.pumpTurnStreamTts(stream); this.settleTurnStreamWaiters(stream); return; }
-    const marker = this.streamMarkerAt(buffer); if (marker >= 0) { buffer = buffer.slice(0, marker); stream.suppress = true; }
-    this.cutTurnStreamBuffer(stream, buffer, true);
-    stream.finished = true; stream.textDone = true;
-    this.pumpTurnStreamTts(stream);
-    this.settleTurnStreamWaiters(stream);
-  }
-  async waitTurnStreamAudio(stream) {
-    if (stream.failure) throw stream.failure;
-    if (!(stream.textDone && stream.active === 0 && stream.queue.length === 0)) await new Promise((resolve, reject) => stream.waiters.push({ resolve, reject }));
-    if (stream.failure) throw stream.failure;
-    this.drainTurnStreamAudio(stream);
-    if (stream.ready.size > 0 || stream.queue.length > 0 || stream.active > 0) throw new Error("语音片段顺序异常");
-  }
   handleCallLlmStream(options, next) {
     const active = this.activeCall;
     if (!active || !options || options.sessionId !== active.sessionId || !Array.isArray(options.messages)) return next();
@@ -1136,14 +1040,7 @@ export class VoiceCallHost {
     const slim = Object.assign({}, options, { system, messages: kept, maxTokens: Math.min(Number(options.maxTokens) || 512, 512) });
     if (!this._fastCallRequests) this._fastCallRequests = new WeakSet();
     this._fastCallRequests.add(slim);
-    const self = this;
-    return (async function* () {
-      for await (const chunk of self.ctx.llm.stream(slim)) {
-        if (chunk && chunk.type === "text-delta") { const turn = self.activeTurnStream; if (turn && turn.callId === active.id) self.appendTurnStreamText(turn, chunk.text); }
-        if (chunk && chunk.type === "finish") { const finish = chunk.reason && chunk.reason.kind; const turn = self.activeTurnStream; if (turn && turn.callId === active.id) { if (finish === "stop") self.flushTurnStreamText(turn); else turn.pendingText = ""; } }
-        yield chunk;
-      }
-    })();
+    return this.ctx.llm.stream(slim);
   }
   async transcribe(payload = {}) {
     await this.ready; const call = this.requireActive(payload.callId);
@@ -1166,7 +1063,7 @@ export class VoiceCallHost {
     return { speech: normalized.speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
   }
 
-  async callTurn(payload = {}, options = {}) {
+  async callTurn(payload = {}) {
     await this.ready; const call = this.requireActive(payload.callId);
     if (call.pendingTurn || call.nudging) throw new AppError('TURN_BUSY', '我还在回应上一句，稍等一下。');
     const text = String(payload.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 6000);
@@ -1178,23 +1075,15 @@ export class VoiceCallHost {
     let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
     if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
     this.injectCallPrompt(call, agent);
-    const stream = options && typeof options.emit === 'function' ? { emit: options.emit, callId: call.id, pendingText: '', suppress: false, finished: false, closed: false, pieces: [], queue: [], active: 0, firstDone: false, textDone: false, ready: new Map(), nextIndex: 0, failure: null, waiters: [] } : null;
-    if (stream) { if (this.activeTurnStream) throw new AppError('TURN_BUSY', '我还在回应上一句，稍等一下。'); this.activeTurnStream = stream; }
-    try {
-      const raw = await this.sendToAgent(call, agent, text);
-      if (stream) this.flushTurnStreamText(stream);
-      const reply = await this.finalizeSpokenReply(call, raw, { userText: text });
-      const at = Date.now(); call.transcript.push({ role: 'user', text, at: now }, { role: 'assistant', text: reply.speech, at }); call.lastActivityAt = at;
-      this.syncCallState(call); await this.persistState();
-      const job = this.memoryQueue.run(() => this.updateMemoryFromTurn(call, text, reply.speech));
-      const wrapped = job.then(() => undefined, () => undefined); call.memoryJob = wrapped; call.memoryPending = true; wrapped.finally(() => { if (call.memoryJob === wrapped) call.memoryPending = false; });
-      const segments = splitSpeechSegments(reply.speech, 240);
-      const value = { callId: call.id, userText: text, assistantText: reply.speech, speechText: reply.speech, segments, stage: reply.stage, language: reply.language, languageFallback: reply.languageFallback, model: call.model, memoryPending: true, lastMemoryUpdate: call.lastMemoryUpdate || null };
-      if (stream) { await this.waitTurnStreamAudio(stream); stream.emit({ type: 'done', value }); }
-      return value;
-    } finally { if (stream) { if (this.activeTurnStream === stream) this.activeTurnStream = null; } }
+    const raw = await this.sendToAgent(call, agent, text);
+    const reply = await this.finalizeSpokenReply(call, raw, { userText: text });
+    const at = Date.now(); call.transcript.push({ role: 'user', text, at: now }, { role: 'assistant', text: reply.speech, at }); call.lastActivityAt = at;
+    this.syncCallState(call); await this.persistState();
+    const job = this.memoryQueue.run(() => this.updateMemoryFromTurn(call, text, reply.speech));
+    const wrapped = job.then(() => undefined, () => undefined); call.memoryJob = wrapped; call.memoryPending = true; wrapped.finally(() => { if (call.memoryJob === wrapped) call.memoryPending = false; });
+    const segments = splitSpeechSegments(reply.speech, 240);
+    return { callId: call.id, userText: text, assistantText: reply.speech, speechText: reply.speech, segments, stage: reply.stage, language: reply.language, languageFallback: reply.languageFallback, model: call.model, memoryPending: true, lastMemoryUpdate: call.lastMemoryUpdate || null };
   }
-
   async decideSilenceNudge(call, kind) {
     try {
       await this.refreshMemoryCache();
@@ -1504,16 +1393,6 @@ export class VoiceCallHost {
     }
   }
 
-  async handleTurnStream(payload, req, res) {
-    res.writeHead(200, { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-cache, no-transform", "x-accel-buffering": "no" });
-    const emit = (event) => { if (res.writableEnded) return; try { res.write(JSON.stringify(event) + "\n"); } catch {} };
-    let closed = false;
-    const onClose = () => { if (res.writableEnded || closed) return; closed = true; try { const call = this.activeCall; if (call) { if (this.activeTurnStream) this.activeTurnStream.closed = true; call.pendingTurn?.abort(new AppError("CALL_ENDED", "通话已结束。")); call.scope?.agent?.cancel({ kind: "user" }); } } catch {} };
-    res.on("close", onClose);
-    try { await this.callTurn(payload, { emit }); }
-    catch (error) { emit({ type: "error", error: { code: error && error.code ? String(error.code) : "INTERNAL", message: error && error.message ? error.message : String(error) } }); }
-    finally { if (this.activeTurnStream) this.activeTurnStream.closed = true; try { res.off("close", onClose); } catch {} try { res.end(); } catch {} }
-  }
   async handle(req, res) {
     try {
       const url = new URL(req.url || '/', 'http://whale.local'); let rel = url.pathname.slice(API_PREFIX.length).replace(/^\/+/, '');
@@ -1534,7 +1413,6 @@ export class VoiceCallHost {
       if (req.method === 'GET' && rel.startsWith('live2d/')) { await this.live2d.handleGet(rel, url, res); return; }
       if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '只接受 POST 请求' } }); return; }
       let payload = {}; const raw = await readBody(req, MAX_HTTP_BODY); if (raw.length > 0) { try { payload = JSON.parse(raw.toString('utf8')); } catch { sendJson(res, 400, { ok: false, error: { code: 'BAD_JSON', message: '请求正文不是有效 JSON' } }); return; } if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: '请求正文格式不正确' } }); return; } }
-      if (rel === 'call.turn-stream') { await this.handleTurnStream(payload, req, res); return; }
       const value = await this.dispatch(rel, payload); sendJson(res, 200, { ok: true, value });
     } catch (error) {
       const code = error && error.code ? String(error.code) : 'INTERNAL'; const message = error && error.message ? error.message : String(error);
