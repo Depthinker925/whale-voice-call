@@ -540,13 +540,7 @@ window.__ModuleLoader__.load({
           // Synthesize the complete reply as one uninterrupted buffer, then play it.
           const response = await api('call.speak', { callId: callId || this.call.id, text: fullText });
           if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-          let info;
-          if (response && (response.format === 'mp3' || (response.mimeType && /mpeg|mp3/i.test(response.mimeType)))) {
-            const binary = atob(response.audioBase64 || ''); const bytes = new Uint8Array(binary.length); for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-            const audioBuffer = await ctx.decodeAudioData(bytes.buffer);
-            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-            info = this.enqueueAudioBuffer(ctx, audioBuffer);
-          } else info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
+          const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
           const reveal = this.reveal;
           if (reveal) { reveal.cues.push({ start: 0, end: reveal.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); reveal.searchFrom = reveal.text.length; this.ensureRevealTimer(); }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);

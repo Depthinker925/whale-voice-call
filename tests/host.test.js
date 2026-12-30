@@ -136,7 +136,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     } },
     get: () => undefined,
   };
-  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true, fastTts: false });
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
   try {
     await host.ready; const saved = await host.saveSettings({ sessionId: 's1' }); assert.equal(saved.settings.sessionId, 's1');
     const boot = await host.bootstrap(); assert.equal(boot.speech.ready, true); assert.equal(boot.tts.ready, true); assert.equal(boot.sessions[0].title, '小小通话'); assert.equal(boot.sessions[0].model.model, 'fake-model');

@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction } from '../src/languages.js';
-import { detectEdgeLanguage, resolveEdgeVoice } from '../src/fast-tts.js';
 import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from '../src/settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, AUTO_START, AUTO_END } from '../src/memory.js';
 import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
@@ -392,17 +391,3 @@ test('bundled Live2D model is complete and loads from assets/live2d/dafeiyu', as
   assert.ok(assets.motions.Ambient && assets.motions.Ambient.includes('IDLE.motion3.json'));
 });
 
-
-test('Edge TTS voice mapping follows gender, explicit language and auto-detected script', () => {
-  assert.equal(resolveEdgeVoice('stella', 'zh', '你好'), 'zh-CN-XiaoxiaoNeural');
-  assert.equal(resolveEdgeVoice('tide', 'zh', '你好'), 'zh-CN-YunxiNeural');
-  assert.equal(resolveEdgeVoice('stella', 'en', 'Hello'), 'en-US-AvaNeural');
-  assert.equal(resolveEdgeVoice('tide', 'en', 'Hello'), 'en-US-AndrewNeural');
-  assert.equal(resolveEdgeVoice('stella', 'ja', 'こんにちは'), 'ja-JP-NanamiNeural');
-  assert.equal(resolveEdgeVoice('stella', 'auto', 'Hello there'), 'en-US-AvaNeural');
-  assert.equal(resolveEdgeVoice('stella', 'auto', 'こんにちは'), 'ja-JP-NanamiNeural');
-  assert.equal(resolveEdgeVoice('stella', 'auto', '你好呀'), 'zh-CN-XiaoxiaoNeural');
-  assert.equal(detectEdgeLanguage('안녕하세요'), 'ko');
-  assert.equal(detectEdgeLanguage('สวัสดี'), 'th');
-  assert.equal(detectEdgeLanguage('مرحبا'), 'ar');
-});
