@@ -376,7 +376,9 @@ test('progress-frame vector data covers all 96 traced loading-bar frames', () =>
   const data = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets', 'progress-frames.json'), 'utf8'));
   assert.equal(data.frames.length, 96);
   assert.equal(data.y0, 170); assert.equal(data.levels, 15);
-  assert.ok(data.frames[0].includes('7a:50.280.f'), 'the first frame starts with the full 640x16 white scanline at y=292');
+  const firstRows = new Map(data.frames[0].split('/').map(row => [row.split(':')[0], row]));
+  assert.ok(firstRows.get('82').includes('50.280.f'), 'the full-width centre row of the white scanline is intact');
+  assert.ok(!firstRows.get('7a').includes('50.280.f') && firstRows.has('7a'), 'the top row has rounded capsule ends instead of square corners');
   assert.ok(data.frames[95].length > 0 && data.frames[95].length < data.frames[0].length, 'the last frame keeps only faint particle remnants');
 });
 

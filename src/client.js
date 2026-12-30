@@ -51,8 +51,6 @@ window.__ModuleLoader__.load({
     function assetUrl(path) { return new URL('whale-voice-call/api/' + path, document.baseURI).toString(); }
     function hangupSoundUrl(name) { return assetUrl('hangup-sound?name=' + encodeURIComponent(name === 'glass' ? 'glass' : 'wood')); }
     let progressFramesPromise = null;
-    let progressAtlasPromise = null;
-    let progressAtlasReady = null;
     function decodeProgressFrame(text, y0) {
       const rows = []; if (!text) return rows;
       for (const rowText of String(text).split('/')) {
@@ -64,7 +62,7 @@ window.__ModuleLoader__.load({
       return rows;
     }
     function loadProgressFrames() {
-      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=1'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
+      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=2'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
       return progressFramesPromise;
     }
     /** Progress is driven only by real generated units (LLM characters + synthesized PCM bytes), never by a timer. */
@@ -72,39 +70,6 @@ window.__ModuleLoader__.load({
       const llm = Math.pow(Math.max(0, Math.min(1, (Number(llmChars) || 0) / 40)), 1.6);
       const tts = Math.pow(Math.max(0, Math.min(1, (Number(ttsBytes) || 0) / 96000)), 1.6);
       return Math.max(0, Math.min(0.98, 0.42 * llm + 0.56 * tts));
-    }
-    /** Bake the 96 vector frames once into two small transparent atlases (400x130 cells); playback is one drawImage per frame. */
-    function prepareProgressAtlas() {
-      if (progressAtlasPromise) return progressAtlasPromise;
-      progressAtlasPromise = loadProgressFrames().then(data => new Promise(resolve => {
-        if (!data || !Array.isArray(data.frames) || !data.frames.length || typeof document === 'undefined') { resolve(null); return; }
-        const cellW = 400, cellH = 130, cols = 4, rows = 12, perAtlas = 48, total = Math.min(96, data.frames.length), y0 = Number(data.y0) || 170, levels = Number(data.levels) || 15;
-        const targets = [];
-        for (let i = 0; i < 2; i++) { const canvas = document.createElement('canvas'); canvas.width = cols * cellW; canvas.height = rows * cellH; const ctx = canvas.getContext('2d'); if (!ctx) { resolve(null); return; } targets.push({ canvas, ctx }); }
-        const atlas = { cellW, cellH, cols, rows, perAtlas, total, y0, levels, atlases: targets.map(item => item.canvas) };
-        const lineTop = (292 - y0) * 0.5, lineCenter = lineTop + 4;
-        const roundEnd = (ctx, capX, centerX) => {
-          const pixels = ctx.getImageData(capX, lineTop, 4, 8).data; let filled = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 127) filled++;
-          if (filled < 20) return;
-          ctx.save(); ctx.beginPath(); ctx.rect(capX, lineTop, 4, 8); ctx.clip(); ctx.globalCompositeOperation = 'destination-in';
-          ctx.beginPath(); ctx.arc(centerX, lineCenter, 4, 0, Math.PI * 2); ctx.fillStyle = '#000'; ctx.fill(); ctx.restore();
-        };
-        let index = 0;
-        const paint = (limit) => {
-          const end = Math.min(total, index + limit);
-          for (; index < end; index++) {
-            const rowsData = decodeProgressFrame(data.frames[index], y0);
-            const which = index < perAtlas ? 0 : 1; const local = index % perAtlas; const col = local % cols; const row = Math.floor(local / cols); const ctx = targets[which].ctx;
-            ctx.save(); ctx.beginPath(); ctx.rect(col * cellW, row * cellH, cellW, cellH); ctx.clip(); ctx.translate(col * cellW, row * cellH); ctx.scale(0.5, 0.5); ctx.fillStyle = '#ffffff';
-            for (const [rowY, runs] of rowsData) for (const run of runs) { ctx.globalAlpha = run[2] / levels; ctx.fillRect(run[0], rowY - y0, run[1], 1); }
-            ctx.restore();
-            roundEnd(ctx, 40, 44); roundEnd(ctx, 356, 356);
-          }
-          if (index < total) setTimeout(() => paint(1), 0); else { progressAtlasReady = atlas; resolve(atlas); }
-        };
-        paint(1);
-      })).catch(error => { progressAtlasPromise = null; try { console.warn('[whale-voice-call] progress atlas unavailable', error && error.message || error); } catch {} return null; });
-      return progressAtlasPromise;
     }
 
     const HANGUP_SOUND_OPTIONS = [
@@ -252,7 +217,7 @@ window.__ModuleLoader__.load({
       constructor(options) {
         this.onSnapshot = options.onSnapshot; this.preferredMode = options.preferredMode === 'tap' ? 'tap' : 'auto';
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
-        this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null; this.replyWaiting = false;
+        this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null; this.replyWaiting = false; this.waitingVisible = false; this.replyWaitTimer = null;
         this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
         this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
         this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
@@ -262,8 +227,15 @@ window.__ModuleLoader__.load({
         this.lanFallback = !(typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
       }
       effectiveMode() { return this.lanFallback ? 'recorder' : this.preferredMode; }
-      snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice, stage: this.stage, waiting: this.replyWaiting === true }; }
+      snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice, stage: this.stage, waiting: this.replyWaiting === true && this.waitingVisible === true }; }
       emit() { if (!this.destroyed) { try { this.onSnapshot(this.snapshot()); } catch {} } }
+      clearReplyWaitTimer() { if (this.replyWaitTimer) { clearTimeout(this.replyWaitTimer); this.replyWaitTimer = null; } }
+      startReplyWaiting() {
+        this.clearReplyWaitTimer(); this.replyWaiting = true; this.waitingVisible = false;
+        this.replyWaitTimer = setTimeout(() => { this.replyWaitTimer = null; if (this.destroyed || !this.replyWaiting) return; this.waitingVisible = true; this.emit(); }, 500);
+        if (this.replyWaitTimer && typeof this.replyWaitTimer.unref === 'function') this.replyWaitTimer.unref();
+      }
+      stopReplyWaiting() { this.clearReplyWaitTimer(); this.replyWaiting = false; this.waitingVisible = false; }
       ensurePlayCtx() {
         if (!this.playCtx) {
           const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return null;
@@ -350,7 +322,7 @@ window.__ModuleLoader__.load({
       }
       resetTurnState() {
         this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
-        this.replyWaiting = false;
+        this.stopReplyWaiting();
         this.clearSilenceTimers(); this.stopReveal(true); clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback();
         this.captionSeq = 0; this.lastUserSpeechAt = 0;
       }
@@ -517,7 +489,7 @@ window.__ModuleLoader__.load({
       }
       async runTurn(text) {
         this.processing = true; this.error = ''; this.noteUserSpeech();
-        this.replyWaiting = true;
+        this.startReplyWaiting();
         this.pushCaption('user', text, { animate: true });
         this.phase = 'thinking'; this.status = ''; this.emit();
         let assistantEntry = null;
@@ -531,10 +503,10 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (!this.destroyed) {
             if (assistantEntry && assistantEntry.visibleChars === 0) assistantEntry.visibleChars = assistantEntry.text.length;
-            this.replyWaiting = false;
+            this.stopReplyWaiting();
             this.error = error && error.message || String(error); this.emit();
           }
-        } finally { if (!this.destroyed) { this.processing = false; this.replyWaiting = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
+        } finally { if (!this.destroyed) { this.processing = false; this.stopReplyWaiting(); if (!this.ended && this.call) await this.afterTurnReady(); } }
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
@@ -596,18 +568,18 @@ window.__ModuleLoader__.load({
         try {
           const raw = (segments || []).map(item => String(item || '').trim()).filter(Boolean);
           const fullText = String(options.text || (entry && entry.text) || raw.join('')).trim();
-          if (!fullText) { this.replyWaiting = false; if (entry) this.finishReveal(); else this.emit(); return; }
+          if (!fullText) { this.stopReplyWaiting(); if (entry) this.finishReveal(); else this.emit(); return; }
           // Synthesize the complete reply as one uninterrupted buffer, then play it.
           const response = await api('call.speak', { callId: callId || this.call.id, text: fullText });
           if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
           const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
-          this.replyWaiting = false; this.emit();
+          this.stopReplyWaiting(); this.emit();
           const reveal = this.reveal;
           if (reveal) { reveal.cues.push({ start: 0, end: reveal.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); reveal.searchFrom = reveal.text.length; this.ensureRevealTimer(); }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
           if (gen === this.playbackGen) this.finishReveal();
         } catch (error) {
-          if (!this.destroyed && gen === this.playbackGen) { this.replyWaiting = false; this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
+          if (!this.destroyed && gen === this.playbackGen) { this.stopReplyWaiting(); this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
         }
       }
       enqueuePcm(ctx, audioBase64, sampleRate) {
@@ -657,7 +629,7 @@ window.__ModuleLoader__.load({
       }
       markEndedFromHost(state) {
         if (this.ended) return;
-        this.ended = true; this.processing = false; this.replyWaiting = false; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.phase = 'ended'; this.status = '通话已结束';
+        this.ended = true; this.processing = false; this.stopReplyWaiting(); this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.phase = 'ended'; this.status = '通话已结束';
         try { const recent = state && state.recentCalls && state.recentCalls.find(item => item.id === this.call.id); if (recent && this.call) this.call = Object.assign({}, this.call, { status: 'ended', endedAt: recent.endedAt, durationMs: recent.durationMs }); } catch {}
         this.emit();
       }
@@ -671,7 +643,7 @@ window.__ModuleLoader__.load({
       async end() {
         if (this.ended || !this.call || this.phase === 'ending') return;
         const callId = this.call.id; const midReply = this.isMidReplyActive();
-        this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.replyWaiting = false; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
+        this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.stopReplyWaiting(); this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
         try {
           const result = await api('call.end', { callId, midReply });
           const endedAt = result.call && result.call.endedAt || Date.now();
@@ -701,7 +673,7 @@ window.__ModuleLoader__.load({
         return Math.max(0, Math.min(1, this.mouthEnv));
       }
       destroy() {
-        this.destroyed = true; this.startCancelled = true; this.replyWaiting = false; try { if (this.startController) this.startController.abort(); } catch {}
+        this.destroyed = true; this.startCancelled = true; this.stopReplyWaiting(); try { if (this.startController) this.startController.abort(); } catch {}
         clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null;
         this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); this.stopReveal(true);
         try { if (this.micStream) this.micStream.getTracks().forEach(track => track.stop()); } catch {}
@@ -877,10 +849,10 @@ window.__ModuleLoader__.load({
       ".wvc-retry{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:26px 0}",
       "@media(max-width:720px){.wvc-settings{padding:18px 14px 70px}.wvc-title{font-size:24px}.wvc-grid2{grid-template-columns:1fr}.wvc-section{padding:16px;border-radius:14px}.wvc-row{align-items:flex-start}.wvc-tabs{gap:20px}.wvc-btn{min-height:44px}.wvc-gallery{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}}",
       "/* —— telephone scene artwork: deliberately independent from DSH theme tokens —— */",
-      ".wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--dsw-alias-bg-base,#0b1020);background:color-mix(in srgb,var(--dsw-alias-bg-base,#0b1020) 92%,transparent);background-image:radial-gradient(1100px 520px at 50% 0%,color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 14%,transparent),transparent 72%);backdrop-filter:blur(30px) saturate(1.25);-webkit-backdrop-filter:blur(30px) saturate(1.25);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#f6f9ff;box-sizing:border-box}",
+      ".wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--dsw-alias-bg-base,#0b1020);background:color-mix(in srgb,var(--dsw-alias-bg-base,#0b1020) 96%,transparent);background-image:radial-gradient(1100px 520px at 50% 0%,color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 14%,transparent),transparent 72%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#f6f9ff;box-sizing:border-box}",
       ".wvc-portal *{box-sizing:border-box}",
       ".wvc-phone{position:relative;display:flex;flex-direction:column;width:min(420px,100%);height:min(820px,calc(100dvh - 32px));min-height:570px;border-radius:42px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;background:radial-gradient(130% 75% at 50% 0%,#263d66 0%,#101a30 36%,#070b14 72%,#04060b 100%);box-shadow:0 40px 110px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.14);isolation:isolate}",
-      ".wvc-phone::before{content:\"\";position:absolute;z-index:0;left:50%;top:12%;width:360px;height:360px;transform:translateX(-50%);background:radial-gradient(circle,rgba(77,124,255,.36),rgba(29,154,207,.11) 45%,transparent 70%);filter:blur(22px);pointer-events:none}",
+      ".wvc-phone::before{content:\"\";position:absolute;z-index:0;left:50%;top:12%;width:360px;height:360px;transform:translateX(-50%);background:radial-gradient(circle,rgba(77,124,255,.36),rgba(29,154,207,.11) 45%,transparent 70%);pointer-events:none}",
       ".wvc-phone-top{position:relative;z-index:2;display:flex;align-items:center;justify-content:space-between;padding:calc(18px + env(safe-area-inset-top,0px)) 24px 0;flex:0 0 auto}",
       ".wvc-brand{font-size:10px;letter-spacing:.24em;font-weight:750;color:rgba(226,236,255,.58)}",
       ".wvc-close-btn{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:50%;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.07);color:rgba(235,243,255,.8);cursor:pointer}",
@@ -987,7 +959,7 @@ window.__ModuleLoader__.load({
       ".wvc-live2d-host{position:absolute;inset:0;z-index:2;opacity:0;transition:opacity .7s ease}",
       ".wvc-live2d-host--live{opacity:1}",
       ".wvc-live2d-canvas{display:block;width:100%;height:100%}",
-      ".wvc-stage-empty{position:absolute;inset:0;z-index:0;background:radial-gradient(46% 38% at 50% 46%,rgba(95,151,255,.28),transparent 72%);filter:blur(2px)}",
+      ".wvc-stage-empty{position:absolute;inset:0;z-index:0;background:radial-gradient(46% 38% at 50% 46%,rgba(95,151,255,.28),transparent 72%)}",
       ".wvc-stage-loading{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:rgba(6,12,24,.4)}",
       ".wvc-stage-loading .wvc-spinner{width:16px;height:16px;border-width:1.5px}",
       ".wvc-stage-debug{position:absolute;left:50%;top:8%;transform:translateX(-50%);z-index:5;padding:5px 10px;border-radius:9px;background:rgba(0,0,0,.62);color:#fff;font-size:11px;line-height:1.4;white-space:nowrap;pointer-events:none}",
@@ -995,7 +967,7 @@ window.__ModuleLoader__.load({
       ".wvc-call-captions::-webkit-scrollbar{display:none}",
       ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto}",
       ".wvc-call-bubble--user{align-self:flex-end;background:linear-gradient(135deg,rgba(75,134,255,.97),rgba(39,93,214,.97));color:#fff;border-bottom-right-radius:5px}",
-      ".wvc-call-bubble--assistant{align-self:flex-start;background:rgba(10,17,31,.62);border:1px solid rgba(255,255,255,.12);color:rgba(248,251,255,.97);border-bottom-left-radius:5px;backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);text-shadow:0 1px 8px rgba(0,0,0,.35)}",
+      ".wvc-call-bubble--assistant{align-self:flex-start;background:rgba(10,17,31,.76);border:1px solid rgba(255,255,255,.12);color:rgba(248,251,255,.97);border-bottom-left-radius:5px;text-shadow:0 1px 8px rgba(0,0,0,.35)}",
       ".wvc-call-bubble--enter{animation:wvc-call-in .3s ease both}",
       ".wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-send .46s cubic-bezier(.2,.75,.2,1) both}",
       "@keyframes wvc-call-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}",
@@ -1041,34 +1013,36 @@ window.__ModuleLoader__.load({
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
 function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
 
-    // The reference progress bar is traced frame by frame into transparent vector runs and baked
-    // into code-generated atlases. Each tick only composites one 400x130 cell (30fps); progress
-    // comes from the host's real streamed LLM character count and synthesized TTS byte count.
+    // The reference progress bar is traced frame by frame into transparent vector runs and
+    // drawn directly onto a 400x130 canvas (30fps, no atlas, no bitmap, no CSS filter).
+    // Progress comes from the host's real streamed LLM character count and TTS byte count.
     function WaitingProgress({ stage, callId }) {
       const canvasRef = useRef(null);
       useEffect(() => {
-        prepareProgressAtlas();
+        loadProgressFrames();
         const canvas = canvasRef.current; if (!canvas || typeof canvas.getContext !== 'function') return undefined;
         const context = canvas.getContext('2d'); if (!context) return undefined;
         canvas.width = 400; canvas.height = 130;
         const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
-        let atlas = progressAtlasReady; let frame = -1; let stopped = false; let reading = false; let pollTimer = 0;
-        let counts = { llmChars: 0, ttsBytes: 0 }; let shown = 0; let last = 0;
-        prepareProgressAtlas().then(result => { if (result && !stopped) atlas = result; });
+        let data = null; let frame = -1; let stopped = false; let reading = false; let pollTimer = 0; let shown = 0; let last = 0;
+        let counts = { llmChars: 0, ttsBytes: 0 };
+        loadProgressFrames().then(result => { if (!stopped && result) data = result; });
         const readProgress = () => {
           if (stopped || reading || !callId) return;
           reading = true;
           api('call.progress', { callId }).then(value => { if (!stopped && value) counts = { llmChars: Math.max(0, Number(value.llmChars) || 0), ttsBytes: Math.max(0, Number(value.ttsBytes) || 0) }; }).catch(() => {}).finally(() => { reading = false; if (!stopped) pollTimer = setTimeout(readProgress, 120); });
         };
-        const targetProgress = () => generationProgress(counts.llmChars, counts.ttsBytes);
-        const paintAtlas = index => {
-          if (!atlas || index === frame) return;
-          frame = index; context.clearRect(0, 0, 400, 130);
-          const which = index < atlas.perAtlas ? 0 : 1; const local = index % atlas.perAtlas; const col = local % atlas.cols; const row = Math.floor(local / atlas.cols);
-          context.drawImage(atlas.atlases[which], col * atlas.cellW, row * atlas.cellH, atlas.cellW, atlas.cellH, 0, 0, atlas.cellW, atlas.cellH);
+        const paintFrame = index => {
+          if (!data || index === frame) return;
+          frame = index;
+          context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130);
+          context.setTransform(0.5, 0, 0, 0.5, 0, 0); context.fillStyle = '#ffffff';
+          const rows = decodeProgressFrame(data.frames[index], data.y0); const levels = Number(data.levels) || 15;
+          for (let r = 0; r < rows.length; r++) { const rowY = rows[r][0] - data.y0; const runs = rows[r][1]; for (let j = 0; j < runs.length; j++) { const run = runs[j]; context.globalAlpha = run[2] / levels; context.fillRect(run[0], rowY, run[1], 1); } }
+          context.globalAlpha = 1; context.setTransform(1, 0, 0, 1, 0, 0);
         };
         const paintFallback = progress => {
-          context.clearRect(0, 0, 400, 130); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
+          context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
           const erode = clamp((progress - 0.04) / 0.92, 0, 1); const front = 40 + erode * 320;
           if (front < 352) { context.strokeStyle = '#ffffff'; context.lineWidth = 8; context.lineCap = 'round'; context.beginPath(); context.moveTo(front + 4, 65); context.lineTo(356, 65); context.stroke(); }
           context.globalAlpha = 1;
@@ -1076,8 +1050,8 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const tick = () => {
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
           const dt = last ? Math.min(0.1, Math.max(0.001, (now - last) / 1000)) : 0.03; last = now;
-          shown += (targetProgress() - shown) * (1 - Math.exp(-dt / 0.07));
-          if (atlas) { const index = clamp(Math.round(clamp((shown - 0.04) / 0.92, 0, 1) * (atlas.total - 1)), 0, atlas.total - 1); paintAtlas(index); }
+          shown += (generationProgress(counts.llmChars, counts.ttsBytes) - shown) * (1 - Math.exp(-dt / 0.07));
+          if (data) paintFrame(clamp(Math.round(clamp((shown - 0.04) / 0.92, 0, 1) * (data.frames.length - 1)), 0, data.frames.length - 1));
           else paintFallback(shown);
         };
         pollTimer = setTimeout(readProgress, 120);
@@ -1615,7 +1589,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       useEffect(() => {
         if (!ui.open) return undefined;
         let cancelled = false;
-        prepareProgressAtlas();
+        loadProgressFrames();
         autoStartedRef.current = false; leavingRef.current = false; closedRef.current = false; pinnedRef.current = true;
         setBoot(null); setSnap(EMPTY_SNAPSHOT); setHasEngine(false); setLoadError(''); setDialogError(''); setBusyAction(false); setLeaving(false); setNowTick(Date.now());
         api('bootstrap', { includeSessions: false }).then(value => { if (!cancelled) setBoot(value); }).catch(error => { if (!cancelled) setLoadError(error && error.message || String(error)); });

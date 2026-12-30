@@ -31,7 +31,7 @@ function makeHarness(options = {}) {
     if (action === 'call.start' && options.slowStart) { return await new Promise((resolve, reject) => { const signal = init && init.signal; if (signal) signal.addEventListener('abort', () => { hostStarted = true; const error = new Error('aborted'); error.name = 'AbortError'; reject(error); }, { once: true }); }); }
     if (action === 'call.turn' && options.turnDelayMs) await new Promise(resolve => setTimeout(resolve, options.turnDelayMs));
     if (action === 'call.speak' && options.speakDelayMs) await new Promise(resolve => setTimeout(resolve, options.speakDelayMs));
-    if (action === 'call.start') value = { attached: false, call: callInfo };
+    if (action === 'call.start') { hostStarted = true; value = { attached: false, call: callInfo }; }
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
     else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], stage: options.turnStage || { v: 1, emotion: 'happy', intensity: 0.67 }, language: 'auto', model: callInfo.model };
     else if (action === 'call.nudge') value = options.nudgeResponse || { speak: false };
@@ -352,29 +352,31 @@ test('progress is driven by real generated characters/bytes and accelerates (slo
   assert.ok(progress(10, 24000) > 0 && progress(10, 24000) < progress(40, 96000));
 });
 
-test('waiting progress stays on from sending until the complete reply audio is ready', async () => {
-  const snapshots = []; const { mod } = makeHarness({ turnDelayMs: 60, speakDelayMs: 80 });
+test('waiting progress appears 500ms after sending and clears when audio is ready', async () => {
+  const snapshots = []; const { mod } = makeHarness({ turnDelayMs: 80, speakDelayMs: 950 });
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot: value => snapshots.push(value) });
   try {
     await engine.start({ sessionId: 's1' });
     assert.equal(engine.snapshot().waiting, false);
     const run = engine.runTurn('你好');
-    assert.equal(engine.snapshot().waiting, true, 'progress appears as soon as the message is sent');
-    await new Promise(resolve => setTimeout(resolve, 30));
-    assert.equal(engine.snapshot().waiting, true, 'progress stays during model generation');
-    await new Promise(resolve => setTimeout(resolve, 80));
-    assert.equal(engine.snapshot().waiting, true, 'progress stays during one-shot speech synthesis');
+    assert.equal(engine.snapshot().waiting, false, 'progress waits 500ms before appearing');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(engine.snapshot().waiting, false, 'no progress bar in the first 500ms of model generation');
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(engine.snapshot().waiting, true, 'progress appears after 500ms while speech synthesis is still running');
     await run;
     assert.equal(engine.snapshot().waiting, false, 'progress disappears when the reply audio is ready to speak');
     assert.ok(snapshots.some(value => value.waiting === true));
-    engine.sendText('再来一句').catch(() => {});
-    await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(engine.snapshot().waiting, true, 'the next message shows the progress again');
+    const second = engine.sendText('再来一句');
+    await new Promise(resolve => setTimeout(resolve, 300));
+    assert.equal(engine.snapshot().waiting, false, 'the next message also waits 500ms before showing progress');
+    await new Promise(resolve => setTimeout(resolve, 350));
+    assert.equal(engine.snapshot().waiting, true, 'the next message shows the progress after the delay');
     await engine.end();
     assert.equal(engine.snapshot().waiting, false, 'hanging up clears the progress');
+    await second.catch(() => {});
   } finally { engine.destroy(); }
 });
-
 
 test('lip-sync volume drives the face but never shakes the head or body posture', () => {
   const { mod } = makeHarness();
