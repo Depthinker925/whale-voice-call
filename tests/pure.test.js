@@ -254,6 +254,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(prompt, /VISUAL SELF-DIRECTION/);
   assert.ok(prompt.includes('<!--wvc-stage'), 'the call prompt offers the optional private visual control comment to the model');
   assert.match(prompt, /Omission is always allowed/);
+  assert.match(prompt, /face one of auto\|neutral\|shy/);
   assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control comment');
   assert.match(prompt, /Do not use Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
@@ -298,11 +299,13 @@ test('hidden stage tags parse and strip safely; local fallback stays conservativ
   const parsed = parseStageMarker('你好呀。\n<!--wvc-stage {"v":1,"emotion":"shy","intensity":0.7,"gesture":"chest_hand"}-->');
   assert.equal(parsed.text, '你好呀。');
   assert.deepEqual(parsed.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
-  const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"happy","gesture":"nod","idle":"relax"}-->');
+  const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"shy","gesture":"nod","idle":"relax"}-->');
   assert.equal(directed.text, '好呀。');
-  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'happy', idle: 'relax' });
+  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'shy', idle: 'relax' });
   const removedFace = parseStageMarker('嗯。<!--wvc-stage {"emotion":"happy","face":"playful"}-->');
   assert.equal(removedFace.stage.face, undefined, 'playful is no longer a selectable face');
+  const removedHappy = parseStageMarker('嗯。<!--wvc-stage {"emotion":"happy","face":"happy"}-->');
+  assert.equal(removedHappy.stage.face, undefined, 'disabled faces such as happy are ignored');
   const auto = parseStageMarker('嗯。<!--wvc-stage {"emotion":"neutral","face":"auto","gesture":"bogus","idle":"auto"}-->');
   assert.equal(auto.stage.face, undefined); assert.equal(auto.stage.gesture, undefined); assert.equal(auto.stage.idle, undefined);
   const bad = parseStageMarker('嗯。<!--wvc-stage {"emotion":"nonsense"}-->');

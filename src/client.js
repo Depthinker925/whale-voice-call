@@ -1090,35 +1090,13 @@ window.__ModuleLoader__.load({
     const LIVE2D_BODY_GESTURES = new Set(['nod', 'tilt', 'lean_in', 'soft_shake']);
     const MOOD_RECIPES = {
       neutral: { idle: 'idle', energy: 0.5, smile: 0.14, eyeSmile: 0.10, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.06 },
-      warm: { idle: 'relax', energy: 0.38, smile: 0.28, eyeSmile: 0.22, blush: 0.14, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.05 },
-      happy: { idle: 'idle', energy: 0.65, smile: 0.40, eyeSmile: 0.32, blush: 0.12, fang: 0.22, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.10 },
-      excited: { idle: 'idle', energy: 0.9, smile: 0.48, eyeSmile: 0.38, blush: 0.18, fang: 0.28, tears: 0, sweat: 0, smug: 0, squeeze: 0.28, brow: 0.15 },
       shy: { idle: 'relax', energy: 0.35, smile: 0.20, eyeSmile: 0.16, blush: 0.62, fang: 0.10, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.08 },
-      tender: { idle: 'relax', energy: 0.3, smile: 0.24, eyeSmile: 0.20, blush: 0.12, fang: 0, tears: 0.16, sweat: 0, smug: 0, squeeze: 0, brow: 0.04 },
-      sad: { idle: 'relax', energy: 0.25, smile: -0.12, eyeSmile: 0.04, blush: 0, fang: 0, tears: 0.30, sweat: 0, smug: 0, squeeze: 0, brow: 0.12 },
-      pout: { idle: 'idle', energy: 0.5, smile: 0.08, eyeSmile: 0.04, blush: 0, fang: 0.18, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.20 },
-      curious: { idle: 'idle', energy: 0.55, smile: 0.16, eyeSmile: 0.12, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.24 },
-      surprised: { idle: 'idle', energy: 0.7, smile: 0.12, eyeSmile: 0.05, blush: 0, fang: 0.20, tears: 0, sweat: 0.18, smug: 0, squeeze: 0, brow: 0.24 },
     };
-    /** Topic + mood classifier: text keywords first, then the reply's inferred emotion as a fallback. */
+    /** After user review only neutral and shy remain; shyness is recognized, everything else stays neutral. */
     function selectLive2DMood(replyText, userText, stage) {
-      const user = String(userText || '').replace(/\s+/g, ''); const reply = String(replyText || '').replace(/\s+/g, ''); const emotion = stage && stage.emotion || 'neutral'; const both = user + reply;
-      if (/难过|伤心|委屈|想哭|哭|崩溃|压力|焦虑|好累|累死|失眠|孤独|不开心|烦躁/.test(user)) return 'tender';
-      if (/生气|气死|讨厌|不理你|过分|欺负|吵架|烦死/.test(user)) return 'pout';
-      if (/喜欢你|爱你|想你|好看|漂亮|可爱|亲亲|抱抱/.test(user)) return 'shy';
-      if (/成功|通过|赢了|拿了|offer|录取|太好了|好耶|太棒|中奖/.test(both)) return 'excited';
-      if (/吃|饭|奶茶|火锅|鸡腿|摸鱼|零食|甜|好喝/.test(user) && emotion !== 'sad') return 'happy';
-      if (/游戏|动漫|电影|音乐|猫|狗|鲸鱼|大肥鱼/.test(user) && emotion !== 'sad') return 'happy';
-      if (emotion === 'playful' || /嘿嘿|逗你|才不|休想|坏蛋|笨蛋|傻瓜|鬼畜/.test(reply)) return 'happy';
+      const user = String(userText || '').replace(/\s+/g, ''); const reply = String(replyText || '').replace(/\s+/g, ''); const emotion = stage && stage.emotion || 'neutral';
       if (emotion === 'shy') return 'shy';
-      if (emotion === 'excited' || (emotion === 'happy' && /[!！]{2,}|好耶|太棒/.test(reply))) return 'excited';
-      if (emotion === 'happy') return 'happy';
-      if (emotion === 'sad' || /别怕|过来|听我说|悄悄|抱抱|对不起|抱歉|心疼/.test(reply)) return 'tender';
-      if (emotion === 'angry' || /哼|不理你|讨厌|生气/.test(reply)) return 'pout';
-      if (emotion === 'surprised' || /真的吗|没想到|竟然|天哪/.test(reply)) return 'surprised';
-      if (emotion === 'confused' || emotion === 'thinking' || /[？?]/.test(reply) || /为什么|怎么|想想|啥/.test(reply)) return 'curious';
-      if (/工作|学习|考试|开会|加班|项目|代码|任务|写/.test(user)) return 'warm';
-      if (/晚安|睡|休息|慢慢|别急|不急|陪着|一直在/.test(reply)) return 'warm';
+      if (/喜欢你|爱你|想你|好看|漂亮|可爱|亲亲|抱抱|害羞|脸红|不好意思|羞死|别看我/.test(user + reply)) return 'shy';
       return 'neutral';
     }
     /** Idle/relax is chosen from the current mood and how long the user has been quiet, not by a fixed animation loop. */
@@ -1144,10 +1122,7 @@ window.__ModuleLoader__.load({
       if (/[!！]/.test(source)) return 'finger_up';
       if (/啦|呀|嘛|呢|吧/.test(source)) return 'tilt';
       if (source.length >= 12) return 'nod';
-      if (moodName === 'warm' || moodName === 'tender' || moodName === 'shy') return 'chest_hand';
-      if (moodName === 'happy' || moodName === 'excited') return 'nod';
-      if (moodName === 'pout') return 'soft_shake';
-      if (moodName === 'curious' || moodName === 'surprised') return 'tilt';
+      if (moodName === 'shy') return 'chest_hand';
       return 'none';
     }
     /**
