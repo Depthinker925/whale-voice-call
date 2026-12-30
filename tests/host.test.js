@@ -161,7 +161,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
 test('silence nudges use a clean decision step and store only spoken assistant messages', async () => {
   const dir = await makeDir();
   const listeners = new Set(); const emitter = { on(name, fn) { if (name !== 'session/event') return () => {}; listeners.add(fn); return () => listeners.delete(fn); }, emit(name, ...args) { for (const fn of [...listeners]) fn(...args); } };
-  const session = { id: 's-nudge', seq: 0 }; let turnCounter = 0; let decisionRaw = '{"speak":false}'; let llmCalls = 0; const injected = []; const followups = []; const rawReply = '在呀，怎么啦？\n<!--wvc-stage {"emotion":"happy","intensity":0.8,"face":"playful","gesture":"nod","idle":"relax"}-->';
+  const session = { id: 's-nudge', seq: 0 }; let turnCounter = 0; let decisionRaw = '{"speak":false}'; let llmCalls = 0; const injected = []; const followups = []; const rawReply = '在呀，怎么啦？\n<!--wvc-stage {"emotion":"happy","intensity":0.8,"face":"happy","gesture":"nod","idle":"relax"}-->';
   const agent = {
     id: 's-nudge', status: 'idle', session,
     model: { current: () => ({ provider: 'p', model: 'm' }) },
@@ -197,7 +197,7 @@ test('silence nudges use a clean decision step and store only spoken assistant m
     host.activeCall = call;
     const opener = await host.callNudge({ callId: call.id, kind: 'opener' });
     assert.equal(opener.speak, true); assert.equal(opener.assistantText, '在呀，怎么啦？');
-    assert.equal(opener.stage.source, 'model'); assert.equal(opener.stage.emotion, 'happy'); assert.equal(opener.stage.face, 'playful'); assert.equal(opener.stage.gesture, 'nod'); assert.equal(opener.stage.idle, 'relax'); assert.equal(opener.assistantText, '在呀，怎么啦？');
+    assert.equal(opener.stage.source, 'model'); assert.equal(opener.stage.emotion, 'happy'); assert.equal(opener.stage.face, 'happy'); assert.equal(opener.stage.gesture, 'nod'); assert.equal(opener.stage.idle, 'relax'); assert.equal(opener.assistantText, '在呀，怎么啦？');
     assert.equal(llmCalls, 0, 'opener replies immediately without a blocking director call');
     assert.equal(followups.length, 1); assert.equal(followups[0].source.kind, 'whale-voice-call');
     assert.equal(call.transcript.length, 2); assert.equal(call.transcript[1].role, 'assistant'); assert.ok(!call.transcript[1].text.includes('wvc-stage'));

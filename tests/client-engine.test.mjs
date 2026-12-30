@@ -263,12 +263,13 @@ test('release timing config and motion helpers stay smooth', () => {
 test('mood and idle mode are chosen from topic, emotion and quiet time', () => {
   const { mod } = makeHarness(); const mood = mod.__test.selectLive2DMood; const idle = mod.__test.chooseIdleMode;
   assert.equal(mood('别怕，我在这儿呢', '今天好累，心情很差', { emotion: 'sad' }), 'tender');
-  assert.equal(mood('嘿嘿，才不告诉你', '你有秘密吗', { emotion: 'playful' }), 'playful');
+  assert.equal(mood('嘿嘿，才不告诉你', '你有秘密吗', { emotion: 'playful' }), 'happy');
   assert.equal(mood('真好吃', '今天吃了火锅', { emotion: 'happy' }), 'happy');
   assert.equal(mood('为什么呢？', '我想知道', { emotion: 'confused' }), 'curious');
   assert.equal(mood('晚安，早点睡', '我准备睡了', { emotion: 'neutral' }), 'warm');
   assert.equal(mood('哼，不理你了', '你欺负人', { emotion: 'angry' }), 'pout');
-  assert.ok(Object.keys(mod.__test.MOOD_RECIPES).length >= 11);
+  assert.ok(Object.keys(mod.__test.MOOD_RECIPES).length >= 10);
+  assert.equal(mod.__test.MOOD_RECIPES.playful, undefined, 'playful face recipe is removed');
   assert.equal(idle('tender', 0, false), 'relax');
   assert.equal(idle('neutral', 15000, false), 'relax');
   assert.equal(idle('happy', 100, false), 'idle');
@@ -278,12 +279,14 @@ test('mood and idle mode are chosen from topic, emotion and quiet time', () => {
 
 test('model-directed face, gesture and idle posture win over local keyword fallbacks', () => {
   const { mod } = makeHarness(); const resolve = mod.__test.resolveReplyDirection;
-  const directed = resolve({ source: 'model', emotion: 'happy', face: 'playful', gesture: 'finger_up', idle: 'relax' }, '谢谢你一直记得我', '今天好累');
-  assert.equal(directed.moodName, 'playful'); assert.equal(directed.gestureName, 'finger_up'); assert.equal(directed.idlePreference, 'relax'); assert.equal(directed.source, 'model');
+  const directed = resolve({ source: 'model', emotion: 'happy', face: 'excited', gesture: 'finger_up', idle: 'relax' }, '谢谢你一直记得我', '今天好累');
+  assert.equal(directed.moodName, 'excited'); assert.equal(directed.gestureName, 'finger_up'); assert.equal(directed.idlePreference, 'relax'); assert.equal(directed.source, 'model');
+  const removed = resolve({ source: 'model', emotion: 'happy', face: 'playful', gesture: 'finger_up', idle: 'relax' }, '当然可以呀', '好的');
+  assert.equal(removed.moodName, 'happy'); assert.equal(removed.gestureName, 'finger_up'); assert.equal(removed.idlePreference, 'relax');
   const noGesture = resolve({ source: 'model', emotion: 'happy', face: 'auto', gesture: 'none', idle: 'auto' }, '当然可以呀', '好的');
   assert.equal(noGesture.moodName, 'happy'); assert.equal(noGesture.gestureName, 'none'); assert.equal(noGesture.idlePreference, ''); assert.equal(noGesture.source, 'model');
   const invalid = resolve({ source: 'model', emotion: 'sad', face: 'bogus', gesture: 'bogus', idle: 'bogus' }, '别怕，过来听我说', '我好难过');
   assert.equal(invalid.moodName, 'tender'); assert.equal(invalid.gestureName, 'lean_in'); assert.equal(invalid.idlePreference, '');
-  const fallback = resolve({ source: 'infer', emotion: 'neutral', face: 'playful', gesture: 'grass', idle: 'relax' }, '为什么会这样呢？', '');
+  const fallback = resolve({ source: 'infer', emotion: 'neutral', face: 'excited', gesture: 'grass', idle: 'relax' }, '为什么会这样呢？', '');
   assert.equal(fallback.moodName, 'curious'); assert.equal(fallback.gestureName, 'tilt'); assert.equal(fallback.idlePreference, ''); assert.equal(fallback.source, 'infer');
 });

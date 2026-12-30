@@ -1093,7 +1093,6 @@ window.__ModuleLoader__.load({
       warm: { idle: 'relax', energy: 0.38, smile: 0.28, eyeSmile: 0.22, blush: 0.14, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.05 },
       happy: { idle: 'idle', energy: 0.65, smile: 0.40, eyeSmile: 0.32, blush: 0.12, fang: 0.22, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.10 },
       excited: { idle: 'idle', energy: 0.9, smile: 0.48, eyeSmile: 0.38, blush: 0.18, fang: 0.28, tears: 0, sweat: 0, smug: 0, squeeze: 0.28, brow: 0.15 },
-      playful: { idle: 'idle', energy: 0.8, smile: 0.42, eyeSmile: 0.24, blush: 0.10, fang: 0.30, tears: 0, sweat: 0, smug: 0.52, squeeze: 0, brow: 0.14 },
       shy: { idle: 'relax', energy: 0.35, smile: 0.20, eyeSmile: 0.16, blush: 0.62, fang: 0.10, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.08 },
       tender: { idle: 'relax', energy: 0.3, smile: 0.24, eyeSmile: 0.20, blush: 0.12, fang: 0, tears: 0.16, sweat: 0, smug: 0, squeeze: 0, brow: 0.04 },
       sad: { idle: 'relax', energy: 0.25, smile: -0.12, eyeSmile: 0.04, blush: 0, fang: 0, tears: 0.30, sweat: 0, smug: 0, squeeze: 0, brow: 0.12 },
@@ -1110,7 +1109,7 @@ window.__ModuleLoader__.load({
       if (/成功|通过|赢了|拿了|offer|录取|太好了|好耶|太棒|中奖/.test(both)) return 'excited';
       if (/吃|饭|奶茶|火锅|鸡腿|摸鱼|零食|甜|好喝/.test(user) && emotion !== 'sad') return 'happy';
       if (/游戏|动漫|电影|音乐|猫|狗|鲸鱼|大肥鱼/.test(user) && emotion !== 'sad') return 'happy';
-      if (emotion === 'playful' || /嘿嘿|逗你|才不|休想|坏蛋|笨蛋|傻瓜|鬼畜/.test(reply)) return 'playful';
+      if (emotion === 'playful' || /嘿嘿|逗你|才不|休想|坏蛋|笨蛋|傻瓜|鬼畜/.test(reply)) return 'happy';
       if (emotion === 'shy') return 'shy';
       if (emotion === 'excited' || (emotion === 'happy' && /[!！]{2,}|好耶|太棒/.test(reply))) return 'excited';
       if (emotion === 'happy') return 'happy';
@@ -1146,7 +1145,6 @@ window.__ModuleLoader__.load({
       if (/啦|呀|嘛|呢|吧/.test(source)) return 'tilt';
       if (source.length >= 12) return 'nod';
       if (moodName === 'warm' || moodName === 'tender' || moodName === 'shy') return 'chest_hand';
-      if (moodName === 'playful') return 'finger_up';
       if (moodName === 'happy' || moodName === 'excited') return 'nod';
       if (moodName === 'pout') return 'soft_shake';
       if (moodName === 'curious' || moodName === 'surprised') return 'tilt';

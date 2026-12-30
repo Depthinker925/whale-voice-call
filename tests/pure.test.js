@@ -298,9 +298,11 @@ test('hidden stage tags parse and strip safely; local fallback stays conservativ
   const parsed = parseStageMarker('你好呀。\n<!--wvc-stage {"v":1,"emotion":"shy","intensity":0.7,"gesture":"chest_hand"}-->');
   assert.equal(parsed.text, '你好呀。');
   assert.deepEqual(parsed.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
-  const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"playful","gesture":"nod","idle":"relax"}-->');
+  const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"happy","gesture":"nod","idle":"relax"}-->');
   assert.equal(directed.text, '好呀。');
-  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'playful', idle: 'relax' });
+  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'happy', idle: 'relax' });
+  const removedFace = parseStageMarker('嗯。<!--wvc-stage {"emotion":"happy","face":"playful"}-->');
+  assert.equal(removedFace.stage.face, undefined, 'playful is no longer a selectable face');
   const auto = parseStageMarker('嗯。<!--wvc-stage {"emotion":"neutral","face":"auto","gesture":"bogus","idle":"auto"}-->');
   assert.equal(auto.stage.face, undefined); assert.equal(auto.stage.gesture, undefined); assert.equal(auto.stage.idle, undefined);
   const bad = parseStageMarker('嗯。<!--wvc-stage {"emotion":"nonsense"}-->');

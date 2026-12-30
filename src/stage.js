@@ -1,7 +1,7 @@
 /** Pure helpers for the hidden stage tags in call replies and silence decisions. */
 export const STAGE_EMOTIONS = Object.freeze(['neutral', 'happy', 'excited', 'shy', 'sad', 'angry', 'surprised', 'confused', 'thinking', 'playful']);
 export const STAGE_GESTURES = Object.freeze(['none', 'chest_hand', 'finger_up', 'grass', 'nod', 'tilt', 'lean_in', 'soft_shake']);
-export const STAGE_FACES = Object.freeze(['auto', 'neutral', 'warm', 'happy', 'excited', 'playful', 'shy', 'tender', 'sad', 'pout', 'curious', 'surprised']);
+export const STAGE_FACES = Object.freeze(['auto', 'neutral', 'warm', 'happy', 'excited', 'shy', 'tender', 'sad', 'pout', 'curious', 'surprised']);
 const MARKER_RE = /<!--\s*wvc-stage\s*(\{[\s\S]{0,500}?\})\s*-->/g;
 
 export function normalizeStage(value) {
