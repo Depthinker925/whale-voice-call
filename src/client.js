@@ -804,6 +804,7 @@ window.__ModuleLoader__.load({
       ".wvc-badge--action{appearance:none;font:inherit;font-size:11px;font-weight:500;cursor:pointer;color:var(--dsw-alias-label-primary);transition:background .16s ease,border-color .16s ease}",
       ".wvc-badge--action:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}",
       ".wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}",
+  ".wvc-badge--icon{padding:2px 7px;line-height:1.2}",
       ".wvc-badge--busy .wvc-badge__dot{background:var(--dsw-alias-state-business-primary);animation:wvc-blink 1.1s ease-in-out infinite}",
       "@keyframes wvc-blink{0%,100%{opacity:1}50%{opacity:.35}}",
       ".wvc-refresh-time{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}",
@@ -2030,6 +2031,34 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       return null;
     }
 
+    function phoneAccessLink(phoneAccess) {
+      if (!phoneAccess) return '';
+      const httpsUrl = phoneAccess.httpsUrl ? String(phoneAccess.httpsUrl) : '';
+      const lanUrl = phoneAccess.lanUrl ? String(phoneAccess.lanUrl) : '';
+      return httpsUrl || lanUrl;
+    }
+    async function copyTextToClipboard(text, environment) {
+      const target = environment || (typeof window !== 'undefined' ? window : globalThis);
+      let copied = false;
+      try {
+        const navigatorObject = target && target.navigator;
+        if (navigatorObject && navigatorObject.clipboard && typeof navigatorObject.clipboard.writeText === 'function') { await navigatorObject.clipboard.writeText(text); copied = true; }
+      } catch {}
+      if (copied) return true;
+      try {
+        const documentObject = target && target.document;
+        if (!documentObject || !documentObject.body || typeof documentObject.createElement !== 'function') return false;
+        const area = documentObject.createElement('textarea');
+        area.value = text; if (typeof area.setAttribute === 'function') area.setAttribute('readonly', '');
+        if (area.style) { area.style.position = 'fixed'; area.style.top = '-1000px'; area.style.opacity = '0'; }
+        documentObject.body.appendChild(area);
+        if (typeof area.select === 'function') area.select();
+        if (typeof area.setSelectionRange === 'function') area.setSelectionRange(0, text.length);
+        copied = typeof documentObject.execCommand === 'function' ? documentObject.execCommand('copy') : false;
+        documentObject.body.removeChild(area);
+      } catch {}
+      return Boolean(copied);
+    }
     function SettingsPage() {
       const [boot, setBoot] = useState(null); const [sessions, setSessions] = useState([]); const [draft, setDraft] = useState(null);
       const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState(''); const [tab, setTab] = useState('call');
@@ -2162,6 +2191,14 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           flash(result && result.restartRequired ? 'dsh-pocket 已下载，重启 DSH 后生效' : 'dsh-pocket 已下载，手机访问已就绪');
         } catch (error) { setSaveError('下载 dsh-pocket 失败：' + (error && error.message || String(error))); }
         finally { setPhoneInstalling(false); }
+      }
+      async function copyPhoneAccessLink() {
+        const httpsUrl = phoneAccess && phoneAccess.httpsUrl ? String(phoneAccess.httpsUrl) : '';
+        const link = phoneAccessLink(phoneAccess);
+        if (!link) { setPhoneDialogOpen(true); flash('手机 HTTPS 入口还在准备，请稍后再试'); return; }
+        const copied = await copyTextToClipboard(link);
+        if (copied) flash(httpsUrl ? '已复制手机访问 HTTPS 链接' : '已复制 dsh-pocket 局域网链接（HTTP 入口，网页开麦请改用 HTTPS）');
+        else { setPhoneDialogOpen(true); flash('复制失败，请手动复制下面的手机访问链接'); }
       }
       async function toggleTtsReason() {
         if (ttsReasonOpen) { setTtsReasonOpen(false); setTtsRecheckNote(''); return; }
@@ -2517,10 +2554,14 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
                 ? h(React.Fragment, null,
                   h('p', { className: 'wvc-modal-confirm' }, '用手机浏览器打开下面的 HTTPS 地址，就可以在网页里直接调用麦克风。首次打开若提示本地证书不受信任，请选择“继续访问/显示详情后访问”；之后不需要重复设置。'),
                   h('a', { className: 'wvc-phone-url', href: httpsUrl, target: '_blank', rel: 'noreferrer' }, httpsUrl),
+                  h('p', { className: 'wvc-modal-hint' }, '本地 HTTPS 入口默认使用 3443 端口（被占用时自动顺延），并转发到本机 dsh-pocket 的 ' + (phoneAccess.port || 3081) + ' 端口。'),
                   h('p', { className: 'wvc-modal-hint' }, 'HTTP 局域网入口不能直接开麦：打开通话时会提示改用 HTTPS 安全入口，不会再打开摄像头；如暂不方便用 HTTPS，也可选择系统录音文件。'))
-                : h('p', { className: 'wvc-modal-confirm' }, '已检测到 dsh-pocket，但本地 HTTPS 入口还在准备。若刷新后仍没有地址，请确认 dsh-pocket 正在运行；也可以继续使用局域网入口的系统录音器。')
+                : h('p', { className: 'wvc-modal-confirm' }, '已检测到 dsh-pocket，但本地 HTTPS 入口还在准备。若刷新后仍没有地址，请确认 dsh-pocket 正在运行；也可以点击徽标复制 dsh-pocket 的局域网链接（HTTP 入口），或继续使用局域网入口的系统录音器。')
             ),
-            h('div', { className: 'wvc-modal-foot' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: () => setPhoneDialogOpen(false) }, '知道了'))
+            h('div', { className: 'wvc-modal-foot' },
+              (httpsUrl || (phoneAccess && phoneAccess.lanUrl)) ? h('button', { type: 'button', className: 'wvc-btn wvc-btn--ghost', onClick: copyPhoneAccessLink }, '复制链接') : null,
+              h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: () => setPhoneDialogOpen(false) }, '知道了')
+            )
           )
         );
         return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
@@ -2532,7 +2573,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           h('div', { className: 'wvc-toolbar-right' }, h('div', { className: 'wvc-status-row' },
             speechReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 就绪') : (speechBusyNow ? h('span', { className: 'wvc-badge wvc-badge--busy', role: 'status' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 准备中…') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: startDeploy, disabled: deploying, 'aria-controls': 'wvc-deploy-panel', title: '点击部署本地 SenseVoice 模型' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 未就绪 | 点击部署')),
             ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因'),
-            phoneAccessReady ? h('button', { type: 'button', className: 'wvc-badge wvc-badge--action wvc-badge--quiet', onClick: () => setPhoneDialogOpen(true), title: '本机已安装 dsh-pocket' + (phoneAccess.version ? ' v' + phoneAccess.version : '') + '；点击查看手机访问方式' }, h('span', { className: 'wvc-badge__dot' }), '手机访问') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action wvc-badge--quiet', onClick: installPhoneAccess, disabled: phoneInstalling, title: '本机未检测到 dsh-pocket，点击下载最新版', 'aria-label': '手机访问未就绪，点击下载最新版 dsh-pocket' }, h('span', { className: 'wvc-badge__dot' }), '手机访问')
+            phoneAccessReady ? h(React.Fragment, null, h('button', { type: 'button', className: 'wvc-badge wvc-badge--action wvc-badge--quiet', onClick: copyPhoneAccessLink, title: '本机已安装 dsh-pocket' + (phoneAccess.version ? ' v' + phoneAccess.version : '') + '；点击复制手机访问链接' + ((phoneAccess.httpsUrl || phoneAccess.lanUrl) ? '：' + (phoneAccess.httpsUrl || phoneAccess.lanUrl) : '') }, h('span', { className: 'wvc-badge__dot' }), '手机访问-点击复制链接'), h('button', { type: 'button', className: 'wvc-badge wvc-badge--action wvc-badge--quiet wvc-badge--icon', onClick: () => setPhoneDialogOpen(true), title: '查看手机访问说明', 'aria-label': '查看手机访问说明' }, h('span', { 'aria-hidden': 'true' }, 'ⓘ'))) : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action wvc-badge--quiet', onClick: installPhoneAccess, disabled: phoneInstalling, title: '本机未检测到 dsh-pocket，点击下载最新版', 'aria-label': '手机访问未就绪，点击下载最新版 dsh-pocket' }, h('span', { className: 'wvc-badge__dot' }), '手机访问')
           ))
         ),
         deploying || liveSpeechBusy || deployAttempted ? renderDeployPanel() : null,
@@ -2557,6 +2598,6 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, advanceProgressFrame, progressCreepRatio, progressCreepSpeed, PROGRESS_CREEP, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { phoneAccessLink, copyTextToClipboard, VoiceCallEngine, generationProgress, advanceProgressFrame, progressCreepRatio, progressCreepSpeed, PROGRESS_CREEP, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

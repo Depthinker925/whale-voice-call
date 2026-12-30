@@ -4,8 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID, randomBytes } from 'node:crypto';
-import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import tls from 'node:tls';
 import net from 'node:net';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
@@ -18,6 +17,7 @@ import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAt
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
 import { Live2DHostService } from './live2d.js';
+import { createSelfSignedCertificate, validateLocalCertificate } from './local-cert.js';
 
 export const API_PREFIX = '/whale-voice-call/api';
 const MAX_HTTP_BODY = 16 * 1024 * 1024;
@@ -155,6 +155,7 @@ export class VoiceCallHost {
     this.options = options;
     const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
     this.dataDir = options.dataDir || path.join(home, 'whale-voice-call');
+    this.dshHome = options.dshHome || home;
     this.pluginRoot = options.pluginRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     this.profileDir = options.profileDir !== undefined ? options.profileDir : (process.env.DSH_PROFILE_DIR || (process.env.DSH_PROFILE ? path.join(home, 'profiles', process.env.DSH_PROFILE) : ''));
     this.phoneHttpsServer = null; this.phoneHttpsUrl = ''; this.phoneHttpsPromise = null;
@@ -688,19 +689,22 @@ export class VoiceCallHost {
   phoneAccessStatus() {
     const downloadUrl = 'https://github.com/shaobeichen/dsh-pocket/releases/latest';
     const httpsUrl = this.phoneHttpsUrl || '';
+    const port = this.pocketPort();
+    const ip = this.phoneLanIp();
+    const lanUrl = ip ? `http://${ip}:${port}` : '';
     const candidates = [];
     if (this.profileDir) candidates.push(this.profileDir);
     else {
-      const profilesRoot = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'profiles');
+      const profilesRoot = path.join(this.dshHome, 'profiles');
       try { for (const name of readdirSync(profilesRoot)) candidates.push(path.join(profilesRoot, name)); } catch {}
     }
     for (const dir of candidates) {
       try {
         const pkg = JSON.parse(readFileSync(path.join(dir, 'node_modules', 'dsh-pocket', 'package.json'), 'utf8'));
-        if (pkg && pkg.name === 'dsh-pocket') return { installed: true, version: String(pkg.version || ''), downloadUrl, httpsUrl };
+        if (pkg && pkg.name === 'dsh-pocket') return { installed: true, version: String(pkg.version || ''), downloadUrl, httpsUrl, lanUrl, port };
       } catch {}
     }
-    return { installed: false, version: '', downloadUrl, httpsUrl: '' };
+    return { installed: false, version: '', downloadUrl, httpsUrl, lanUrl, port };
   }
   phoneLanIp() {
     const scored = [];
@@ -709,25 +713,52 @@ export class VoiceCallHost {
         if (!address || address.family !== 'IPv4' || address.internal || !address.address) continue;
         const ip = address.address; if (!/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) continue;
         let score = /^192\.168\./.test(ip) ? 2 : 1;
-        if (/wi-?fi|wlan|wireless|以太|ethernet/i.test(name)) score += 3;
-        if (/radmin|virtual|vethernet|docker|wsl|tailscale|zerotier|loopback|meta|vmware|vbox/i.test(name)) score -= 5;
+        if (/^(en\d+|eth\d+|enp\d|eno\d|ens\d|wl|bond)|wi-?fi|wlan|wireless|以太|ethernet/i.test(name)) score += 3;
+        if (/^(docker|br-|veth|virbr|tun\d|tap\d|utun|wg\d|ppp|zt|tailscale)|radmin|virtual|vethernet|docker|wsl|tailscale|zerotier|loopback|meta|vmware|vbox|bridge/i.test(name)) score -= 5;
         scored.push({ ip, score });
       }
     }
     scored.sort((a, b) => b.score - a.score); return scored.length ? scored[0].ip : '';
   }
-  async ensurePhoneCertificate(ip) {
-    const pfxFile = path.join(this.dataDir, 'phone-access-https.pfx'); const metaFile = path.join(this.dataDir, 'phone-access-https.json');
+  pocketPort() {
+    const configured = Number(this.options.pocketPort);
+    if (Number.isInteger(configured) && configured >= 1 && configured <= 65535) return configured;
     try {
-      const meta = JSON.parse(await fs.readFile(metaFile, 'utf8'));
-      const stats = await fs.stat(pfxFile);
-      if (meta && meta.ip === ip && meta.passphrase && meta.createdAt > Date.now() - 330 * 86400000 && stats.size > 0) return { ...meta, pfxFile };
+      const settings = JSON.parse(readFileSync(path.join(this.dshHome, 'dsh-pocket', 'settings.json'), 'utf8'));
+      const port = Number(settings && settings.proxyPort);
+      if (Number.isInteger(port) && port >= 1 && port <= 65535) return port;
     } catch {}
-    if (process.platform !== 'win32') throw new Error('automatic local certificate generation is currently Windows-only');
-    const passphrase = randomBytes(18).toString('base64url'); await ensureDir(this.dataDir);
-    await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(this.pluginRoot, 'scripts', 'make-local-cert.ps1'), '-Ip', ip, '-OutFile', pfxFile, '-Password', passphrase], { windowsHide: true, timeout: 20000 }, (error, stdout, stderr) => error ? reject(new Error(String(stderr || stdout || error.message).trim().slice(0, 300))) : resolve()));
-    const meta = { ip, passphrase, createdAt: Date.now() }; await writeJsonAtomic(metaFile, meta);
-    return { ...meta, pfxFile };
+    return 3081;
+  }
+  async ensurePhoneCertificate(ip) {
+    const metaFile = path.join(this.dataDir, 'phone-access-https.json');
+    const legacyPfxFile = path.join(this.dataDir, 'phone-access-https.pfx');
+    let meta = null;
+    try { meta = JSON.parse(await fs.readFile(metaFile, 'utf8')); } catch {}
+    if (meta && meta.ip === ip && Number(meta.createdAt) > Date.now() - 330 * 86400000) {
+      if (meta.passphrase) {
+        try { const stats = await fs.stat(legacyPfxFile); if (stats.size > 0) return { ...meta, pfxFile: legacyPfxFile }; } catch {}
+      } else {
+        const keyFile = path.join(this.dataDir, path.basename(String(meta.keyFile || 'phone-access-https.key')));
+        const certFile = path.join(this.dataDir, path.basename(String(meta.certFile || 'phone-access-https.crt')));
+        try {
+          const keyPem = await fs.readFile(keyFile, 'utf8');
+          const certPem = await fs.readFile(certFile, 'utf8');
+          if (validateLocalCertificate({ certPem, keyPem, ip })) return { ...meta, keyFile, certFile };
+        } catch {}
+      }
+    }
+    await ensureDir(this.dataDir);
+    const generated = createSelfSignedCertificate(ip);
+    const keyFile = path.join(this.dataDir, 'phone-access-https.key');
+    const certFile = path.join(this.dataDir, 'phone-access-https.crt');
+    await writeTextAtomic(keyFile, generated.keyPem);
+    try { await fs.chmod(keyFile, 0o600); } catch {}
+    await writeTextAtomic(certFile, generated.certPem);
+    const next = { ip, createdAt: generated.createdAt, keyFile: path.basename(keyFile), certFile: path.basename(certFile) };
+    await writeJsonAtomic(metaFile, next);
+    try { await fs.rm(legacyPfxFile, { force: true }); } catch {}
+    return { ...next, keyFile, certFile };
   }
   async startPhoneHttpsPortal() {
     if (!this.options.enablePhoneHttps) return '';
@@ -735,10 +766,15 @@ export class VoiceCallHost {
     if (!this.phoneAccessStatus().installed) return '';
     const ip = this.phoneLanIp(); if (!ip) return '';
     let cert; try { cert = await this.ensurePhoneCertificate(ip); } catch (error) { this.warn('phone HTTPS certificate unavailable:', error.message); return ''; }
-    const pfx = await fs.readFile(cert.pfxFile);
-    const startPort = Number(this.options.phoneHttpsPort) || 3443; const pocketPort = Number(this.options.pocketPort) || 3081;
+    let secureOptions;
+    try {
+      secureOptions = cert.pfxFile
+        ? { pfx: await fs.readFile(cert.pfxFile), passphrase: cert.passphrase }
+        : { key: await fs.readFile(cert.keyFile), cert: await fs.readFile(cert.certFile) };
+    } catch (error) { this.warn('phone HTTPS certificate unreadable:', error.message); return ''; }
+    const startPort = Number(this.options.phoneHttpsPort) || 3443; const pocketPort = this.pocketPort();
     for (let port = startPort; port < startPort + 12; port++) {
-      const server = tls.createServer({ pfx, passphrase: cert.passphrase }, (tlsSocket) => {
+      const server = tls.createServer(secureOptions, (tlsSocket) => {
         const upstream = net.connect(pocketPort, '127.0.0.1');
         upstream.on('error', () => { try { tlsSocket.destroy(); } catch {} });
         tlsSocket.on('error', () => { try { upstream.destroy(); } catch {} });
@@ -1571,7 +1607,10 @@ export class VoiceCallHost {
     const items = [];
     for (const workspace of registry.list()) {
       let dir = '';
-      try { dir = registry.environments && typeof registry.environments.mainDirectory === 'function' ? registry.environments.mainDirectory(workspace.defaultEnvironmentId) : ''; } catch {}
+      try {
+        if (registry.environments && typeof registry.environments.mainDirectory === 'function') dir = registry.environments.mainDirectory(workspace.defaultEnvironmentId);
+        else if (typeof workspace.path === 'string') dir = workspace.path;
+      } catch {}
       if (!dir) continue;
       items.push({ id: String(workspace.id), title: String(workspace.title || '未命名工作区'), path: dir });
     }

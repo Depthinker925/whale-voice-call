@@ -197,6 +197,17 @@ test('cards cover calls and text dialogues, exclude blank calls and use six orig
   assert.ok(wrapSvgText('今天天气很好，我们聊了很久。', 10).every(line => line.length <= 11));
 });
 
+test('DSH compatibility floor and phone access documentation stay in sync', () => {
+  const root = path.join(process.cwd());
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.3', 'supports every DSH release that ships the text-to-speech service');
+  const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  assert.ok(readme.includes('>=0.2.3-alpha.3'), 'README states the supported DSH range');
+  assert.ok(readme.includes('手机访问-点击复制链接'), 'README documents the green badge copy action');
+  assert.ok(readme.includes('3081') && readme.includes('3443'), 'README names both the dsh-pocket port and the local HTTPS portal port');
+  assert.ok(readme.includes('Windows / Linux / macOS') || (readme.includes('Windows') && readme.includes('Linux') && readme.includes('macOS')), 'README documents cross-platform HTTPS microphone support');
+});
+
 test('README card gallery uses portable forward-slash image paths that exist in the repo', () => {
   const root = process.cwd();
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
@@ -440,8 +451,9 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes("className: 'wvc-primary wvc-primary--' + primaryState") && source.includes("primaryState = 'recording'") && source.includes("centerLabel = '正在听 · 点按结束'") && source.includes("centerLabel = 'AI 说话中'"), 'talk button exposes distinct idle, recording, busy and speaking states');
   assert.ok(source.includes('.wvc-call-controls .wvc-primary--recording{') && source.includes('.wvc-call-controls .wvc-primary--busy,.wvc-call-controls .wvc-primary--speaking{') && source.includes('.wvc-control-label--recording{'), 'talk button states are visually distinct');
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
-  assert.ok(source.includes("phoneAccessReady ? h('button'") && source.includes("'手机访问'"), 'settings shows the phone access indicator beside synthesis status');
-  assert.ok(source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'green phone access badge exposes the local HTTPS call portal');
+  assert.ok(source.includes("'手机访问-点击复制链接'") && source.includes('copyPhoneAccessLink'), 'green phone access badge offers one-click link copy beside synthesis status');
+  assert.ok(source.includes('clipboard.writeText(text)') && source.includes("documentObject.execCommand('copy')") && source.includes('phoneAccess.lanUrl'), 'copying the phone link supports the clipboard API, a legacy fallback and the dsh-pocket LAN URL');
+  assert.ok(source.includes("'查看手机访问说明'") && source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'the details button still opens the HTTPS access dialog');
   assert.ok(source.includes('progressCreepSpeed(waitElapsed) * maxIndex') && source.includes('if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE * elapsed'), 'opening creep uses a feed-forward uniform-speed ramp');
   assert.ok(source.includes('@keyframes wvc-call-pop-user') && source.includes('@keyframes wvc-call-pop-assistant'), 'both user and assistant captions have dedicated pop keyframes');
   assert.ok(source.includes('@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter,.wvc-call-bubble--user.wvc-call-bubble--enter{animation:none}'), 'reduced-motion suppresses both user and assistant bubble animations');

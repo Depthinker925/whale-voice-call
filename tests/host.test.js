@@ -3,6 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import http from 'node:http';
+import https from 'node:https';
+import net from 'node:net';
+import tls from 'node:tls';
+import { X509Certificate, createPrivateKey } from 'node:crypto';
 import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection, parseSendDecision } from '../src/host.js';
 import { DEFAULT_PERSONA_PROMPT } from '../src/default-persona.js';
 import { checkCallTool, isAllowedSearchProgram } from '../src/tool-policy.js';
@@ -755,14 +760,37 @@ test('progress frame data is served as static JSON for the code-drawn bar', asyn
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
+test('LAN address selection prefers physical Wi-Fi/Ethernet names on Linux and macOS', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  const original = os.networkInterfaces;
+  try {
+    await host.ready;
+    os.networkInterfaces = () => ({
+      docker0: [{ family: 'IPv4', internal: false, address: '172.17.0.1' }],
+      utun3: [{ family: 'IPv4', internal: false, address: '10.8.0.2' }],
+      wlp2s0: [{ family: 'IPv4', internal: false, address: '10.0.0.5' }],
+      en0: [{ family: 'IPv4', internal: false, address: '192.168.1.25' }],
+      lo0: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+    });
+    assert.equal(host.phoneLanIp(), '192.168.1.25');
+    os.networkInterfaces = () => ({
+      docker0: [{ family: 'IPv4', internal: false, address: '172.17.0.1' }],
+      tailscale0: [{ family: 'IPv4', internal: false, address: '100.64.0.2' }],
+      eth0: [{ family: 'IPv4', internal: false, address: '10.0.0.8' }],
+    });
+    assert.equal(host.phoneLanIp(), '10.0.0.8');
+  } finally { os.networkInterfaces = original; host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
 test('phone access indicator detects dsh-pocket and can install the latest release', async () => {
   const dirs = []; const mk = async () => { const d = await makeDir(); dirs.push(d); return d; };
   const hosts = [];
   try {
     const data = await mk(); const profileMissing = await mk();
-    const host = new VoiceCallHost({}, { dataDir: data, profileDir: profileMissing, disableScheduler: true }); hosts.push(host);
+    const host = new VoiceCallHost({}, { dataDir: data, profileDir: profileMissing, dshHome: await mk(), disableScheduler: true }); hosts.push(host);
     await host.ready;
     assert.equal(host.phoneAccessStatus().installed, false);
+    assert.equal(host.phoneAccessStatus().port, 3081);
     assert.match(host.phoneAccessStatus().downloadUrl, /shaobeichen\/dsh-pocket\/releases\/latest/);
     const boot = await host.bootstrap({ includeSessions: false });
     assert.equal(boot.phoneAccess.installed, false);
@@ -771,15 +799,101 @@ test('phone access indicator detects dsh-pocket and can install the latest relea
     const profileInstalled = await mk();
     await fs.mkdir(path.join(profileInstalled, 'node_modules', 'dsh-pocket'), { recursive: true });
     await fs.writeFile(path.join(profileInstalled, 'node_modules', 'dsh-pocket', 'package.json'), JSON.stringify({ name: 'dsh-pocket', version: '2.16.3' }));
-    const installedHost = new VoiceCallHost({}, { dataDir: await mk(), profileDir: profileInstalled, disableScheduler: true }); hosts.push(installedHost);
+    const dshHome = await mk();
+    await fs.mkdir(path.join(dshHome, 'dsh-pocket'), { recursive: true });
+    await fs.writeFile(path.join(dshHome, 'dsh-pocket', 'settings.json'), JSON.stringify({ proxyPort: 3082 }));
+    const installedHost = new VoiceCallHost({}, { dataDir: await mk(), profileDir: profileInstalled, dshHome, disableScheduler: true }); hosts.push(installedHost);
+    installedHost.phoneLanIp = () => '192.168.1.20';
     await installedHost.ready;
-    assert.deepEqual(installedHost.phoneAccessStatus(), { installed: true, version: '2.16.3', downloadUrl: 'https://github.com/shaobeichen/dsh-pocket/releases/latest', httpsUrl: '' });
+    assert.deepEqual(installedHost.phoneAccessStatus(), { installed: true, version: '2.16.3', downloadUrl: 'https://github.com/shaobeichen/dsh-pocket/releases/latest', httpsUrl: '', lanUrl: 'http://192.168.1.20:3082', port: 3082 });
     const profileInstall = await mk(); let installedSpec = '';
     const pm = { installBundle: async (spec, options) => { installedSpec = spec; assert.equal(options.enabled, true); await fs.mkdir(path.join(profileInstall, 'node_modules', 'dsh-pocket'), { recursive: true }); await fs.writeFile(path.join(profileInstall, 'node_modules', 'dsh-pocket', 'package.json'), JSON.stringify({ name: 'dsh-pocket', version: '2.16.3' })); return { application: 'applied' }; } };
-    const installHost = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? pm : undefined }, { dataDir: await mk(), profileDir: profileInstall, disableScheduler: true }); hosts.push(installHost);
+    const installHost = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? pm : undefined }, { dataDir: await mk(), profileDir: profileInstall, dshHome: await mk(), disableScheduler: true }); hosts.push(installHost);
     await installHost.ready;
     const result = await installHost.installPhoneAccess();
     assert.equal(installedSpec, 'dsh-pocket@latest');
     assert.equal(result.installed, true); assert.equal(result.restartRequired, false);
   } finally { for (const host of hosts) host.dispose(); for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+});
+
+test('workspace listing supports both early workspace.path and newer environments', async () => {
+  const dir = await makeDir();
+  let registry = { list: () => [{ id: 'w-old', title: '旧工作区', path: '/legacy/project' }] };
+  const host = new VoiceCallHost({ get: (name) => name === 'workspaceRegistry' ? registry : undefined }, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    assert.deepEqual(await host.workspacesList(), { items: [{ id: 'w-old', title: '旧工作区', path: '/legacy/project' }] });
+    registry = { list: () => [{ id: 'w-new', title: '新工作区', defaultEnvironmentId: 'env-1' }], environments: { mainDirectory: (id) => id === 'env-1' ? '/modern/project' : '' } };
+    assert.deepEqual(await host.workspacesList(), { items: [{ id: 'w-new', title: '新工作区', path: '/modern/project' }] });
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('local HTTPS certificate is generated in pure Node, reuses valid files and verifies an IP SAN', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const first = await host.ensurePhoneCertificate('127.0.0.1');
+    assert.equal(path.basename(first.keyFile), 'phone-access-https.key');
+    assert.equal(path.basename(first.certFile), 'phone-access-https.crt');
+    const certPem = await fs.readFile(first.certFile, 'utf8');
+    const keyPem = await fs.readFile(first.keyFile, 'utf8');
+    const x509 = new X509Certificate(certPem);
+    assert.equal(x509.checkIP('127.0.0.1'), '127.0.0.1');
+    assert.equal(x509.checkIP('127.0.0.2'), undefined);
+    assert.equal(x509.verify(x509.publicKey), true);
+    assert.equal(x509.checkPrivateKey(createPrivateKey(keyPem)), true);
+    assert.ok(Date.parse(x509.validTo) > Date.now());
+    const meta = JSON.parse(await fs.readFile(path.join(dir, 'phone-access-https.json'), 'utf8'));
+    assert.equal(meta.certFile, 'phone-access-https.crt'); assert.equal(meta.passphrase, undefined);
+    const reused = await host.ensurePhoneCertificate('127.0.0.1');
+    assert.equal(reused.createdAt, first.createdAt);
+    assert.equal(await fs.readFile(reused.certFile, 'utf8'), certPem);
+    const server = tls.createServer({ key: keyPem, cert: certPem }, socket => socket.end('pong'));
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    try {
+      const response = await new Promise((resolve, reject) => {
+        const socket = tls.connect({ host: '127.0.0.1', port: server.address().port, ca: certPem }, () => socket.end());
+        let data = ''; socket.on('data', chunk => { data += chunk; }); socket.on('end', () => resolve(data)); socket.on('error', reject);
+      });
+      assert.equal(response, 'pong');
+    } finally { await new Promise(resolve => server.close(resolve)); }
+    await fs.writeFile(first.certFile, 'broken certificate');
+    const repaired = await host.ensurePhoneCertificate('127.0.0.1');
+    assert.notEqual(repaired.createdAt, first.createdAt);
+    assert.equal(new X509Certificate(await fs.readFile(repaired.certFile, 'utf8')).checkIP('127.0.0.1'), '127.0.0.1');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('legacy Windows PFX metadata keeps working beside the pure Node certificate path', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const pfxFile = path.join(dir, 'phone-access-https.pfx');
+    await fs.writeFile(pfxFile, Buffer.from('legacy-pfx-fixture'));
+    await fs.writeFile(path.join(dir, 'phone-access-https.json'), JSON.stringify({ ip: '192.168.1.50', passphrase: 'legacy-secret', createdAt: Date.now() }));
+    const cert = await host.ensurePhoneCertificate('192.168.1.50');
+    assert.equal(cert.pfxFile, pfxFile); assert.equal(cert.passphrase, 'legacy-secret');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('phone HTTPS portal proxies TLS traffic to dsh-pocket', async () => {
+  const dir = await makeDir(); const profileDir = await makeDir(); const dshHome = await makeDir();
+  const upstream = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('pocket:' + req.url); });
+  await new Promise((resolve, reject) => { upstream.once('error', reject); upstream.listen(0, '127.0.0.1', resolve); });
+  const probe = net.createServer(); await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(0, '127.0.0.1', resolve); });
+  const portalPort = probe.address().port; await new Promise(resolve => probe.close(resolve));
+  const host = new VoiceCallHost({}, { dataDir: dir, profileDir, dshHome, pocketPort: upstream.address().port, phoneHttpsPort: portalPort, disableScheduler: true });
+  try {
+    await fs.mkdir(path.join(profileDir, 'node_modules', 'dsh-pocket'), { recursive: true });
+    await fs.writeFile(path.join(profileDir, 'node_modules', 'dsh-pocket', 'package.json'), JSON.stringify({ name: 'dsh-pocket', version: '2.16.3' }));
+    await host.ready;
+    host.options.enablePhoneHttps = true; host.phoneLanIp = () => '127.0.0.1';
+    const url = await host.startPhoneHttpsPortal();
+    assert.equal(url, 'https://127.0.0.1:' + portalPort);
+    const certPem = await fs.readFile(path.join(dir, 'phone-access-https.crt'), 'utf8');
+    const body = await new Promise((resolve, reject) => {
+      https.get({ host: '127.0.0.1', port: portalPort, path: '/hello', ca: certPem }, response => { let text = ''; response.setEncoding('utf8'); response.on('data', chunk => { text += chunk; }); response.on('end', () => resolve(text)); }).on('error', reject);
+    });
+    assert.equal(body, 'pocket:/hello');
+  } finally { host.dispose(); await new Promise(resolve => upstream.close(resolve)); await fs.rm(dir, { recursive: true, force: true }); await fs.rm(profileDir, { recursive: true, force: true }); await fs.rm(dshHome, { recursive: true, force: true }); }
 });

@@ -376,6 +376,31 @@ test('displayed progress advances at most one source frame per tick and never sk
   assert.equal(step(frame, 20, 1), 60, 'progress never rewinds');
   assert.equal(step(frame, 60, 1), 60, 'no motion without new real progress');
 });
+test('phone access link prefers HTTPS and falls back to the dsh-pocket LAN URL', () => {
+  const { mod } = makeHarness();
+  assert.equal(mod.__test.phoneAccessLink(null), '');
+  assert.equal(mod.__test.phoneAccessLink({ installed: true, httpsUrl: 'https://192.168.1.20:3443', lanUrl: 'http://192.168.1.20:3081' }), 'https://192.168.1.20:3443');
+  assert.equal(mod.__test.phoneAccessLink({ installed: true, httpsUrl: '', lanUrl: 'http://192.168.1.20:3081' }), 'http://192.168.1.20:3081');
+  assert.equal(mod.__test.phoneAccessLink({ installed: true, httpsUrl: '', lanUrl: '' }), '');
+});
+
+test('copying a phone link uses the clipboard API and falls back to execCommand', async () => {
+  const { mod } = makeHarness();
+  let written = '';
+  const clipboardEnvironment = { navigator: { clipboard: { async writeText(value) { written = value; } } } };
+  assert.equal(await mod.__test.copyTextToClipboard('https://192.168.1.20:3443', clipboardEnvironment), true);
+  assert.equal(written, 'https://192.168.1.20:3443');
+  let execCopied = false; let removed = false; let selected = false;
+  const fallbackEnvironment = {
+    navigator: { clipboard: { async writeText() { throw new Error('permission denied'); } } },
+    document: { body: { appendChild(node) { this.node = node; }, removeChild(node) { removed = node === this.node; } }, createElement() { return { value: '', style: {}, setAttribute() {}, select() { selected = true; }, setSelectionRange() {} }; }, execCommand(command) { execCopied = command === 'copy'; return true; } },
+  };
+  assert.equal(await mod.__test.copyTextToClipboard('http://192.168.1.20:3081', fallbackEnvironment), true);
+  assert.equal(execCopied, true); assert.equal(selected, true); assert.equal(removed, true);
+  const failureEnvironment = { navigator: { clipboard: { async writeText() { throw new Error('denied'); } } }, document: { body: { appendChild() {}, removeChild() {} }, createElement() { return { value: '', style: {}, select() {}, setSelectionRange() {} }; }, execCommand() { return false; } } };
+  assert.equal(await mod.__test.copyTextToClipboard('http://192.168.1.20:3081', failureEnvironment), false);
+});
+
 test('waiting progress creeps slowly when generation stalls without reaching the finish cap', () => {
   const { mod } = makeHarness(); const creep = mod.__test.progressCreepRatio;
   assert.equal(typeof creep, 'function');
