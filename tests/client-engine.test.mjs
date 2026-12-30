@@ -57,7 +57,7 @@ test('LAN HTTP fallback: no getUserMedia, recorder upload reaches STT, reply pla
     assert.equal(engine.lanFallback, true);
     const started = await engine.start({ sessionId: 's1' }); assert.equal(started, true);
     let snap = engine.snapshot(); assert.equal(snap.lanFallback, true); assert.equal(snap.mode, 'recorder'); assert.equal(snap.phase, 'idle'); assert.match(snap.status, /手机录音器/); assert.equal(getGetUserMediaCount(), 0);
-    engine.togglePreferredMode(); assert.match(engine.snapshot().error, /局域网 HTTP/); assert.equal(engine.snapshot().preferredMode, 'auto');
+    engine.togglePreferredMode(); assert.match(engine.snapshot().error, /HTTPS 安全页面/); assert.equal(engine.snapshot().preferredMode, 'auto');
     const blob = new Blob([new Uint8Array(1200)], { type: 'audio/webm' }); await engine.processRecorderBlob(blob);
     snap = engine.snapshot(); assert.equal(snap.phase, 'idle'); assert.equal(snap.captions.length, 2); assert.equal(snap.captions[0].text, '你好'); assert.equal(snap.captions[1].text, '你好呀');
     assert.equal(snap.captions[0].animate, true); assert.equal(snap.captions[1].animate, true); assert.equal(snap.captions[1].visibleChars, '你好呀'.length);
@@ -364,6 +364,16 @@ test('displayed progress advances at most one source frame per tick and never sk
   assert.equal(step(frame, 20, 1), 60, 'progress never rewinds');
   assert.equal(step(frame, 60, 1), 60, 'no motion without new real progress');
 });
+test('waiting progress creeps slowly when generation stalls without reaching the finish cap', () => {
+  const { mod } = makeHarness(); const creep = mod.__test.progressCreepRatio;
+  assert.equal(typeof creep, 'function');
+  assert.equal(creep(0), 0);
+  assert.ok(creep(1) > 0.05 && creep(1) < 0.12, 'visibly advances within the first second');
+  assert.ok(creep(3) > creep(1) && creep(6) > creep(3), 'keeps moving while waiting');
+  assert.ok(creep(60) > 0.77 && creep(60) <= mod.__test.PROGRESS_CREEP.cap);
+  assert.ok(mod.__test.PROGRESS_CREEP.cap < 0.85, 'leaves room for the finish animation');
+});
+
 test('waiting progress appears 500ms after sending and clears when audio is ready', async () => {
   const snapshots = []; const { mod } = makeHarness({ turnDelayMs: 80, speakDelayMs: 950 });
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot: value => snapshots.push(value) });

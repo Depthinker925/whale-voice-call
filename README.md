@@ -65,7 +65,36 @@
 | ![几何大胆](artifacts/style-samples/sample-geometric.png) | ![Outrun](artifacts/style-samples/sample-outrun.png) | ![macOS 毛玻璃](artifacts/style-samples/sample-macos.png) |
 
 
+## 第二十一轮：手机访问 HTTPS 直连、手机端居中、进度缓慢推进与手机访问徽标（2026-12-30）
+
+### 1. 手机端真正居中
+
+- 根因不在 `100vw`，而是 DSH Pocket 的移动样式 `[aria-modal="true"]:not(:has(> :first-child > :last-child > button)) { max-width: calc(100vw - 32px) !important }` 命中了通话浮层：`.wvc-portal` 的 `aria-modal="true"` 使它被强制压成 358px（390px 视口）并贴左。
+- 给通话浮层加 `data-wvc-portal` 标记，并用更高优先级覆盖：`@media(max-width:1023px){.wvc-portal[data-wvc-portal][role="dialog"][aria-modal="true"]{width:auto!important;max-width:none!important;inset:0!important;margin:0!important}}`。
+- 通过 Pocket 手机地址复测 390×844 视口：`.wvc-portal` 与 `.wvc-phone` 均为 390×844、x=0、`max-width:none`，右侧不再露出 32px 的主界面。
+
+### 2. 等待进度条缓慢可见推进
+
+- 新增 `progressCreepRatio(elapsed)=0.78*(1-exp(-elapsed/9))`，在等待期间与真实进度取最大值映射到帧号；生成计数完全停滞时，进度条也会以约 7–8 帧/秒缓慢前进，且封顶 0.78，留出完整收尾。
+- 保持每 tick 最多 1 个源帧、180Hz rAF 交叉淡化、0.10s/0.12s 速度平滑、加法混合不透明线条与完整收尾；音频与模型不受影响。
+- 180Hz 虚拟时钟驱动真实 `WaitingProgress` 组件（真实进度恒为 0）：1.611s 内 290 个 rAF tick（≈180fps），96/96 帧（0→95）全部覆盖，单 tick 最大跨度 1；等待在 1000ms 结束后再收尾 611ms 播完，才触发 `onFinished`。
+
+### 3. 手机麦克风：系统录音器 + 本地 HTTPS 直连入口
+
+- 局域网 HTTP 下，隐藏文件输入改为标准的裸 `capture` 属性（`capture=""`）并保留 `accept="audio/*"`，同时用 ref 再 `setAttribute("capture","")` 保证 React 渲染后属性存在。之前写 `capture="microphone"` 属于无效枚举值，会被部分手机当成摄像指令；移除后则退化为“拍照/图片/文件”选择器。现在 Chromium Android 的 `captureAudio()` 路径会拉起系统录音器 Intent，鸿蒙 ArkWeb 的 `capture` 也表示调用麦克风等多媒体能力。
+- 网页内直接开麦仍要求安全上下文：宿主新增本地 HTTPS TLS 入口（自动为当前局域网 IPv4 生成带 IP SAN 的自签证书，默认 `https://<局域网IP>:3443`，端口冲突时顺延；TLS 解密后原样转发到 DSH Pocket `127.0.0.1:3081`，登录与 PIN 仍由 Pocket 负责）。证书/口令保存在 `%USERPROFILE%\.dsh\whale-voice-call\phone-access-https.*`，不依赖公网隧道。
+- 已用真实手机视口验收 `https://192.168.31.207:3443`：接受本地证书警告后 `isSecureContext=true`、`navigator.mediaDevices` 可用，通话控件显示“自动免提”、无麦克风权限错误；HTTP 入口则继续使用系统录音器。
+- 设置页「DeepSeek 合成 就绪」右侧新增 4 字徽标「手机访问」：检测当前主机本地 `dsh-pocket`（`DSH_PROFILE_DIR/node_modules`，缺失时扫描 `$DSH_HOME/profiles/*`）。已安装为绿灯（实测 v2.13.4，`rgb(34,197,94)`），点击显示 HTTPS 入口与说明；未安装时为红灯，点击调用 DSH `pluginManager.installBundle("dsh-pocket@latest", { enabled: true })` 下载最新版，若插件管理不可用则返回并打开 GitHub 最新发布下载页。
+- 「手机访问」的文字颜色与字重已对齐「DeepSeek 合成 就绪」：实测两者均为 `color: rgb(207,211,214)`、`font-weight: 400`、`font-size: 11px`，边框与底色一致；红/绿状态都使用 `.wvc-badge--quiet`。
+
+### 4. 验证与限制
+
+- 自动测试 **67 项全部通过**；新增慢速推进曲线、HTTPS/手机访问字段与移动端居中/裸 capture 回归断言；临时测试页、证书与探针全部移除。
+- 真实手机（iOS/Android/鸿蒙）上的系统录音器选择器与本地自签证书提示仍需用户实机确认；iOS Safari 对自签证书更严格，若“继续访问”后仍不给麦克风，需要信任该证书或继续使用系统录音器；iPhone 上 `accept="audio/*"` 可能被 WebKit 映射为录像，遇到时应改用 HTTPS 入口。
+
 ## 第二十轮：收尾速度平滑与手机端居中/录音入口修复（2026-12-30）
+
+> 手机端居中、录音入口与手机访问已在第二十一轮重新定位并修复；此处保留当时记录。
 
 ### 1. 收尾切换不再顿一下
 
@@ -586,7 +615,7 @@
 
 ## 手机与 dsh-pocket 兼容
 
-不需要改 `dsh-pocket`：同一套 React 页面与认证路由直接经反代使用。公网 HTTPS/本机可实时开麦；局域网 HTTP 会降级为系统录音器；手机 Live2D **默认加载**，加载前先检测 WebGL2 与纹理上限再加载 1024 档缓存，否则回退静态立绘。**尚未在真实手机上测量 Live2D 帧率、内存与触摸体验。**
+不需要改 `dsh-pocket`：同一套 React 页面与认证路由直接经反代使用。设置里的「手机访问」绿灯会给出本地 HTTPS 直连入口（`https://<局域网IP>:3443`，首次接受本地证书提示），打开后可在网页内直接开麦；局域网 HTTP 则调用系统录音器；手机 Live2D **默认加载**，加载前先检测 WebGL2 与纹理上限再加载 1024 档缓存，否则回退静态立绘。**尚未在真实手机上测量 Live2D 帧率、内存与触摸体验。**
 
 ## 费用、隐私与边界
 
@@ -621,7 +650,7 @@ whale-voice-call/
 |-- assets/hangup/            wood.wav（默认）与 glass.wav
 |-- assets/live2d/dafeiyu/    内嵌大肥鱼模型（约 63.2 MB，入口 大肥鱼.model3.json）
 |-- assets/progress-frames.json 逐帧进度条透明矢量数据（96 帧）
-|-- tests/                    65 个纯逻辑/Host/Client 测试
+|-- tests/                    67 个纯逻辑/Host/Client 测试
 |-- artifacts/                真实截图、验收摘要、六风格样例、5 套挂断音候选
 ```
 ```
@@ -640,7 +669,7 @@ pnpm test
 
 最近验证（2026-12-30，DSH 0.4.0-rc.1）：
 
-- **自动测试 65 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、VAD 700ms、有机动作/缓动、表情与 idle 选择、模型自导 `face/idle` 的解析/宿主剥离/禁用表情忽略/优先级回退、二阶弹簧阻尼、Live2DDriver 的倾听/思考/语毕缓冲状态测试、口型音量不得驱动头身的高频回归测试、不可见 Markdown 引用定义协议的提示词/解析/宿主测试、长时运行呼吸相位回归、整段单次 TTS 与标点保留测试、20 条上下文裁剪测试、等待态进度条显隐测试、96 帧进度数据与路由测试、真实生成量进度映射（先慢后快）测试、TTS 期望字节估算测试、逐帧限速推进测试、移动端居中与音频输入回归断言。
+- **自动测试 67 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、VAD 700ms、有机动作/缓动、表情与 idle 选择、模型自导 `face/idle` 的解析/宿主剥离/禁用表情忽略/优先级回退、二阶弹簧阻尼、Live2DDriver 的倾听/思考/语毕缓冲状态测试、口型音量不得驱动头身的高频回归测试、不可见 Markdown 引用定义协议的提示词/解析/宿主测试、长时运行呼吸相位回归、整段单次 TTS 与标点保留测试、20 条上下文裁剪测试、等待态进度条显隐测试、96 帧进度数据与路由测试、真实生成量进度映射（先慢后快）测试、TTS 期望字节估算测试、逐帧限速推进测试、移动端居中与音频输入回归断言、慢速推进曲线与手机访问安装测试。
 - **本轮文案**：中文 `locale/zh.json` 与英文 `package.json` 介绍已按用户指定互换为最终文案；默认人设 GLM 描述加入“又称嘎啦嘛”并统一标点。
 - **隐藏舞台控制**：确认 DSH 渲染器会把原始 HTML 注释按文本显示；提示词改用 Markdown 引用定义，解析器兼容旧 HTML 注释并都从朗读文本剥除；已发出的历史消息中的旧 HTML 注释无法撤回。
 - **自然动画与颤抖根因修复**：初版仅调整重音弹簧未解决。后在真实 Cubism 引擎中逐帧记录全部 509 个参数，定位到回话时口型音量直接驱动 `headY`/`bodyY`；已完全切断口型与重音到头部/身体的链路（口型仅驱动面部），保留慢速头身跟随与呼吸/倾听/思考/手势/语毕缓冲。强音节包络下说话段 `ParamAngleY` 最大帧间二阶变化由 0.119 降到 0.001，新增回归测试通过；最终主观观感需用户真实通话复核。
@@ -660,6 +689,7 @@ pnpm test
 - **本轮（第十八轮）**：改用 rAF + 图集相邻帧交叉淡化实现 180Hz 刷新；每 tick 最多跨 1 源帧，等待结束后独立完成收尾动画到第 95 帧再隐藏，不延迟音频/模型。64 项测试通过。
 - **本轮（第十九轮）**：进度条交叉淡化改用加法混合，白色线条在过渡中保持不透明；增加 0.5s 渐显入场与 0.24s 收尾淡出，修复粒子切换时发灰、发闪的观感。64 项测试通过。
 - **本轮（第二十轮）**：收尾动画加入速度平滑，消除完成指令切换时的停顿；手机端布局改用容器百分比居中；录音入口移除 capture 避免误开录像。65 项测试通过。
+- **本轮（第二十一轮）**：修复 Pocket 的 `aria-modal` 最大宽度覆盖导致的手机端 32px 偏左；等待进度条加入缓慢推进曲线；设置新增「手机访问」红绿灯与 dsh-pocket 安装/下载；新增本地 HTTPS 直连入口并修正手机系统录音器 capture 属性。67 项测试通过。
 - **回退点**：`a1a2fdc`（回退 Edge TTS / 恢复 DeepSeek 音色与完整上下文，当前状态），`eca796f`（Edge TTS 尝试，已回退），`4c1dc35`（整段一次 TTS），`7c177dc`（呼吸修复 / 去手势 / 上下文裁剪 / 短句规则，后两项已回退）；第十一轮隐藏文本修复提交为 `8162f6a`，上一稳定提交为 `6278261`；第十轮根因修复为 `1e51cdc`，第九轮功能为 `fbb6920`，第八轮主功能为 `f9269fa`，表情修正为 `6edf6d7`、`a8bdc47`。
 
 ## 许可

@@ -625,5 +625,30 @@
     "git": {
       "previous": "be1ed4f"
     }
+  },
+  "round23": {
+    "recordedAt": "2026-12-30T05:51:10.971Z",
+    "tests": {
+      "passed": 67,
+      "total": 67
+    },
+    "checks": [
+      "手机端居中的真正根因是 DSH Pocket 移动 CSS 对 [aria-modal=\"true\"] 设置了 max-width: calc(100vw - 32px) !important；新增 data-wvc-portal 标记并用更高优先级规则 width:auto/max-width:none/inset:0/margin:0 覆盖。真实 Pocket 手机地址 390×844 验收：portal 与 phone 均为 390×844、x=0、max-width:none，右侧 32px 偏移消失",
+      "等待进度条新增 progressCreepRatio(t)=0.78*(1-exp(-t/9))，生成量停顿时仍以约 7–8 帧/秒缓慢前进且封顶 0.78；180Hz 虚拟时钟驱动真实 WaitingProgress：1.611s 内 290 个 rAF tick、96/96 帧全部覆盖、单 tick 最大跨度 1；等待 1000ms 结束后再收尾 611ms 完成并触发 onFinished，音频与模型不受影响",
+      "局域网 HTTP 手机入口：隐藏 input 使用裸 capture 属性（capture=\"\"，ref 强制 setAttribute）与 accept=\"audio/*\"；真实手机视口 DOM 验证 hasCapture=true。Android Chromium 的 captureAudio() 路径会拉起系统录音器；鸿蒙 ArkWeb 的 capture 表示调用多媒体能力；旧的无效 capture=\"microphone\" 与完全无 capture 的写法均已移除",
+      "新增本地 HTTPS 直连入口：宿主为当前局域网 IPv4 生成带 IP SAN 的自签证书（scripts/make-local-cert.ps1），默认监听 https://192.168.31.207:3443 并原样 TLS 转发到 DSH Pocket 127.0.0.1:3081，不依赖云隧道；实测接受证书警告后 isSecureContext=true、mediaDevices 可用，通话界面显示“自动免提”且无麦克风错误，布局同为 390×844 居中",
+      "设置页“DeepSeek 合成 就绪”右侧新增“手机访问”徽标：本机已安装 dsh-pocket 时为绿灯（runtime v2.13.4），点击打开手机访问弹窗并显示 HTTPS 直连地址；未安装时为红灯，点击调用 pluginManager.installBundle(\"dsh-pocket@latest\", {enabled:true})，不可用时回退 GitHub 最新发布页",
+      "“手机访问”文字样式已统一：数值验收与“DeepSeek 合成 就绪”同为 color rgb(207,211,214)、font-weight 400、font-size 11px、边框与底色相同；红/绿状态均使用安静徽标样式",
+      "自动测试 67 项全部通过；临时测试页、脚本、证书与探针全部移除"
+    ],
+    "limitations": [
+      "DSH Pocket 的 Cloudflare 快速隧道在本机持续返回 429，因此手机直连开麦改用本地自签 HTTPS，不依赖公网隧道",
+      "本地 HTTPS 首次打开会提示自签证书不受信任；iOS Safari 对证书校验更严格，若“继续访问”后仍不提供麦克风，需要信任本地证书或继续使用系统录音器（已保留回退）",
+      "iOS WebKit 可能将 accept=\"audio/*\" 映射为录像；iPhone 实机上若仍弹出录像，应改用 HTTPS 直连入口（网页内开麦路径已验证）",
+      "手机系统录音器选择器与自签证书提示尚未在真实 iOS/Android/鸿蒙手机上逐一验收，已用真实手机视口 + Pocket 页面和 Chromium Android 行为验证"
+    ],
+    "git": {
+      "previous": "36a71fa"
+    }
   }
 }

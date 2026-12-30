@@ -92,7 +92,7 @@ window.__ModuleLoader__.load({
       })).catch(error => { progressAtlasPromise = null; try { console.warn('[whale-voice-call] progress atlas unavailable', error && error.message || error); } catch {} return null; });
       return progressAtlasPromise;
     }
-    /** Progress is driven only by real generated units (LLM characters + synthesized PCM bytes), never by a timer. */
+    /** Progress combines real generated units (LLM characters + synthesized PCM bytes) with a slow visual creep while waiting. */
     function generationProgress(llmChars, ttsBytes, ttsExpectedBytes) {
       const llm = 1 - Math.exp(-Math.pow(Math.max(0, (Number(llmChars) || 0)) / 120, 1.6));
       const expected = Math.max(48000, Number(ttsExpectedBytes) || 96000);
@@ -103,6 +103,12 @@ window.__ModuleLoader__.load({
     function advanceProgressFrame(current, target, maxStep = 1) {
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
+    }
+    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 9 });
+    /** Slow asymptotic creep used only while waiting, so the bar never looks frozen when generation stalls. */
+    function progressCreepRatio(elapsedSeconds) {
+      const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
+      return PROGRESS_CREEP.cap * (1 - Math.exp(-elapsed / PROGRESS_CREEP.tauSeconds));
     }
 
     const HANGUP_SOUND_OPTIONS = [
@@ -257,7 +263,8 @@ window.__ModuleLoader__.load({
         this.silenceTimers = []; this.silenceEpoch = 0; this.nudgeBusy = false; this.lastUserSpeechAt = 0;
         this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.autoActive = false; this.vadTimer = null; this.mediaRecorder = null; this.pcmTap = null; this.pcmSink = null; this.pcmChunks = []; this.pcmFrames = 0; this.pcmCaptureActive = false; this.pcmSourceRate = 0;
         this.memoryTimer = null; this.noticeTimer = null; this.starting = false; this.startCancelled = false; this.startController = null;
-        this.lanFallback = !(typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
+        const secureContext = typeof window === 'undefined' || window.isSecureContext !== false;
+        this.lanFallback = !(secureContext && typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
       }
       effectiveMode() { return this.lanFallback ? 'recorder' : this.preferredMode; }
       snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice, stage: this.stage, waiting: this.replyWaiting === true && this.waitingVisible === true }; }
@@ -396,7 +403,7 @@ window.__ModuleLoader__.load({
       }
       async afterCallConnected() {
         if (!this.call || this.ended) return;
-        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网 HTTP 页面无法直接开麦：点“说话”会打开手机录音器/音频选择，录好后自动发送。'; this.emit(); return; }
+        if (this.lanFallback) { this.phase = 'idle'; this.status = '当前是局域网 HTTP 页面：点“说话”会调用手机录音器，录好后自动发送。'; this.emit(); return; }
         if (this.preferredMode === 'auto') await this.startAuto(); else { this.phase = 'idle'; this.status = '点一下说话'; this.emit(); }
       }
       chime() { const ctx = this.playCtx; if (!ctx) return; try { const now = ctx.currentTime + 0.03; const notes = [[660, 0, 0.11], [880, 0.14, 0.15]]; for (const note of notes) { const osc = ctx.createOscillator(), gain = ctx.createGain(); osc.type = 'sine'; osc.frequency.value = note[0]; gain.gain.setValueAtTime(0.0001, now + note[1]); gain.gain.exponentialRampToValueAtTime(0.035, now + note[1] + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, now + note[1] + note[2]); osc.connect(gain); gain.connect(ctx.destination); osc.start(now + note[1]); osc.stop(now + note[1] + note[2] + 0.03); } } catch {} }
@@ -543,7 +550,7 @@ window.__ModuleLoader__.load({
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
-        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网模式：点“说话”打开手机录音器/音频选择。'; this.emit(); return; }
+        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网模式：点“说话”打开手机录音器。'; this.emit(); return; }
         if (this.preferredMode === 'auto' && !this.muted) { await this.startAuto(); }
         else { this.phase = 'idle'; this.status = this.muted ? '已静音' : '点一下说话'; this.emit(); }
       }
@@ -639,7 +646,7 @@ window.__ModuleLoader__.load({
         return { startAt, duration: buffer.duration };
       }
       togglePreferredMode() {
-        if (this.lanFallback) { this.error = '局域网 HTTP 下浏览器禁止网页直接开麦，只能用手机录音器/音频文件；用 HTTPS 打开即可直接实时开麦。'; this.emit(); return; }
+        if (this.lanFallback) { this.error = '当前不是 HTTPS 安全页面，浏览器不允许网页直接开麦；点“说话”可调用手机录音器，或用 HTTPS 打开页面直接实时开麦。'; this.emit(); return; }
         const next = this.preferredMode === 'auto' ? 'tap' : 'auto'; this.preferredMode = next; this.stopMicWork(); this.error = ''; if (this.call && !this.ended && !this.processing) this.afterTurnReady(); this.emit();
         api('settings.save', { callMode: next }).catch(() => {});
       }
@@ -752,6 +759,7 @@ window.__ModuleLoader__.load({
       ".wvc-badge--bad .wvc-badge__dot{background:var(--dsw-alias-state-error-primary)}",
       ".wvc-badge--action{appearance:none;font:inherit;font-size:11px;font-weight:500;cursor:pointer;color:var(--dsw-alias-label-primary);transition:background .16s ease,border-color .16s ease}",
       ".wvc-badge--action:hover{background:var(--dsw-alias-interactive-bg-hover);border-color:var(--dsw-alias-border-l3)}",
+      ".wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}",
       ".wvc-badge--busy .wvc-badge__dot{background:var(--dsw-alias-state-business-primary);animation:wvc-blink 1.1s ease-in-out infinite}",
       "@keyframes wvc-blink{0%,100%{opacity:1}50%{opacity:.35}}",
       ".wvc-refresh-time{font-size:11px;line-height:1.5;color:var(--dsw-alias-label-secondary);white-space:nowrap;font-variant-numeric:tabular-nums}",
@@ -799,6 +807,7 @@ window.__ModuleLoader__.load({
       ".wvc-workspace-name{font-size:13px;font-weight:650;line-height:1.5}",
       ".wvc-workspace-path{font-size:11px;line-height:1.55;color:var(--dsw-alias-label-secondary);word-break:break-all}",
       ".wvc-modal-confirm{padding:6px 0;font-size:13px;line-height:1.8}",
+      ".wvc-phone-url{display:block;padding:11px 12px;border-radius:11px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary);font-size:13px;line-height:1.5;word-break:break-all;text-decoration:none;font-family:ui-monospace,SFMono-Regular,Consolas,monospace}\n      .wvc-phone-url:hover{text-decoration:underline}",
       ".wvc-modal-foot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:12px 20px 18px;border-top:1px solid var(--dsw-alias-border-l2)}",
       ".wvc-modal-error{margin:4px 0 0;padding:9px 11px;border-radius:9px;border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary) 25%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 10%,var(--dsw-alias-bg-layer-1));font-size:12px;line-height:1.6}",
       ".wvc-empty-state{padding:26px 16px;text-align:center;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.7}",
@@ -959,6 +968,8 @@ window.__ModuleLoader__.load({
       ".wvc-ended-title{font-size:13px;color:rgba(231,239,255,.8)}",
       ".wvc-inline-btn{border:0;background:transparent;padding:0;color:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit}",
       "@media(max-width:620px){.wvc-portal{padding:0;backdrop-filter:none;-webkit-backdrop-filter:none;background:#04060b;align-items:stretch;justify-content:center;overflow:hidden}.wvc-phone{width:100%;max-width:100%;height:100%;max-height:none;min-height:0;margin:0 auto;border-radius:0;box-shadow:none}.wvc-hero{padding-top:20px}.wvc-avatar{width:78px;height:78px}.wvc-name{font-size:22px}.wvc-timer{font-size:38px}.wvc-captions{margin-left:18px;margin-right:18px}.wvc-controls{padding-left:18px;padding-right:18px}.wvc-bind-banner,.wvc-error,.wvc-keyboard{margin-left:18px;margin-right:18px}.wvc-tool-row{gap:8px}.wvc-tool{min-width:64px}}",
+       "@media(max-width:1023px){.wvc-portal[data-wvc-portal][role=\"dialog\"][aria-modal=\"true\"]{width:auto!important;max-width:none!important;inset:0!important;margin:0!important}}",
+       "@media(max-width:620px){.wvc-portal{padding:0;backdrop-filter:none;-webkit-backdrop-filter:none;background:#04060b;align-items:stretch;justify-content:center;overflow:hidden}.wvc-phone{width:100%;max-width:100%;height:100%;max-height:none;min-height:0;margin:0 auto;border-radius:0;box-shadow:none}.wvc-hero{padding-top:20px}.wvc-avatar{width:78px;height:78px}.wvc-name{font-size:22px}.wvc-timer{font-size:38px}.wvc-captions{margin-left:18px;margin-right:18px}.wvc-controls{padding-left:18px;padding-right:18px}.wvc-bind-banner,.wvc-error,.wvc-keyboard{margin-left:18px;margin-right:18px}.wvc-tool-row{gap:8px}.wvc-tool{min-width:64px}}",
       "@media(max-height:650px){.wvc-phone{height:100dvh;min-height:0}.wvc-hero{padding-top:12px}.wvc-avatar{width:62px;height:62px}.wvc-avatar svg{width:37px;height:37px}.wvc-name{margin-top:8px;font-size:19px}.wvc-timer{margin-top:5px;font-size:31px}.wvc-captions{margin-top:7px}.wvc-controls{gap:7px;padding-top:2px}.wvc-action{min-height:82px}}",
       ".wvc-switch::before{content:\"\";position:absolute;inset:-9px -2px}",
       ".wvc-btn--small{min-height:36px}",
@@ -1067,7 +1078,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         canvas.width = 400; canvas.height = 130;
         const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
         let atlas = progressAtlasReady; let stopped = false; let reading = false; let pollTimer = 0; let fallbackFinishTimer = 0; let raf = 0; let last = 0;
-        let displayFrame = 0; let velocity = 0; let finishStarted = false; let finishSpeed = 90; let done = false;
+        let displayFrame = 0; let velocity = 0; let finishStarted = false; let finishSpeed = 90; let done = false; let waitElapsed = 0;
         let counts = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0 };
         prepareProgressAtlas().then(result => { if (!stopped && result) atlas = result; });
         const readProgress = () => {
@@ -1102,12 +1113,16 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           if (stopped) return;
           const dt = last ? Math.min(0.1, Math.max(0.001, (now - last) / 1000)) : 0.016; last = now;
           const activeNow = activeRef.current === true;
+          if (activeNow) waitElapsed += dt;
           if (atlas) {
             clearTimeout(fallbackFinishTimer); fallbackFinishTimer = 0;
             const maxIndex = atlas.total - 1; let targetFrame; let desiredSpeed;
             if (activeNow) {
               const live = Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes));
-              targetFrame = clamp((live - 0.04) / 0.92, 0, 1) * maxIndex; finishStarted = false;
+              const liveFrame = clamp((live - 0.04) / 0.92, 0, 1) * maxIndex;
+              // Even when generation stalls, let the bar keep creeping slowly toward the finish cap so waiting never looks frozen.
+              const creepFrame = progressCreepRatio(waitElapsed) * maxIndex;
+              targetFrame = Math.min(maxIndex, Math.max(liveFrame, creepFrame)); finishStarted = false;
               const gap = Math.max(0, targetFrame - displayFrame);
               desiredSpeed = gap > 0.001 ? Math.min(90, gap * 14) : 0;
             } else {
@@ -1126,7 +1141,9 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
             paintAtlas(displayFrame);
             if (!activeNow && displayFrame >= maxIndex - 0.0001) { finish(); return; }
           } else {
-            const target = activeNow ? Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes)) : 1;
+            const live = Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes));
+            const creep = progressCreepRatio(waitElapsed);
+            const target = activeNow ? Math.max(live, creep) : 1;
             paintFallback(target);
             if (!activeNow) { if (!fallbackFinishTimer) fallbackFinishTimer = setTimeout(finish, 500); }
             else if (fallbackFinishTimer) { clearTimeout(fallbackFinishTimer); fallbackFinishTimer = 0; }
@@ -1680,7 +1697,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         if (snapshot.preferredMode === 'auto' && phase === 'idle' && !snapshot.muted) { pinnedRef.current = true; engine.startAuto(); }
       }
       function handleToggleMode() {
-        if (snapshot.lanFallback) { setDialogError('局域网 HTTP 下浏览器禁止网页直接开麦，只能用手机录音器/音频文件；用 HTTPS 打开即可直接实时开麦。'); return; }
+        if (snapshot.lanFallback) { setDialogError('当前不是 HTTPS 安全页面，浏览器不允许网页直接开麦；点“说话”可调用手机录音器，或用 HTTPS 打开页面直接实时开麦。'); return; }
         if (['thinking', 'transcribing', 'ending', 'connecting'].includes(snapshot.phase)) return;
         const engine = engineRef.current; if (engine && !leavingRef.current) engine.togglePreferredMode();
       }
@@ -1804,11 +1821,11 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
               renderCaptions(),
               inlineError && connected ? h('div', { className: 'wvc-error wvc-error--inline', role: 'alert' }, inlineError) : null,
               renderControls(),
-              h('input', { type: 'file', accept: 'audio/*', ref: fileInputRef, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
+              h('input', { type: 'file', accept: 'audio/*', capture: '', ref: node => { fileInputRef.current = node; if (node) node.setAttribute('capture', ''); }, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
             )
           );
         }
-        portal = h('div', { className: 'wvc-portal' + (leaving ? ' wvc-portal--leaving' : ''), ref: overlayRef, role: 'dialog', 'aria-modal': 'true', 'aria-label': '语音通话', tabIndex: -1 },
+        portal = h('div', { className: 'wvc-portal' + (leaving ? ' wvc-portal--leaving' : ''), 'data-wvc-portal': '1', ref: overlayRef, role: 'dialog', 'aria-modal': 'true', 'aria-label': '语音通话', tabIndex: -1 },
           h('div', { className: 'wvc-phone wvc-phone--call' }, body)
         );
       }
@@ -1909,7 +1926,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       const [loading, setLoading] = useState(true); const [loadError, setLoadError] = useState(''); const [tab, setTab] = useState('call');
       const [notice, setNotice] = useState(''); const [saveError, setSaveError] = useState(''); const [saving, setSaving] = useState(false); const [refreshing, setRefreshing] = useState(false); const [cardBusy, setCardBusy] = useState(false);
       const [memLoaded, setMemLoaded] = useState(false); const [memLoading, setMemLoading] = useState(false); const [memSaving, setMemSaving] = useState(false); const [memPath, setMemPath] = useState(''); const [memContent, setMemContent] = useState(''); const [memHash, setMemHash] = useState(''); const [memExists, setMemExists] = useState(false); const [memAutoCount, setMemAutoCount] = useState(0);
-      const [deploying, setDeploying] = useState(false); const [deployAttempted, setDeployAttempted] = useState(false); const [deployError, setDeployError] = useState('');
+      const [deploying, setDeploying] = useState(false); const [deployAttempted, setDeployAttempted] = useState(false); const [deployError, setDeployError] = useState(''); const [phoneInstalling, setPhoneInstalling] = useState(false); const [phoneDialogOpen, setPhoneDialogOpen] = useState(false);
       const [resetMemoryOpen, setResetMemoryOpen] = useState(false); const [resettingMemory, setResettingMemory] = useState(false);
       const [ttsReasonOpen, setTtsReasonOpen] = useState(false); const [ttsRecheckNote, setTtsRecheckNote] = useState(''); const [personaRestoring, setPersonaRestoring] = useState(false);
       const [workspacesOpen, setWorkspacesOpen] = useState(false); const [workspaces, setWorkspaces] = useState([]); const [workspacesLoading, setWorkspacesLoading] = useState(false); const [workspacesError, setWorkspacesError] = useState('');
@@ -1923,6 +1940,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       const liveSpeechBusy = DEPLOY_BUSY_PHASES.includes(liveSpeechPhase);
       const liveSpeechReady = Boolean(boot && boot.speech && boot.speech.ready);
       const liveTtsReady = Boolean(boot && boot.tts && boot.tts.ready);
+      const phoneAccess = boot && boot.phoneAccess ? boot.phoneAccess : null; const phoneAccessReady = Boolean(phoneAccess && phoneAccess.installed);
       const noticeTimer = useRef(null);
       useEffect(() => () => clearTimeout(noticeTimer.current), []);
       useEffect(() => () => { try { if (previewAudioRef.current) previewAudioRef.current.pause(); } catch {} }, []);
@@ -2025,6 +2043,16 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           setBoot(previous => previous ? Object.assign({}, previous, { speech: result.speech || previous.speech, tts: result.tts || previous.tts }) : previous);
           if (result.alreadyReady || (result.speech && result.speech.ready)) { setDeploying(false); setDeployAttempted(false); flash('本地语音模型已就绪'); }
         } catch (error) { setDeploying(false); setDeployError(error && error.message || '无法启动本地语音模型部署'); }
+      }
+      async function installPhoneAccess() {
+        if (phoneInstalling) return; setPhoneInstalling(true); setNotice(''); setSaveError('');
+        try {
+          const result = await api('phoneAccess.install');
+          if (result && result.fallbackUrl) { try { window.open(result.fallbackUrl, '_blank', 'noopener,noreferrer'); } catch {} flash('已打开 dsh-pocket 最新版下载页'); return; }
+          setBoot(previous => previous ? Object.assign({}, previous, { phoneAccess: result }) : previous);
+          flash(result && result.restartRequired ? 'dsh-pocket 已下载，重启 DSH 后生效' : 'dsh-pocket 已下载，手机访问已就绪');
+        } catch (error) { setSaveError('下载 dsh-pocket 失败：' + (error && error.message || String(error))); }
+        finally { setPhoneInstalling(false); }
       }
       async function toggleTtsReason() {
         if (ttsReasonOpen) { setTtsReasonOpen(false); setTtsRecheckNote(''); return; }
@@ -2369,13 +2397,33 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         );
         return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
       }
+      function renderPhoneAccessDialog() {
+        if (!phoneDialogOpen || !phoneAccess) return null;
+        const httpsUrl = phoneAccess.httpsUrl || '';
+        const dialog = h('div', { className: 'wvc-modal-backdrop', role: 'presentation', onMouseDown: event => { if (event.target === event.currentTarget) setPhoneDialogOpen(false); } },
+          h('div', { className: 'wvc-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '手机访问' },
+            h('div', { className: 'wvc-modal-head' }, h('h3', { className: 'wvc-modal-title' }, '手机访问'), h('p', { className: 'wvc-modal-hint' }, 'dsh-pocket 已安装' + (phoneAccess.version ? ' v' + phoneAccess.version : ''))),
+            h('div', { className: 'wvc-modal-body' },
+              httpsUrl
+                ? h(React.Fragment, null,
+                  h('p', { className: 'wvc-modal-confirm' }, '用手机浏览器打开下面的 HTTPS 地址，就可以在网页里直接开麦。首次打开若提示本地证书不受信任，请选择“继续访问/显示详情后访问”；之后不需要重复设置。'),
+                  h('a', { className: 'wvc-phone-url', href: httpsUrl, target: '_blank', rel: 'noreferrer' }, httpsUrl),
+                  h('p', { className: 'wvc-modal-hint' }, '原来的局域网入口仍可继续使用：点“说话”会调用手机录音器。'))
+                : h('p', { className: 'wvc-modal-confirm' }, '已检测到 dsh-pocket，但本地 HTTPS 入口还在准备。若刷新后仍没有地址，请确认 dsh-pocket 正在运行；也可以继续使用局域网入口的系统录音器。')
+            ),
+            h('div', { className: 'wvc-modal-foot' }, h('button', { type: 'button', className: 'wvc-btn wvc-btn--primary', onClick: () => setPhoneDialogOpen(false) }, '知道了'))
+          )
+        );
+        return typeof document !== 'undefined' && document.body ? createPortal(dialog, document.body) : dialog;
+      }
       return h('div', { className: 'wvc-settings' },
         h('style', null, CSS),
         h('div', { className: 'wvc-toolbar' },
           h('div', { className: 'wvc-title-block' }, h('div', { className: 'wvc-title-row' }, h('h2', { className: 'wvc-title' }, '鲸语来电'), h('div', { className: 'wvc-title-version' }, h(VersionStatus, { compact: true }))), h('p', { className: 'wvc-lede' }, 'SenseVoice 在本地听懂你，DeepSeek 云端让回答出声。')),
           h('div', { className: 'wvc-toolbar-right' }, h('div', { className: 'wvc-status-row' },
             speechReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 就绪') : (speechBusyNow ? h('span', { className: 'wvc-badge wvc-badge--busy', role: 'status' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 准备中…') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: startDeploy, disabled: deploying, 'aria-controls': 'wvc-deploy-panel', title: '点击部署本地 SenseVoice 模型' }, h('span', { className: 'wvc-badge__dot' }), 'SenseVoice 未就绪 | 点击部署')),
-            ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因')
+            ttsReady ? h('span', { className: 'wvc-badge' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 就绪') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action', onClick: toggleTtsReason, 'aria-expanded': ttsReasonOpen, 'aria-controls': 'wvc-cloud-notice', title: '查看 DeepSeek 云端合成未就绪的原因' }, h('span', { className: 'wvc-badge__dot' }), 'DeepSeek 合成 未就绪 | 查看原因'),
+            phoneAccessReady ? h('button', { type: 'button', className: 'wvc-badge wvc-badge--action wvc-badge--quiet', onClick: () => setPhoneDialogOpen(true), title: '本机已安装 dsh-pocket' + (phoneAccess.version ? ' v' + phoneAccess.version : '') + '；点击查看手机访问方式' }, h('span', { className: 'wvc-badge__dot' }), '手机访问') : h('button', { type: 'button', className: 'wvc-badge wvc-badge--bad wvc-badge--action wvc-badge--quiet', onClick: installPhoneAccess, disabled: phoneInstalling, title: '本机未检测到 dsh-pocket，点击下载最新版', 'aria-label': '手机访问未就绪，点击下载最新版 dsh-pocket' }, h('span', { className: 'wvc-badge__dot' }), '手机访问')
           ))
         ),
         deploying || liveSpeechBusy || deployAttempted ? renderDeployPanel() : null,
@@ -2386,7 +2434,8 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         tab === 'call' ? renderCallTab() : tab === 'memory' ? renderMemoryTab() : tab === 'persona' ? renderPersonaTab() : tab === 'about' ? renderAboutTab() : renderCardsTab(),
         renderNewSessionDialog(),
         renderDeleteDialog(),
-        renderResetMemoryDialog()
+        renderResetMemoryDialog(),
+        renderPhoneAccessDialog()
       );
     }
 
@@ -2399,6 +2448,6 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, advanceProgressFrame, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, advanceProgressFrame, progressCreepRatio, PROGRESS_CREEP, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

@@ -8,7 +8,7 @@ export const inject = ['webServer', 'sessions', 'sessionQuery', 'sessionControll
 
 export function apply(ctx, config = {}) {
   const pluginRoot = path.dirname(fileURLToPath(import.meta.url));
-  const host = new VoiceCallHost(ctx, { ...config, pluginRoot });
+  const host = new VoiceCallHost(ctx, { ...config, pluginRoot, enablePhoneHttps: true });
   let disposed = false;
   const hostCleanup = ctx.effect(() => {
     return () => { if (disposed) return; disposed = true; try { host.dispose(); } catch (error) { console.warn('[whale-voice-call] dispose failed', error && error.message || error); } };

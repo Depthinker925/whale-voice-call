@@ -2,8 +2,12 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
+import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import tls from 'node:tls';
+import net from 'node:net';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries } from './memory.js';
@@ -147,6 +151,8 @@ export class VoiceCallHost {
     const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
     this.dataDir = options.dataDir || path.join(home, 'whale-voice-call');
     this.pluginRoot = options.pluginRoot || path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+    this.profileDir = options.profileDir !== undefined ? options.profileDir : (process.env.DSH_PROFILE_DIR || (process.env.DSH_PROFILE ? path.join(home, 'profiles', process.env.DSH_PROFILE) : ''));
+    this.phoneHttpsServer = null; this.phoneHttpsUrl = ''; this.phoneHttpsPromise = null;
     this.live2d = new Live2DHostService({
       dataDir: this.dataDir, pluginRoot: this.pluginRoot, getSettings: () => this.state.settings,
       fetchImpl: options.fetchImpl, logger: (message) => this.warn(message),
@@ -209,6 +215,7 @@ export class VoiceCallHost {
     if (changed) await this.persistState();
     await this.refreshMemoryCache({ createDefault: true });
     this.installModeRuntime();
+    if (this.options.enablePhoneHttps) this.phoneHttpsPromise = this.startPhoneHttpsPortal().catch(error => { this.warn('phone HTTPS portal unavailable', error.message); return ''; });
     if (!this.options.disableScheduler) {
       this.scheduleNextCardTimer();
       setImmediate(() => { this.generateDueCards(Date.now(), 'startup').catch(error => this.warn('startup card catch-up failed', error.message)); });
@@ -217,6 +224,7 @@ export class VoiceCallHost {
 
   dispose() {
     this.closed = true; this.clearCardTimer();
+    if (this.phoneHttpsServer) { try { this.phoneHttpsServer.close(); } catch {} this.phoneHttpsServer = null; }
     this.cancelPostCallFollowup('dispose');
     this.disposeModeRuntime();
     const call = this.activeCall;
@@ -632,9 +640,94 @@ export class VoiceCallHost {
     return detailed.filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
 
+  phoneAccessStatus() {
+    const downloadUrl = 'https://github.com/shaobeichen/dsh-pocket/releases/latest';
+    const httpsUrl = this.phoneHttpsUrl || '';
+    const candidates = [];
+    if (this.profileDir) candidates.push(this.profileDir);
+    else {
+      const profilesRoot = path.join(process.env.DSH_HOME || path.join(os.homedir(), '.dsh'), 'profiles');
+      try { for (const name of readdirSync(profilesRoot)) candidates.push(path.join(profilesRoot, name)); } catch {}
+    }
+    for (const dir of candidates) {
+      try {
+        const pkg = JSON.parse(readFileSync(path.join(dir, 'node_modules', 'dsh-pocket', 'package.json'), 'utf8'));
+        if (pkg && pkg.name === 'dsh-pocket') return { installed: true, version: String(pkg.version || ''), downloadUrl, httpsUrl };
+      } catch {}
+    }
+    return { installed: false, version: '', downloadUrl, httpsUrl: '' };
+  }
+  phoneLanIp() {
+    const scored = [];
+    for (const [name, addresses] of Object.entries(os.networkInterfaces())) {
+      for (const address of addresses || []) {
+        if (!address || address.family !== 'IPv4' || address.internal || !address.address) continue;
+        const ip = address.address; if (!/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) continue;
+        let score = /^192\.168\./.test(ip) ? 2 : 1;
+        if (/wi-?fi|wlan|wireless|以太|ethernet/i.test(name)) score += 3;
+        if (/radmin|virtual|vethernet|docker|wsl|tailscale|zerotier|loopback|meta|vmware|vbox/i.test(name)) score -= 5;
+        scored.push({ ip, score });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score); return scored.length ? scored[0].ip : '';
+  }
+  async ensurePhoneCertificate(ip) {
+    const pfxFile = path.join(this.dataDir, 'phone-access-https.pfx'); const metaFile = path.join(this.dataDir, 'phone-access-https.json');
+    try {
+      const meta = JSON.parse(await fs.readFile(metaFile, 'utf8'));
+      const stats = await fs.stat(pfxFile);
+      if (meta && meta.ip === ip && meta.passphrase && meta.createdAt > Date.now() - 330 * 86400000 && stats.size > 0) return { ...meta, pfxFile };
+    } catch {}
+    if (process.platform !== 'win32') throw new Error('automatic local certificate generation is currently Windows-only');
+    const passphrase = randomBytes(18).toString('base64url'); await ensureDir(this.dataDir);
+    await new Promise((resolve, reject) => execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', path.join(this.pluginRoot, 'scripts', 'make-local-cert.ps1'), '-Ip', ip, '-OutFile', pfxFile, '-Password', passphrase], { windowsHide: true, timeout: 20000 }, (error, stdout, stderr) => error ? reject(new Error(String(stderr || stdout || error.message).trim().slice(0, 300))) : resolve()));
+    const meta = { ip, passphrase, createdAt: Date.now() }; await writeJsonAtomic(metaFile, meta);
+    return { ...meta, pfxFile };
+  }
+  async startPhoneHttpsPortal() {
+    if (!this.options.enablePhoneHttps) return '';
+    if (this.phoneHttpsServer) return this.phoneHttpsUrl;
+    if (!this.phoneAccessStatus().installed) return '';
+    const ip = this.phoneLanIp(); if (!ip) return '';
+    let cert; try { cert = await this.ensurePhoneCertificate(ip); } catch (error) { this.warn('phone HTTPS certificate unavailable:', error.message); return ''; }
+    const pfx = await fs.readFile(cert.pfxFile);
+    const startPort = Number(this.options.phoneHttpsPort) || 3443; const pocketPort = Number(this.options.pocketPort) || 3081;
+    for (let port = startPort; port < startPort + 12; port++) {
+      const server = tls.createServer({ pfx, passphrase: cert.passphrase }, (tlsSocket) => {
+        const upstream = net.connect(pocketPort, '127.0.0.1');
+        upstream.on('error', () => { try { tlsSocket.destroy(); } catch {} });
+        tlsSocket.on('error', () => { try { upstream.destroy(); } catch {} });
+        tlsSocket.pipe(upstream); upstream.pipe(tlsSocket);
+      });
+      server.on('tlsClientError', () => {});
+      try {
+        await new Promise((resolve, reject) => { const onError = error => { server.off('listening', onListening); reject(error); }; const onListening = () => { server.off('error', onError); resolve(); }; server.once('error', onError); server.once('listening', onListening); server.listen(port, ip); });
+        server.on('error', error => this.warn('phone HTTPS portal error:', error.message));
+        this.phoneHttpsServer = server; this.phoneHttpsUrl = `https://${ip}:${port}`;
+        this.warn('phone HTTPS portal ready at', this.phoneHttpsUrl);
+        return this.phoneHttpsUrl;
+      } catch (error) { try { server.close(); } catch {} if (!error || error.code !== 'EADDRINUSE') { this.warn('phone HTTPS portal failed:', error && error.message || error); break; } }
+    }
+    return '';
+  }
+  async installPhoneAccess() {
+    await this.ready;
+    const current = this.phoneAccessStatus();
+    if (current.installed) return { ...current, alreadyInstalled: true };
+    let pm = null; try { pm = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager') : this.ctx.pluginManager; } catch {}
+    if (!pm || typeof pm.installBundle !== 'function') return { ...current, fallbackUrl: current.downloadUrl };
+    let result;
+    try { result = await pm.installBundle('dsh-pocket@latest', { enabled: true }); }
+    catch (error) { throw new AppError('PHONE_ACCESS_INSTALL_FAILED', '下载 dsh-pocket 失败：' + (error && error.message || String(error))); }
+    if (result && result.application === 'failed') throw new AppError('PHONE_ACCESS_INSTALL_FAILED', '下载 dsh-pocket 失败：' + (result.error && result.error.message || '插件安装失败'));
+    const status = this.phoneAccessStatus();
+    if (this.options.enablePhoneHttps && !this.phoneHttpsServer) { this.phoneHttpsPromise = this.startPhoneHttpsPortal().catch(() => ''); try { await this.phoneHttpsPromise; } catch {} }
+    const latest = this.phoneAccessStatus();
+    return { ...latest, application: result && result.application || '', restartRequired: Boolean(result && result.application === 'restart-required') };
+  }
   async deployStatus() {
     await this.ready;
-    return { speech: this.speechStatus(), tts: this.ttsStatus(), now: Date.now(), lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
+    return { speech: this.speechStatus(), tts: this.ttsStatus(), phoneAccess: this.phoneAccessStatus(), now: Date.now(), lastSessionsRefreshAt: this.state.lastSessionsRefreshAt };
   }
 
   async deployStart() {
@@ -1256,8 +1349,9 @@ export class VoiceCallHost {
   }
   async bootstrap(payload = {}) {
     await this.ready;
+    if (this.phoneHttpsPromise) { try { await this.phoneHttpsPromise; } catch {} }
     let sessions = []; let sessionError = ''; if (payload.includeSessions !== false) { try { const result = await this.sessions(); sessions = result.items; } catch (error) { sessionError = error.message || String(error); } }
-    return { version: await this.currentVersion(), settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), memory: this.memorySummary(), cards: this.listCards(), cardStyles: CARD_STYLES, activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
+    return { version: await this.currentVersion(), settings: publicSettings(this.state.settings), sessions, sessionError, languages: LANGUAGES, voices: VOICES, speech: this.speechStatus(), tts: this.ttsStatus(), phoneAccess: this.phoneAccessStatus(), memory: this.memorySummary(), cards: this.listCards(), cardStyles: CARD_STYLES, activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, recentCalls: this.recentCalls(), timezone: TIME_ZONE, serverNow: Date.now(), search: { setting: this.state.settings.allowSearch, toolNames: [...SEARCH_TOOL_NAMES] }, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };
   }
   recentCalls() {
     return Object.values(this.state.calls).filter(call => call && call.endedAt).sort((a, b) => b.startedAt - a.startedAt).slice(0, 6).map(call => ({ id: call.id, sessionId: call.sessionId, sessionTitle: call.sessionTitle || '', startedAt: call.startedAt, endedAt: call.endedAt, durationMs: call.durationMs, durationText: formatDuration(call.durationMs), model: call.model, turns: (call.transcript || []).length, lastMemoryUpdate: call.lastMemoryUpdate || null }));
@@ -1412,6 +1506,7 @@ export class VoiceCallHost {
       case 'sessions.createWhale': return this.createWhaleSession(payload);
       case 'deploy.status': return this.deployStatus();
       case 'deploy.start': return this.deployStart();
+      case 'phoneAccess.install': return this.installPhoneAccess();
       case 'persona.restorePrevious': return this.restorePreviousPersona();
       case 'settings.save': return this.saveSettings(payload);
       case 'update.check': return this.checkForUpdate();

@@ -684,3 +684,32 @@ test('progress frame data is served as static JSON for the code-drawn bar', asyn
     const parsed = JSON.parse(res.body.toString('utf8')); assert.equal(parsed.frames.length, 96);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
+
+test('phone access indicator detects dsh-pocket and can install the latest release', async () => {
+  const dirs = []; const mk = async () => { const d = await makeDir(); dirs.push(d); return d; };
+  const hosts = [];
+  try {
+    const data = await mk(); const profileMissing = await mk();
+    const host = new VoiceCallHost({}, { dataDir: data, profileDir: profileMissing, disableScheduler: true }); hosts.push(host);
+    await host.ready;
+    assert.equal(host.phoneAccessStatus().installed, false);
+    assert.match(host.phoneAccessStatus().downloadUrl, /shaobeichen\/dsh-pocket\/releases\/latest/);
+    const boot = await host.bootstrap({ includeSessions: false });
+    assert.equal(boot.phoneAccess.installed, false);
+    const fallback = await host.installPhoneAccess();
+    assert.equal(fallback.fallbackUrl, host.phoneAccessStatus().downloadUrl);
+    const profileInstalled = await mk();
+    await fs.mkdir(path.join(profileInstalled, 'node_modules', 'dsh-pocket'), { recursive: true });
+    await fs.writeFile(path.join(profileInstalled, 'node_modules', 'dsh-pocket', 'package.json'), JSON.stringify({ name: 'dsh-pocket', version: '2.16.3' }));
+    const installedHost = new VoiceCallHost({}, { dataDir: await mk(), profileDir: profileInstalled, disableScheduler: true }); hosts.push(installedHost);
+    await installedHost.ready;
+    assert.deepEqual(installedHost.phoneAccessStatus(), { installed: true, version: '2.16.3', downloadUrl: 'https://github.com/shaobeichen/dsh-pocket/releases/latest', httpsUrl: '' });
+    const profileInstall = await mk(); let installedSpec = '';
+    const pm = { installBundle: async (spec, options) => { installedSpec = spec; assert.equal(options.enabled, true); await fs.mkdir(path.join(profileInstall, 'node_modules', 'dsh-pocket'), { recursive: true }); await fs.writeFile(path.join(profileInstall, 'node_modules', 'dsh-pocket', 'package.json'), JSON.stringify({ name: 'dsh-pocket', version: '2.16.3' })); return { application: 'applied' }; } };
+    const installHost = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? pm : undefined }, { dataDir: await mk(), profileDir: profileInstall, disableScheduler: true }); hosts.push(installHost);
+    await installHost.ready;
+    const result = await installHost.installPhoneAccess();
+    assert.equal(installedSpec, 'dsh-pocket@latest');
+    assert.equal(result.installed, true); assert.equal(result.restartRequired, false);
+  } finally { for (const host of hosts) host.dispose(); for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+});

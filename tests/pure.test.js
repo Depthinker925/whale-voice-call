@@ -377,8 +377,13 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(!source.includes('width:100vw;height:100dvh'), 'mobile phone must not size with 100vw against a narrower fixed container');
   assert.ok(source.includes('width:100%;max-width:100%;height:100%'), 'mobile phone fills its centered container by percentage');
   assert.ok(source.includes('width:min(100%,420px);aspect-ratio:800/260;'), 'progress overlay width follows its centered parent, not 100vw');
-  assert.ok(source.includes("type: 'file', accept: 'audio/*', ref: fileInputRef"), 'LAN fallback opens an audio-only picker');
-  assert.ok(!source.includes("capture: 'microphone'"), 'no capture hint that mobile browsers interpret as a camcorder');
+  assert.ok(source.includes('@media(max-width:1023px){.wvc-portal[data-wvc-portal]') && source.includes('max-width:none!important'), 'call portal overrides DSH Pocket mobile modal max-width');
+  assert.ok(source.includes("type: 'file', accept: 'audio/*', capture: '', ref: node => { fileInputRef.current = node; if (node) node.setAttribute('capture', ''); }"), 'LAN fallback requests bare audio capture directly from the phone recorder');
+  assert.ok(!source.includes("capture: 'microphone'"), 'no invalid capture value that iOS interprets as a camcorder');
+  assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
+  assert.ok(source.includes("phoneAccessReady ? h('button'") && source.includes("'手机访问'"), 'settings shows the phone access indicator beside synthesis status');
+  assert.ok(source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'green phone access badge exposes the local HTTPS call portal');
+  assert.ok(source.includes('.wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}') && source.includes('wvc-badge--action wvc-badge--quiet') && source.includes('wvc-badge--bad wvc-badge--action wvc-badge--quiet'), 'phone access badge uses the same text color and weight as static synthesis badge');
 });
 
 test('progress-frame vector data covers all 96 traced loading-bar frames', () => {
