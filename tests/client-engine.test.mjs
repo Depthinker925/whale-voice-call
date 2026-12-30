@@ -342,16 +342,28 @@ test('Live2D driver blends listening and thinking states with breathing and spri
 test('progress is driven by real generated characters/bytes and accelerates (slow then fast)', () => {
   const { mod } = makeHarness(); const progress = mod.__test.generationProgress;
   assert.equal(typeof progress, 'function');
-  assert.equal(progress(0, 0), 0);
-  assert.equal(progress(-10, -1), 0);
-  const llmSteps = [0, 10, 20, 30, 40].map(value => progress(value, 0));
-  for (let i = 1; i < llmSteps.length; i++) assert.ok(llmSteps[i] > llmSteps[i - 1], 'more generated characters raise progress');
-  assert.ok((llmSteps[1] - llmSteps[0]) < (llmSteps[4] - llmSteps[3]), 'the bar starts slow and speeds up as real output accumulates');
-  assert.ok(progress(40, 0) > 0.41 && progress(40, 0) < 0.43);
-  assert.ok(progress(40, 96000) <= 0.98);
-  assert.ok(progress(10, 24000) > 0 && progress(10, 24000) < progress(40, 96000));
+  assert.equal(progress(0, 0, 96000), 0);
+  assert.equal(progress(-10, -1, 96000), 0);
+  const at = chars => progress(chars, 0, 96000);
+  assert.ok(at(10) - at(0) < at(60) - at(50), 'the bar starts slow and speeds up as real output accumulates');
+  assert.ok(at(80) > at(40) && at(160) > at(80));
+  assert.ok(progress(0, 48000, 48000) > progress(0, 48000, 960000), 'the same real bytes advance more when the reply is shorter');
+  assert.ok(progress(2000, 1e9, 1e9) <= 0.985);
+  assert.ok(progress(0, 48000, 96000) > 0);
 });
 
+test('displayed progress advances at most one source frame per tick and never skips', () => {
+  const { mod } = makeHarness(); const step = mod.__test.advanceProgressFrame;
+  assert.equal(typeof step, 'function');
+  let frame = 0;
+  frame = step(frame, 60, 1); assert.equal(frame, 1, 'a sudden jump of 60 frames advances only one frame');
+  for (let i = 0; i < 39; i++) frame = step(frame, 60, 1);
+  assert.equal(frame, 40);
+  for (let i = 0; i < 20; i++) frame = step(frame, 60, 1);
+  assert.equal(frame, 60);
+  assert.equal(step(frame, 20, 1), 60, 'progress never rewinds');
+  assert.equal(step(frame, 60, 1), 60, 'no motion without new real progress');
+});
 test('waiting progress appears 500ms after sending and clears when audio is ready', async () => {
   const snapshots = []; const { mod } = makeHarness({ turnDelayMs: 80, speakDelayMs: 950 });
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot: value => snapshots.push(value) });

@@ -150,7 +150,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond, 'stable call rules are not re-injected when only memory changes'); await call.memoryJob;
     const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
     assert.equal(call.generation.ttsBytes, 6, 'actual synthesized PCM bytes are recorded');
-    const progress = await host.callProgress({ callId: call.id }); assert.equal(progress.ttsBytes, 6); assert.equal(progress.llmChars, 0);
+    const progress = await host.callProgress({ callId: call.id }); assert.equal(progress.ttsBytes, 6); assert.equal(progress.llmChars, 0); assert.ok(progress.ttsExpectedBytes >= 48000, 'speech length estimate is exposed for gradual progress');
     const ended = await host.endCall({ callId: call.id, midReply: true }); assert.equal(ended.ended, true); assert.equal(ended.midReply, true); assert.equal(host.activeCall, null);
     assert.equal(guardDisposed, true); assert.equal(stateFlags.restricted, false);
     assert.equal(ended.call.transcript.length, 4); assert.equal(host.state.calls[call.id].status, 'ended');

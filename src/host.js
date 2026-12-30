@@ -131,6 +131,15 @@ function publicPreparation(raw) {
 function parseSemver(value) { const m = String(value || '').trim().replace(/^v/i, '').match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/); if (!m) return null; return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]), pre: m[4] || '' }; }
 function compareSemver(a, b) { const x = parseSemver(a), y = parseSemver(b); if (!x || !y) return 0; for (const key of ['major', 'minor', 'patch']) { if (x[key] !== y[key]) return x[key] > y[key] ? 1 : -1; } if (x.pre === y.pre) return 0; if (!x.pre) return 1; if (!y.pre) return -1; return x.pre > y.pre ? 1 : -1; }
 export { compareSemver };
+function estimateSpeechBytes(text, sampleRate) {
+  const value = String(text || '');
+  const cjk = (value.match(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
+  const latinWords = (value.replace(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]/g, ' ').match(/[A-Za-z0-9]+/g) || []).length;
+  const others = value.replace(/[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7afA-Za-z0-9\s]/g, '').length;
+  const seconds = Math.max(0.7, cjk / 4.6 + latinWords / 2.7 + others * 0.05);
+  return Math.max(48000, Math.round(seconds * (Number(sampleRate) || 24000) * 2));
+}
+
 export class VoiceCallHost {
   constructor(ctx, options = {}) {
     this.ctx = ctx;
@@ -422,7 +431,7 @@ export class VoiceCallHost {
         if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.length) {
           const active = self.activeCall;
           if (active && active.id === call.id) {
-            if (!active.generation) active.generation = { llmChars: 0, ttsBytes: 0, updatedAt: Date.now() };
+            if (!active.generation) active.generation = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0, updatedAt: Date.now() };
             active.generation.llmChars += chunk.text.length; active.generation.updatedAt = Date.now();
           }
         }
@@ -1052,7 +1061,7 @@ export class VoiceCallHost {
     const sel = (typeof agent.model?.current === 'function' ? agent.model.current() : null) || modelFromProjection(info.model) || modelFromProjection(fallback);
     if (!sel) throw new AppError('NO_MODEL', '所选会话没有可用的模型，请先在会话里选择一个模型。');
     const now = Date.now();
-    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null, generation: { llmChars: 0, ttsBytes: 0, updatedAt: now } };
+    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null, generation: { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0, updatedAt: now } };
     this.activeCall = call;
     try { await this.refreshMemoryCache(); await this.applyCallScope(call, agent); } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
     this.notifyCallEvent(agent, buildCallStartedNotice({ at: now }), 'Whale Voice Call connected', { event: 'call-connected' });
@@ -1095,7 +1104,7 @@ export class VoiceCallHost {
     const now = Date.now();
     call.lastUserSpeechAt = now;
     if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
-    call.generation = { llmChars: 0, ttsBytes: 0, updatedAt: now };
+    call.generation = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0, updatedAt: now };
     await this.refreshMemoryCache();
     let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
     if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
@@ -1153,11 +1162,12 @@ export class VoiceCallHost {
     await this.ready; const call = this.requireActive(payload.callId);
     const text = String(payload.text ?? '').trim(); if (!text) throw new AppError('EMPTY_SPEECH', '没有可朗读的文字。'); if (text.length > 5000) throw new AppError('SPEECH_TOO_LONG', '这一段文字太长，无法合成。');
     const voice = VOICES.some(item => item.id === this.state.settings.voice) ? this.state.settings.voice : 'stella';
-    const generation = call.generation || (call.generation = { llmChars: 0, ttsBytes: 0, updatedAt: Date.now() });
+    const generation = call.generation || (call.generation = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0, updatedAt: Date.now() });
     generation.ttsBytes = 0; generation.updatedAt = Date.now();
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(new Error('tts timeout')), 120000); if (timeout.unref) timeout.unref();
     try {
       const spec = this.ctx.textToSpeech.resolve({ text, voice }); const chunks = [];
+      generation.ttsExpectedBytes = estimateSpeechBytes(text, spec.provider.info.audio.sampleRate); generation.updatedAt = Date.now();
       for await (const chunk of this.ctx.textToSpeech.synthesize(spec, controller.signal)) { const bytes = Buffer.from(chunk); chunks.push(bytes); generation.ttsBytes += bytes.length; generation.updatedAt = Date.now(); }
       const pcm = Buffer.concat(chunks); if (pcm.length === 0) throw new Error('合成服务没有返回音频'); if (pcm.length % 2 !== 0) throw new Error('合成音频长度不是 16 位 PCM 的整数倍');
       return { audioBase64: pcm.toString('base64'), sampleRate: spec.provider.info.audio.sampleRate, durationMs: pcmBytesToMs(pcm.length, spec.provider.info.audio.sampleRate), bytes: pcm.length, voice: spec.voice, provider: spec.provider.info.id };
@@ -1167,7 +1177,7 @@ export class VoiceCallHost {
 
   async callProgress(payload = {}) {
     await this.ready; const call = this.requireActive(payload.callId); const generation = call.generation || {};
-    return { llmChars: Math.max(0, Number(generation.llmChars) || 0), ttsBytes: Math.max(0, Number(generation.ttsBytes) || 0), updatedAt: Number(generation.updatedAt) || 0 };
+    return { llmChars: Math.max(0, Number(generation.llmChars) || 0), ttsBytes: Math.max(0, Number(generation.ttsBytes) || 0), ttsExpectedBytes: Math.max(0, Number(generation.ttsExpectedBytes) || 0), updatedAt: Number(generation.updatedAt) || 0 };
   }
 
   async endCall(payload = {}) {

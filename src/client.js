@@ -66,10 +66,16 @@ window.__ModuleLoader__.load({
       return progressFramesPromise;
     }
     /** Progress is driven only by real generated units (LLM characters + synthesized PCM bytes), never by a timer. */
-    function generationProgress(llmChars, ttsBytes) {
-      const llm = Math.pow(Math.max(0, Math.min(1, (Number(llmChars) || 0) / 40)), 1.6);
-      const tts = Math.pow(Math.max(0, Math.min(1, (Number(ttsBytes) || 0) / 96000)), 1.6);
-      return Math.max(0, Math.min(0.98, 0.42 * llm + 0.56 * tts));
+    function generationProgress(llmChars, ttsBytes, ttsExpectedBytes) {
+      const llm = 1 - Math.exp(-Math.pow(Math.max(0, (Number(llmChars) || 0)) / 120, 1.6));
+      const expected = Math.max(48000, Number(ttsExpectedBytes) || 96000);
+      const tts = 1 - Math.exp(-Math.pow(Math.max(0, (Number(ttsBytes) || 0)) / expected * 1.2, 1.6));
+      return Math.max(0, Math.min(0.985, 0.42 * llm + 0.56 * tts));
+    }
+    /** Advance displayed frames at most maxStep per tick so the 96-frame sequence is never skipped. */
+    function advanceProgressFrame(current, target, maxStep = 1) {
+      const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
+      return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
     }
 
     const HANGUP_SOUND_OPTIONS = [
@@ -947,7 +953,7 @@ window.__ModuleLoader__.load({
       ".wvc-call-top{position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
       ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(248,251,255,.92);text-shadow:0 2px 18px rgba(0,0,0,.6)}",
       ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
-      ".wvc-call-waiting{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(calc(100vw - 32px),420px);aspect-ratio:800/260;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:4}",
+      ".wvc-call-waiting{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(calc(100vw - 32px),420px);aspect-ratio:800/260;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:10}",
       ".wvc-call-waiting-glow{position:absolute;left:-14%;right:-14%;top:-22%;bottom:-22%;background:radial-gradient(62% 90% at 50% 50%,rgba(112,154,255,.32) 0%,rgba(73,109,215,.16) 42%,rgba(20,35,75,0) 74%);opacity:.65;animation:wvc-wait-glow 2.4s ease-in-out infinite alternate;pointer-events:none}",
       ".wvc-call-progress-canvas{position:relative;z-index:1;display:block;width:100%;height:100%;background:transparent}",
       "@keyframes wvc-wait-glow{0%{opacity:.3}100%{opacity:.8}}",
@@ -972,7 +978,7 @@ window.__ModuleLoader__.load({
       ".wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-send .46s cubic-bezier(.2,.75,.2,1) both}",
       "@keyframes wvc-call-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}",
       "@keyframes wvc-call-send{0%{opacity:0;transform:translateY(26px) scale(.94)}65%{opacity:1;transform:translateY(-2px) scale(1.01)}100%{opacity:1;transform:none}}",
-      ".wvc-call-controls{position:relative;z-index:3;flex:0 0 auto;padding-top:2px}",
+      ".wvc-call-controls{position:relative;z-index:6;flex:0 0 auto;padding-top:2px}",
       ".wvc-controls-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:start;justify-items:center;gap:8px}",
       ".wvc-control-slot{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:0}",
       ".wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:12px}",
@@ -1024,13 +1030,13 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const context = canvas.getContext('2d'); if (!context) return undefined;
         canvas.width = 400; canvas.height = 130;
         const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
-        let data = null; let frame = -1; let stopped = false; let reading = false; let pollTimer = 0; let shown = 0; let last = 0;
-        let counts = { llmChars: 0, ttsBytes: 0 };
+        let data = null; let frame = -1; let stopped = false; let reading = false; let pollTimer = 0; let shown = 0; let last = 0; let displayFrame = 0;
+        let counts = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0 };
         loadProgressFrames().then(result => { if (!stopped && result) data = result; });
         const readProgress = () => {
           if (stopped || reading || !callId) return;
           reading = true;
-          api('call.progress', { callId }).then(value => { if (!stopped && value) counts = { llmChars: Math.max(0, Number(value.llmChars) || 0), ttsBytes: Math.max(0, Number(value.ttsBytes) || 0) }; }).catch(() => {}).finally(() => { reading = false; if (!stopped) pollTimer = setTimeout(readProgress, 120); });
+          api('call.progress', { callId }).then(value => { if (!stopped && value) counts = { llmChars: Math.max(0, Number(value.llmChars) || 0), ttsBytes: Math.max(0, Number(value.ttsBytes) || 0), ttsExpectedBytes: Math.max(0, Number(value.ttsExpectedBytes) || 0) }; }).catch(() => {}).finally(() => { reading = false; if (!stopped) pollTimer = setTimeout(readProgress, 120); });
         };
         const paintFrame = index => {
           if (!data || index === frame) return;
@@ -1050,9 +1056,14 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const tick = () => {
           const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
           const dt = last ? Math.min(0.1, Math.max(0.001, (now - last) / 1000)) : 0.03; last = now;
-          shown += (generationProgress(counts.llmChars, counts.ttsBytes) - shown) * (1 - Math.exp(-dt / 0.07));
-          if (data) paintFrame(clamp(Math.round(clamp((shown - 0.04) / 0.92, 0, 1) * (data.frames.length - 1)), 0, data.frames.length - 1));
-          else paintFallback(shown);
+          const target = generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes);
+          if (data) {
+            const targetFrame = clamp((target - 0.04) / 0.92, 0, 1) * (data.frames.length - 1);
+            displayFrame = advanceProgressFrame(displayFrame, targetFrame, 1);
+            paintFrame(clamp(Math.floor(displayFrame), 0, data.frames.length - 1));
+          } else {
+            shown += (target - shown) * (1 - Math.exp(-dt / 0.12)); paintFallback(shown);
+          }
         };
         pollTimer = setTimeout(readProgress, 120);
         const timer = setInterval(tick, 33);
@@ -2291,6 +2302,6 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, advanceProgressFrame, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });
