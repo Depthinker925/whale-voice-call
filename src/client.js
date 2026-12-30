@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
     }
-    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 4.5 });
+    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 2.25 });
     /** Slow asymptotic creep used only while waiting, so the bar never looks frozen when generation stalls. */
     function progressCreepRatio(elapsedSeconds) {
       const elapsed = Math.max(0, Number(elapsedSeconds) || 0);

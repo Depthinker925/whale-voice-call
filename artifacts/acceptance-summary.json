@@ -669,5 +669,22 @@
     "git": {
       "previous": "76d74e8"
     }
+  },
+  "round25": {
+    "recordedAt": "2026-12-30T05:57:47.318Z",
+    "tests": {
+      "passed": 67,
+      "total": 67
+    },
+    "checks": [
+      "progressCreepRatio 时间常数从 4.5s 改为 2.25s，初始缓慢推进约 32.9 帧/秒（上一轮约 16.5 帧/秒，2x）；cap 0.78 不变，仍每 tick 最多 1 帧并保留完整收尾",
+      "进度条位置保持在对话文字区域正上方（.wvc-call-captions-wrap）；67 项自动测试全部通过"
+    ],
+    "limitations": [
+      "仅调整等待期间的慢速推进曲线速度；真实生成量驱动的更快前进与收尾动画不受影响"
+    ],
+    "git": {
+      "previous": "1279a27"
+    }
   }
 }
