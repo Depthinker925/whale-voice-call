@@ -641,4 +641,43 @@ test('bundled Live2D model resolves without user configuration', async () => {
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
+test('call LLM requests keep the original system prompt and latest 20 non-system messages', async () => {
+  const dir = await makeDir(); const captured = []; let nextCalls = 0;
+  const ctx = {
+    on: () => () => {},
+    llm: { stream: async function* (options) { captured.push(options); yield { type: 'text-delta', text: 'ok' }; yield { type: 'finish', reason: { kind: 'stop' } }; } },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready; host.activeCall = { id: 'call-1', sessionId: 's1', status: 'active' };
+    const messages = [
+      { role: 'system', content: [{ type: 'text', text: 'ORIGINAL SYSTEM ONE' }] },
+      { role: 'user', content: [{ type: 'text', text: 'LIVE VOICE CALL — CALL RULES' }] },
+      { role: 'system', content: [{ type: 'text', text: 'ORIGINAL SYSTEM TWO' }] },
+    ];
+    for (let i = 1; i <= 25; i++) messages.push({ role: i % 2 ? 'user' : 'assistant', content: [{ type: 'text', text: 'm' + i }] });
+    const options = { sessionId: 's1', system: 'ORIGINAL SYSTEM PROMPT', maxTokens: 4321, messages };
+    const chunks = []; for await (const chunk of host.handleCallLlmStream(options, () => { nextCalls++; return 'passthrough'; })) chunks.push(chunk);
+    assert.equal(nextCalls, 0); assert.equal(captured.length, 1);
+    const slim = captured[0]; assert.equal(slim.system, 'ORIGINAL SYSTEM PROMPT'); assert.equal(slim.maxTokens, 4321);
+    assert.deepEqual(slim.messages.filter(item => item.role === 'system').map(item => item.content[0].text), ['ORIGINAL SYSTEM ONE', 'ORIGINAL SYSTEM TWO']);
+    const nonSystem = slim.messages.filter(item => item.role !== 'system'); assert.equal(nonSystem.length, 20);
+    assert.match(nonSystem[0].content[0].text, /LIVE VOICE CALL/);
+    assert.equal(nonSystem[nonSystem.length - 1].content[0].text, 'm25');
+    assert.ok(!nonSystem.some(item => ['m1', 'm6'].includes(item.content[0].text)), 'oldest turns are trimmed');
+    assert.equal(host.handleCallLlmStream(slim, () => 'passthrough'), 'passthrough', 'the trimmed request is not trimmed again recursively');
+    assert.equal(host.handleCallLlmStream({ sessionId: 'other-session', messages }, () => 'passthrough'), 'passthrough');
+    assert.equal(host.handleCallLlmStream({ sessionId: 's1', messages: [{ role: 'user', content: '普通对话' }] }, () => 'passthrough'), 'passthrough');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
 
+test('progress frame data is served as static JSON for the code-drawn bar', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const res = { status: 0, headers: null, body: null, writeHead(status, headers) { this.status = status; this.headers = headers; }, end(data) { this.body = Buffer.isBuffer(data) ? data : Buffer.from(data || ''); } };
+    await host.handle({ method: 'GET', url: '/whale-voice-call/api/progress-frames.json' }, res);
+    assert.equal(res.status, 200); assert.match(res.headers['content-type'], /application\/json/);
+    const parsed = JSON.parse(res.body.toString('utf8')); assert.equal(parsed.frames.length, 96);
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});

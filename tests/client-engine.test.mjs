@@ -29,6 +29,8 @@ function makeHarness(options = {}) {
   async function fetchStub(input, init) {
     const url = new URL(String(input)); const action = url.pathname.split('/').pop(); const body = init && init.body ? JSON.parse(init.body) : {}; calls.push({ action, body }); let value = {};
     if (action === 'call.start' && options.slowStart) { return await new Promise((resolve, reject) => { const signal = init && init.signal; if (signal) signal.addEventListener('abort', () => { hostStarted = true; const error = new Error('aborted'); error.name = 'AbortError'; reject(error); }, { once: true }); }); }
+    if (action === 'call.turn' && options.turnDelayMs) await new Promise(resolve => setTimeout(resolve, options.turnDelayMs));
+    if (action === 'call.speak' && options.speakDelayMs) await new Promise(resolve => setTimeout(resolve, options.speakDelayMs));
     if (action === 'call.start') value = { attached: false, call: callInfo };
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
     else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], stage: options.turnStage || { v: 1, emotion: 'happy', intensity: 0.67 }, language: 'auto', model: callInfo.model };
@@ -337,6 +339,29 @@ test('Live2D driver blends listening and thinking states with breathing and spri
   } finally { driver.destroy(); }
 });
 
+test('waiting progress stays on from sending until the complete reply audio is ready', async () => {
+  const snapshots = []; const { mod } = makeHarness({ turnDelayMs: 60, speakDelayMs: 80 });
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot: value => snapshots.push(value) });
+  try {
+    await engine.start({ sessionId: 's1' });
+    assert.equal(engine.snapshot().waiting, false);
+    const run = engine.runTurn('你好');
+    assert.equal(engine.snapshot().waiting, true, 'progress appears as soon as the message is sent');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    assert.equal(engine.snapshot().waiting, true, 'progress stays during model generation');
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.equal(engine.snapshot().waiting, true, 'progress stays during one-shot speech synthesis');
+    await run;
+    assert.equal(engine.snapshot().waiting, false, 'progress disappears when the reply audio is ready to speak');
+    assert.ok(snapshots.some(value => value.waiting === true));
+    engine.sendText('再来一句').catch(() => {});
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert.equal(engine.snapshot().waiting, true, 'the next message shows the progress again');
+    await engine.end();
+    assert.equal(engine.snapshot().waiting, false, 'hanging up clears the progress');
+  } finally { engine.destroy(); }
+});
+
 
 test('lip-sync volume drives the face but never shakes the head or body posture', () => {
   const { mod } = makeHarness();
@@ -385,4 +410,3 @@ test('breathing stays smooth after long page uptime while relax changes the peri
     assert.ok(maxBreathStep < 0.05, 'breathing advances smoothly with dt, got ' + maxBreathStep.toFixed(4));
   } finally { driver.destroy(); }
 });
-

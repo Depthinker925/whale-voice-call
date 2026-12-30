@@ -376,10 +376,47 @@ export class VoiceCallHost {
         this.modeEventDisposers.push(this.ctx.on('agent/created', ({ agent }) => { this.ensureModeAgent(agent); }));
         this.modeEventDisposers.push(this.ctx.on('agent/disposed', ({ agent }) => { this.dropModeAgent(agent.id); }));
         this.modeEventDisposers.push(this.ctx.on('session/event', (session, event) => { this.onModeSessionEvent(session, event); }));
+        try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleCallLlmStream(options, next))); } catch {}
       }
       const current = this.ctx.agents && typeof this.ctx.agents.list === 'function' ? this.ctx.agents.list() : [];
       for (const agent of current) this.ensureModeAgent(agent);
     } catch (error) { this.warn('mode runtime could not be installed', error.message); }
+  }
+  messageTextForFastPath(message) {
+    try {
+      const content = message && message.content;
+      if (typeof content === 'string') return content;
+      if (Array.isArray(content)) return content.map(block => block && block.type === 'text' ? String(block.text || '') : '').join('');
+    } catch {}
+    return '';
+  }
+  /** Trim the provider request to the latest 20 non-system messages while leaving the original system prompt and session log untouched. */
+  handleCallLlmStream(options, next) {
+    const call = this.activeCall;
+    if (!call || !options || options.sessionId !== call.sessionId || !Array.isArray(options.messages)) return next();
+    if (this._callContextRequests && this._callContextRequests.has(options)) return next();
+    const messages = options.messages;
+    let ruleIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const item = messages[i];
+      if (item && item.role === 'user' && this.messageTextForFastPath(item).includes('LIVE VOICE CALL')) { ruleIndex = i; break; }
+    }
+    if (ruleIndex < 0) return next();
+    const nonSystem = [];
+    for (let i = 0; i < messages.length; i++) if (messages[i] && messages[i].role !== 'system') nonSystem.push(i);
+    let keep = nonSystem.slice(-20);
+    if (!keep.includes(ruleIndex)) keep = [ruleIndex, ...nonSystem.slice(-19)];
+    const selected = new Set(keep);
+    const slimMessages = [];
+    for (let i = 0; i < messages.length; i++) {
+      const item = messages[i];
+      if (!item) continue;
+      if (item.role === 'system' || selected.has(i)) slimMessages.push(item);
+    }
+    const slim = Object.assign({}, options, { messages: slimMessages });
+    if (!this._callContextRequests) this._callContextRequests = new WeakSet();
+    this._callContextRequests.add(slim);
+    return this.ctx.llm.stream(slim);
   }
   recordDialogue(sessionId, role, text, at, model) {
     const clean = String(text ?? '').trim(); if (!clean) return null;
@@ -1386,6 +1423,13 @@ export class VoiceCallHost {
         } catch { sendJson(res, 404, { ok: false, error: { code: 'SOUND_NOT_FOUND', message: '挂断音文件不存在' } }); return; }
       }
       if (req.method === 'GET' && rel.startsWith('live2d/')) { await this.live2d.handleGet(rel, url, res); return; }
+      if (req.method === 'GET' && rel === 'progress-frames.json') {
+        try {
+          const bytes = await fs.readFile(path.join(this.pluginRoot, 'assets', 'progress-frames.json'));
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'content-length': bytes.length, 'cache-control': 'private, max-age=604800', 'etag': '"progress-frames-' + bytes.length + '"' });
+          res.end(bytes); return;
+        } catch { sendJson(res, 404, { ok: false, error: { code: 'ASSET_NOT_FOUND', message: '进度动画数据不存在' } }); return; }
+      }
       if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: { code: 'METHOD_NOT_ALLOWED', message: '只接受 POST 请求' } }); return; }
       let payload = {}; const raw = await readBody(req, MAX_HTTP_BODY); if (raw.length > 0) { try { payload = JSON.parse(raw.toString('utf8')); } catch { sendJson(res, 400, { ok: false, error: { code: 'BAD_JSON', message: '请求正文不是有效 JSON' } }); return; } if (!payload || typeof payload !== 'object' || Array.isArray(payload)) { sendJson(res, 400, { ok: false, error: { code: 'BAD_REQUEST', message: '请求正文格式不正确' } }); return; } }
       const value = await this.dispatch(rel, payload); sendJson(res, 200, { ok: true, value });

@@ -8,7 +8,7 @@ window.__ModuleLoader__.load({
     const { useState, useEffect, useRef, useMemo, useCallback, useSyncExternalStore } = React;
     const createPortal = ReactDOM.createPortal;
 
-    const EMPTY_SNAPSHOT = { phase: 'idle', status: '', error: '', captions: [], call: null, mode: 'auto', preferredMode: 'auto', lanFallback: false, muted: false, memoryNotice: null, stage: null };
+    const EMPTY_SNAPSHOT = { phase: 'idle', status: '', error: '', captions: [], call: null, mode: 'auto', preferredMode: 'auto', lanFallback: false, muted: false, memoryNotice: null, stage: null, waiting: false };
     let storeState = { open: false, requestedSessionId: '', autoStart: false };
     const storeListeners = new Set();
     function setStore(patch) { storeState = Object.assign({}, storeState, patch); for (const fn of [...storeListeners]) { try { fn(); } catch {} } }
@@ -50,6 +50,25 @@ window.__ModuleLoader__.load({
     }
     function assetUrl(path) { return new URL('whale-voice-call/api/' + path, document.baseURI).toString(); }
     function hangupSoundUrl(name) { return assetUrl('hangup-sound?name=' + encodeURIComponent(name === 'glass' ? 'glass' : 'wood')); }
+    let progressFramesPromise = null;
+    function decodeProgressFrames(data) {
+      const y0 = Number(data && data.y0) || 170; const levels = Number(data && data.levels) || 15;
+      const frames = (Array.isArray(data && data.frames) ? data.frames : []).map(text => {
+        const rows = []; if (!text) return rows;
+        for (const rowText of String(text).split('/')) {
+          const cut = rowText.indexOf(':'); if (cut <= 0) continue;
+          const y = y0 + parseInt(rowText.slice(0, cut), 16); const runs = []; const rest = rowText.slice(cut + 1); if (!rest) continue;
+          for (const item of rest.split(',')) { const parts = item.split('.'); if (parts.length < 3) continue; runs.push([parseInt(parts[0], 16), parseInt(parts[1], 16), parseInt(parts[2], 16)]); }
+          if (runs.length) rows.push([y, runs]);
+        }
+        return rows;
+      });
+      return { y0, levels, frames };
+    }
+    function loadProgressFrames() {
+      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=1'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).then(decodeProgressFrames).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
+      return progressFramesPromise;
+    }
     const HANGUP_SOUND_OPTIONS = [
       { id: 'wood', label: '暖木轻扣（默认）', description: '两下温暖的木质轻扣，干脆低调。' },
       { id: 'glass', label: '玻璃风铃', description: '玻璃风铃下行散开，清透轻亮。' },
@@ -195,7 +214,7 @@ window.__ModuleLoader__.load({
       constructor(options) {
         this.onSnapshot = options.onSnapshot; this.preferredMode = options.preferredMode === 'tap' ? 'tap' : 'auto';
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
-        this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null;
+        this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null; this.replyWaiting = false;
         this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
         this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
         this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
@@ -205,7 +224,7 @@ window.__ModuleLoader__.load({
         this.lanFallback = !(typeof navigator !== 'undefined' && navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
       }
       effectiveMode() { return this.lanFallback ? 'recorder' : this.preferredMode; }
-      snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice, stage: this.stage }; }
+      snapshot() { return { phase: this.phase, status: this.status, error: this.error, captions: this.captions.slice(-40), call: this.call, mode: this.effectiveMode(), preferredMode: this.preferredMode, lanFallback: this.lanFallback, muted: this.muted, memoryNotice: this.memoryNotice, stage: this.stage, waiting: this.replyWaiting === true }; }
       emit() { if (!this.destroyed) { try { this.onSnapshot(this.snapshot()); } catch {} } }
       ensurePlayCtx() {
         if (!this.playCtx) {
@@ -293,6 +312,7 @@ window.__ModuleLoader__.load({
       }
       resetTurnState() {
         this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
+        this.replyWaiting = false;
         this.clearSilenceTimers(); this.stopReveal(true); clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback();
         this.captionSeq = 0; this.lastUserSpeechAt = 0;
       }
@@ -459,6 +479,7 @@ window.__ModuleLoader__.load({
       }
       async runTurn(text) {
         this.processing = true; this.error = ''; this.noteUserSpeech();
+        this.replyWaiting = true;
         this.pushCaption('user', text, { animate: true });
         this.phase = 'thinking'; this.status = ''; this.emit();
         let assistantEntry = null;
@@ -472,9 +493,10 @@ window.__ModuleLoader__.load({
         } catch (error) {
           if (!this.destroyed) {
             if (assistantEntry && assistantEntry.visibleChars === 0) assistantEntry.visibleChars = assistantEntry.text.length;
+            this.replyWaiting = false;
             this.error = error && error.message || String(error); this.emit();
           }
-        } finally { if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
+        } finally { if (!this.destroyed) { this.processing = false; this.replyWaiting = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
@@ -536,17 +558,18 @@ window.__ModuleLoader__.load({
         try {
           const raw = (segments || []).map(item => String(item || '').trim()).filter(Boolean);
           const fullText = String(options.text || (entry && entry.text) || raw.join('')).trim();
-          if (!fullText) { if (entry) this.finishReveal(); return; }
+          if (!fullText) { this.replyWaiting = false; if (entry) this.finishReveal(); else this.emit(); return; }
           // Synthesize the complete reply as one uninterrupted buffer, then play it.
           const response = await api('call.speak', { callId: callId || this.call.id, text: fullText });
           if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
           const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
+          this.replyWaiting = false; this.emit();
           const reveal = this.reveal;
           if (reveal) { reveal.cues.push({ start: 0, end: reveal.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); reveal.searchFrom = reveal.text.length; this.ensureRevealTimer(); }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
           if (gen === this.playbackGen) this.finishReveal();
         } catch (error) {
-          if (!this.destroyed && gen === this.playbackGen) { this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
+          if (!this.destroyed && gen === this.playbackGen) { this.replyWaiting = false; this.error = error && error.message || String(error); this.finishReveal(); this.emit(); }
         }
       }
       enqueuePcm(ctx, audioBase64, sampleRate) {
@@ -596,7 +619,7 @@ window.__ModuleLoader__.load({
       }
       markEndedFromHost(state) {
         if (this.ended) return;
-        this.ended = true; this.processing = false; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.phase = 'ended'; this.status = '通话已结束';
+        this.ended = true; this.processing = false; this.replyWaiting = false; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.phase = 'ended'; this.status = '通话已结束';
         try { const recent = state && state.recentCalls && state.recentCalls.find(item => item.id === this.call.id); if (recent && this.call) this.call = Object.assign({}, this.call, { status: 'ended', endedAt: recent.endedAt, durationMs: recent.durationMs }); } catch {}
         this.emit();
       }
@@ -610,7 +633,7 @@ window.__ModuleLoader__.load({
       async end() {
         if (this.ended || !this.call || this.phase === 'ending') return;
         const callId = this.call.id; const midReply = this.isMidReplyActive();
-        this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
+        this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.replyWaiting = false; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
         try {
           const result = await api('call.end', { callId, midReply });
           const endedAt = result.call && result.call.endedAt || Date.now();
@@ -640,7 +663,7 @@ window.__ModuleLoader__.load({
         return Math.max(0, Math.min(1, this.mouthEnv));
       }
       destroy() {
-        this.destroyed = true; this.startCancelled = true; try { if (this.startController) this.startController.abort(); } catch {}
+        this.destroyed = true; this.startCancelled = true; this.replyWaiting = false; try { if (this.startController) this.startController.abort(); } catch {}
         clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null;
         this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); this.stopReveal(true);
         try { if (this.micStream) this.micStream.getTracks().forEach(track => track.stop()); } catch {}
@@ -914,6 +937,8 @@ window.__ModuleLoader__.load({
       ".wvc-call-top{position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
       ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(248,251,255,.92);text-shadow:0 2px 18px rgba(0,0,0,.6)}",
       ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
+      ".wvc-call-waiting{position:relative;width:min(100%,420px);aspect-ratio:800/260;margin:0 auto 8px;overflow:hidden;flex:0 0 auto;pointer-events:none;background:transparent}",
+      ".wvc-call-progress-canvas{position:absolute;left:0;top:-65.38%;display:block;width:100%;height:auto;max-width:none;background:transparent}",
       ".wvc-stage{position:absolute;inset:0;z-index:0;min-height:0;border-radius:0;overflow:hidden;background:radial-gradient(120% 64% at 50% 16%,#2c4e8f 0%,#172744 38%,#080d17 74%,#04060b 100%)}",
       ".wvc-live2d-stage{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}",
       ".wvc-stage-fallback{position:absolute;left:50%;top:1.2%;width:54%;max-width:none;height:auto;transform:translateX(-50%);object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;opacity:0;transition:opacity .65s ease;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%)}",
@@ -974,7 +999,48 @@ window.__ModuleLoader__.load({
     function MicIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z' }), h('path', { key: 'b', d: 'M19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8' })]); }
     function WaveIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4' })]); }
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
-    function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
+function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
+
+    // The reference progress bar is traced frame by frame into transparent vector runs (white
+    // with alpha). No bitmap is shipped or displayed: the Canvas redraws the measured shapes
+    // and maps real call-stage progress onto the original 96 progress frames (no background).
+    function WaitingProgress({ stage }) {
+      const canvasRef = useRef(null); const stageRef = useRef(stage); stageRef.current = stage; const framesRef = useRef(null);
+      useEffect(() => {
+        let cancelled = false;
+        loadProgressFrames().then(frames => { if (!cancelled && frames) framesRef.current = frames; });
+        return () => { cancelled = true; };
+      }, []);
+      useEffect(() => {
+        const canvas = canvasRef.current; if (!canvas || typeof canvas.getContext !== 'function') return undefined;
+        const context = canvas.getContext('2d'); if (!context) return undefined;
+        const dpr = Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1));
+        canvas.width = 800 * dpr; canvas.height = 600 * dpr;
+        const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
+        let progress = 0; let last = 0; let raf = 0; let drawnFrame = -1;
+        const draw = (dt) => {
+          const target = stageRef.current === 'speaking' ? 0.92 : 0.45;
+          progress += (target - progress) * (1 - Math.exp(-dt / 0.9));
+          const mapped = clamp((progress - 0.12) / 0.88, 0, 1);
+          const data = framesRef.current; context.setTransform(dpr, 0, 0, dpr, 0, 0);
+          if (data && data.frames.length) {
+            const index = Math.min(data.frames.length - 1, Math.round(mapped * (data.frames.length - 1)));
+            if (index === drawnFrame) return;
+            drawnFrame = index; context.clearRect(0, 0, 800, 600); context.fillStyle = '#ffffff';
+            const rows = data.frames[index];
+            for (let r = 0; r < rows.length; r++) { const y = rows[r][0]; const runs = rows[r][1]; for (let j = 0; j < runs.length; j++) { const run = runs[j]; context.globalAlpha = run[2] / data.levels; context.fillRect(run[0], y, run[1], 1); } }
+            context.globalAlpha = 1; return;
+          }
+          // Until the frame data finishes loading (or if it is unavailable), draw the same white scanline.
+          drawnFrame = -1; context.clearRect(0, 0, 800, 600); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
+          context.fillRect(80 + mapped * 640, 292, (1 - mapped) * 640, 16); context.globalAlpha = 1;
+        };
+        const tick = (now) => { const dt = Math.min(0.05, Math.max(0.001, (now - (last || now)) / 1000)); last = now; draw(dt); raf = requestAnimationFrame(tick); };
+        raf = requestAnimationFrame(tick);
+        return () => { if (raf) cancelAnimationFrame(raf); };
+      }, []);
+      return h('canvas', { ref: canvasRef, className: 'wvc-call-progress-canvas', width: 800, height: 600, role: 'img', 'aria-label': '等待回应进度' });
+    }
 
     const COMPOSER_CALL_CSS = [
       '.wvc-composer-call{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer;flex:0 0 auto}',
@@ -1504,6 +1570,7 @@ window.__ModuleLoader__.load({
       useEffect(() => {
         if (!ui.open) return undefined;
         let cancelled = false;
+        loadProgressFrames();
         autoStartedRef.current = false; leavingRef.current = false; closedRef.current = false; pinnedRef.current = true;
         setBoot(null); setSnap(EMPTY_SNAPSHOT); setHasEngine(false); setLoadError(''); setDialogError(''); setBusyAction(false); setLeaving(false); setNowTick(Date.now());
         api('bootstrap', { includeSessions: false }).then(value => { if (!cancelled) setBoot(value); }).catch(error => { if (!cancelled) setLoadError(error && error.message || String(error)); });
@@ -1587,6 +1654,7 @@ window.__ModuleLoader__.load({
         const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
         const centerLabel = '说话';
         return h('div', { className: 'wvc-call-controls' },
+          snapshot.waiting ? h('div', { className: 'wvc-call-waiting', role: 'status', 'aria-label': '等待回应' }, h(WaitingProgress, { stage: snapshot.phase === 'speaking' ? 'speaking' : 'thinking' })) : null,
           h('div', { className: 'wvc-controls-row' },
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
             h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, disabled: speaking || busyPhase, 'aria-label': '说话', title: '说话' }, MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
