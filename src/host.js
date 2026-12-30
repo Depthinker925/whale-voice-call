@@ -419,8 +419,12 @@ export class VoiceCallHost {
       if (item && item.role === 'user' && this.messageTextForFastPath(item).includes('LIVE VOICE CALL')) { ruleIndex = i; break; }
     }
     if (ruleIndex < 0) return next();
+    // Keep every system/developer instruction (same as the 11:00 version) and trim only the conversational tail.
     const nonSystem = [];
-    for (let i = 0; i < messages.length; i++) if (messages[i] && messages[i].role !== 'system') nonSystem.push(i);
+    for (let i = 0; i < messages.length; i++) {
+      const item = messages[i];
+      if (item && item.role !== 'system' && item.role !== 'developer') nonSystem.push(i);
+    }
     let keep = nonSystem.slice(-50);
     if (!keep.includes(ruleIndex)) keep = [ruleIndex, ...nonSystem.slice(-49)];
     const selected = new Set(keep);
@@ -428,7 +432,7 @@ export class VoiceCallHost {
     for (let i = 0; i < messages.length; i++) {
       const item = messages[i];
       if (!item) continue;
-      if (item.role === 'system' || selected.has(i)) slimMessages.push(item);
+      if (item.role === 'system' || item.role === 'developer' || selected.has(i)) slimMessages.push(item);
     }
     const slim = Object.assign({}, options, { messages: slimMessages });
     if (!this._callContextRequests) this._callContextRequests = new WeakSet();

@@ -378,6 +378,7 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('width:100%;max-width:100%;height:100%'), 'mobile phone fills its centered container by percentage');
   assert.ok(source.includes('width:min(100%,420px);aspect-ratio:800/260;'), 'progress overlay width follows its centered parent, not 100vw');
   assert.ok(source.includes('@media(max-width:1023px){.wvc-portal[data-wvc-portal]') && source.includes('max-width:none!important'), 'call portal overrides DSH Pocket mobile modal max-width');
+  assert.ok(source.includes('.wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:#04060b;') && !source.includes('color-mix(in srgb,var(--dsw-alias-bg-base,#0b1020) 96%,transparent)'), 'call portal background is opaque so chat behind cannot show through');
   assert.ok(source.includes("type: 'file', accept: 'audio/*', capture: '', ref: node => { fileInputRef.current = node; if (node) node.setAttribute('capture', ''); }"), 'LAN fallback requests bare audio capture directly from the phone recorder');
   assert.ok(!source.includes("capture: 'microphone'"), 'no invalid capture value that iOS interprets as a camcorder');
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
@@ -393,15 +394,15 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('.wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}') && source.includes('wvc-badge--action wvc-badge--quiet') && source.includes('wvc-badge--bad wvc-badge--action wvc-badge--quiet'), 'phone access badge uses the same text color and weight as static synthesis badge');
 });
 
-test('progress-frame vector data covers all 192 traced and interpolated loading-bar frames', () => {
+test('progress-frame vector data covers all 384 motion-interpolated loading-bar frames', () => {
   const data = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets', 'progress-frames.json'), 'utf8'));
-  assert.equal(data.frames.length, 192); assert.equal(data.sourceFrames, 96);
+  assert.equal(data.frames.length, 384); assert.equal(data.sourceFrames, 96); assert.equal(data.interpolation, 'flow'); assert.equal(data.vectorScale, 1);
   assert.equal(data.y0, 170); assert.equal(data.levels, 15);
   const firstRows = new Map(data.frames[0].split('/').map(row => [row.split(':')[0], row]));
-  assert.ok(firstRows.get('82').includes('50.280.f'), 'the full-width centre row of the white scanline is intact');
-  assert.ok(!firstRows.get('7a').includes('50.280.f') && firstRows.has('7a'), 'the top row has rounded capsule ends instead of square corners');
-  assert.ok(data.frames[191].length > 0 && data.frames[191].length < data.frames[0].length, 'the last frame keeps only faint particle remnants');
-  assert.ok(data.frames[1] !== data.frames[0] && data.frames[1] !== data.frames[2], 'adjacent source frames get a distinct intermediate frame');
+  assert.ok(firstRows.get('41').includes('28.140.f'), 'the full-width centre row of the white scanline is intact');
+  assert.ok(!firstRows.get('3d').includes('28.140.f') && firstRows.has('3d'), 'the top row has rounded capsule ends instead of square corners');
+  assert.ok(data.frames[383].length > 0 && data.frames[383].length < data.frames[0].length, 'the last frame keeps only faint particle remnants');
+  assert.ok(data.frames[1] !== data.frames[0] && data.frames[1] !== data.frames[2] && data.frames[2] !== data.frames[3] && data.frames[3] !== data.frames[4], 'each source interval gets three distinct intermediate motion frames');
   assert.equal(data.frames[0], data.frames[0].trim());
 });
 

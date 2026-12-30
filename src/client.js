@@ -64,15 +64,16 @@ window.__ModuleLoader__.load({
       return rows;
     }
     function loadProgressFrames() {
-      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=3'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
+      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=4'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
       return progressFramesPromise;
     }
-    /** Bake the 192 traced/interpolated frames once into 400x130 transparent atlases; 180fps playback becomes two small GPU blits per tick. */
+    /** Bake the 384 motion-interpolated frames once into 400x130 transparent atlases; playback becomes two small GPU blits per tick. */
     function prepareProgressAtlas() {
       if (progressAtlasPromise) return progressAtlasPromise;
       progressAtlasPromise = loadProgressFrames().then(data => new Promise(resolve => {
         if (!data || !Array.isArray(data.frames) || !data.frames.length || typeof document === 'undefined') { resolve(null); return; }
         const cellW = 400, cellH = 130, cols = 4, rows = 12, perAtlas = 48, total = data.frames.length, y0 = Number(data.y0) || 170, levels = Number(data.levels) || 15;
+        const vectorScale = Number(data.vectorScale) || 0.5;
         const atlasCount = Math.max(1, Math.ceil(total / perAtlas));
         const targets = [];
         for (let i = 0; i < atlasCount; i++) { const canvas = document.createElement('canvas'); canvas.width = cols * cellW; canvas.height = rows * cellH; const ctx = canvas.getContext('2d'); if (!ctx) { resolve(null); return; } targets.push({ canvas, ctx }); }
@@ -83,7 +84,7 @@ window.__ModuleLoader__.load({
           for (; index < end; index++) {
             const rowsData = decodeProgressFrame(data.frames[index], y0);
             const which = Math.floor(index / perAtlas); const local = index % perAtlas; const col = local % cols; const row = Math.floor(local / cols); const ctx = targets[which].ctx;
-            ctx.save(); ctx.beginPath(); ctx.rect(col * cellW, row * cellH, cellW, cellH); ctx.clip(); ctx.translate(col * cellW, row * cellH); ctx.scale(0.5, 0.5); ctx.fillStyle = '#ffffff';
+            ctx.save(); ctx.beginPath(); ctx.rect(col * cellW, row * cellH, cellW, cellH); ctx.clip(); ctx.translate(col * cellW, row * cellH); ctx.scale(vectorScale, vectorScale); ctx.fillStyle = '#ffffff';
             for (const [rowY, runs] of rowsData) for (const run of runs) { ctx.globalAlpha = run[2] / levels; ctx.fillRect(run[0], rowY - y0, run[1], 1); }
             ctx.restore();
           }
@@ -100,7 +101,7 @@ window.__ModuleLoader__.load({
       const tts = 1 - Math.exp(-Math.pow(Math.max(0, (Number(ttsBytes) || 0)) / expected * 1.2, 1.6));
       return Math.max(0, Math.min(0.985, 0.42 * llm + 0.56 * tts));
     }
-    /** Advance displayed frames at most maxStep per tick so the 192-frame sequence is never skipped. */
+    /** Advance displayed frames at most maxStep per tick so the fine sequence advances smoothly without visual jumps. */
     function advanceProgressFrame(current, target, maxStep = 1) {
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
@@ -902,7 +903,7 @@ window.__ModuleLoader__.load({
       ".wvc-retry{display:flex;flex-direction:column;align-items:flex-start;gap:12px;padding:26px 0}",
       "@media(max-width:720px){.wvc-settings{padding:18px 14px 70px}.wvc-title{font-size:24px}.wvc-grid2{grid-template-columns:1fr}.wvc-section{padding:16px;border-radius:14px}.wvc-row{align-items:flex-start}.wvc-tabs{gap:20px}.wvc-btn{min-height:44px}.wvc-gallery{grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:14px}}",
       "/* —— telephone scene artwork: deliberately independent from DSH theme tokens —— */",
-      ".wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:var(--dsw-alias-bg-base,#0b1020);background:color-mix(in srgb,var(--dsw-alias-bg-base,#0b1020) 96%,transparent);background-image:radial-gradient(1100px 520px at 50% 0%,color-mix(in srgb,var(--dsw-alias-brand-primary,#3b82f6) 14%,transparent),transparent 72%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#f6f9ff;box-sizing:border-box}",
+      ".wvc-portal{position:fixed;inset:0;z-index:1500;display:flex;align-items:center;justify-content:center;padding:24px;background:#04060b;background-image:radial-gradient(1100px 520px at 50% 0%,rgba(59,130,246,.11),transparent 72%);font-family:-apple-system,BlinkMacSystemFont,'SF Pro Display','Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;color:#f6f9ff;box-sizing:border-box}",
       ".wvc-portal *{box-sizing:border-box}",
       ".wvc-phone{position:relative;display:flex;flex-direction:column;width:min(420px,100%);height:min(820px,calc(100dvh - 32px));min-height:570px;border-radius:42px;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;background:radial-gradient(130% 75% at 50% 0%,#263d66 0%,#101a30 36%,#070b14 72%,#04060b 100%);box-shadow:0 40px 110px rgba(0,0,0,.62),0 0 0 1px rgba(255,255,255,.1),inset 0 1px 0 rgba(255,255,255,.14);isolation:isolate}",
       ".wvc-phone::before{content:\"\";position:absolute;z-index:0;left:50%;top:12%;width:360px;height:360px;transform:translateX(-50%);background:radial-gradient(circle,rgba(77,124,255,.36),rgba(29,154,207,.11) 45%,transparent 70%);pointer-events:none}",
@@ -1137,10 +1138,10 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
               targetFrame = Math.min(maxIndex, Math.max(liveFrame, creepFrame)); finishStarted = false;
               feedCreep = creepFrame >= liveFrame - 0.0001;
               const gap = Math.max(0, targetFrame - displayFrame);
-              desiredSpeed = feedCreep ? progressCreepSpeed(waitElapsed) * maxIndex : (gap > 0.001 ? Math.min(180, gap * 14) : 0);
+              desiredSpeed = feedCreep ? progressCreepSpeed(waitElapsed) * maxIndex : (gap > 0.001 ? Math.min(360, gap * 14) : 0);
             } else {
               targetFrame = maxIndex;
-              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.min(360, Math.max(120, remaining / 0.45)) : 120; }
+              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.min(720, Math.max(240, remaining / 0.45)) : 240; }
               const gap = Math.max(0, targetFrame - displayFrame);
               desiredSpeed = gap > 0.001 ? Math.min(finishSpeed, Math.max(18, gap * 14)) : 0;
             }
@@ -1148,7 +1149,8 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
             if (feedCreep) velocity = desiredSpeed; else velocity += (desiredSpeed - velocity) * (1 - Math.exp(-dt / tau));
             if (velocity < 0.02 && desiredSpeed === 0) velocity = 0;
             const gapNow = Math.max(0, targetFrame - displayFrame);
-            const maxStep = Math.min(1, Math.max(0, velocity * dt), gapNow);
+            // Two fine frames equal one old source frame; cap at 2 preserves the previous per-refresh speed on 60/120/180/240Hz screens.
+            const maxStep = Math.min(2, Math.max(0, velocity * dt), gapNow);
             displayFrame = advanceProgressFrame(displayFrame, targetFrame, maxStep);
             if (targetFrame - displayFrame <= 0.0001) { displayFrame = targetFrame; if (!feedCreep) velocity = 0; }
             paintAtlas(displayFrame);

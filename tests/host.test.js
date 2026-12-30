@@ -643,7 +643,7 @@ test('bundled Live2D model resolves without user configuration', async () => {
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('call LLM requests keep the original system prompt and latest 50 non-system messages', async () => {
+test('call LLM requests keep system/developer instructions and latest 50 conversational messages', async () => {
   const dir = await makeDir(); const captured = []; let nextCalls = 0;
   const ctx = {
     on: () => () => {},
@@ -656,6 +656,7 @@ test('call LLM requests keep the original system prompt and latest 50 non-system
       { role: 'system', content: [{ type: 'text', text: 'ORIGINAL SYSTEM ONE' }] },
       { role: 'user', content: [{ type: 'text', text: 'LIVE VOICE CALL — CALL RULES' }] },
       { role: 'system', content: [{ type: 'text', text: 'ORIGINAL SYSTEM TWO' }] },
+      { role: 'developer', content: [{ type: 'text', text: 'DEVELOPER INSTRUCTIONS' }] },
     ];
     for (let i = 1; i <= 70; i++) messages.push({ role: i % 2 ? 'user' : 'assistant', content: [{ type: 'text', text: 'm' + i }] });
     const options = { sessionId: 's1', system: 'ORIGINAL SYSTEM PROMPT', maxTokens: 4321, messages };
@@ -664,7 +665,8 @@ test('call LLM requests keep the original system prompt and latest 50 non-system
     assert.equal(host.activeCall.generation.llmChars, 2, 'actual streamed LLM characters are counted');
     const slim = captured[0]; assert.equal(slim.system, 'ORIGINAL SYSTEM PROMPT'); assert.equal(slim.maxTokens, 4321);
     assert.deepEqual(slim.messages.filter(item => item.role === 'system').map(item => item.content[0].text), ['ORIGINAL SYSTEM ONE', 'ORIGINAL SYSTEM TWO']);
-    const nonSystem = slim.messages.filter(item => item.role !== 'system'); assert.equal(nonSystem.length, 50);
+    assert.ok(slim.messages.some(item => item.role === 'developer' && item.content[0].text === 'DEVELOPER INSTRUCTIONS'), 'developer instructions are preserved');
+    const nonSystem = slim.messages.filter(item => item.role !== 'system' && item.role !== 'developer'); assert.equal(nonSystem.length, 50);
     assert.match(nonSystem[0].content[0].text, /LIVE VOICE CALL/);
     assert.equal(nonSystem[nonSystem.length - 1].content[0].text, 'm70');
     assert.ok(nonSystem.some(item => item.content[0].text === 'm22'), 'the most recent 49 turns are kept');
@@ -682,7 +684,7 @@ test('progress frame data is served as static JSON for the code-drawn bar', asyn
     const res = { status: 0, headers: null, body: null, writeHead(status, headers) { this.status = status; this.headers = headers; }, end(data) { this.body = Buffer.isBuffer(data) ? data : Buffer.from(data || ''); } };
     await host.handle({ method: 'GET', url: '/whale-voice-call/api/progress-frames.json' }, res);
     assert.equal(res.status, 200); assert.match(res.headers['content-type'], /application\/json/);
-    const parsed = JSON.parse(res.body.toString('utf8')); assert.equal(parsed.frames.length, 192);
+    const parsed = JSON.parse(res.body.toString('utf8')); assert.equal(parsed.frames.length, 384);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
