@@ -1,5 +1,4 @@
 # NOTICE — 第三方组件、许可与 Live2D 资产说明
-
 > 根目录的 `NOTICE.md` 与随插件包分发的副本 `vendor/NOTICE.md` 内容相同；前者供仓库读者查阅，后者随 `vendor` 目录一起进入插件包。
 
 ## 0. 本项目许可（Apache-2.0）
@@ -180,3 +179,5 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **Humanizer 5.0.2**，Copyright (c) 2025 Siqi Chen，MIT License。
 
 两篇完整原文与各自的许可副本保存在仓库的 `docs/humanizer/`；两者均使用上文第 6 节列出的 MIT License 条款。运行时不发送完整原文，只使用 `src/voice-style.js` 中的精简规则。
+
+- **以上内容由DeepSeek-V4.1-Flash-1214代写**

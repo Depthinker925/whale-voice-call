@@ -2,8 +2,27 @@
   "name": "whale-voice-call",
   "version": "0.1.0",
   "license": "Apache-2.0",
-  "private": true,
   "description": "Whale Voice Call: phone-style realtime voice chat for DeepSeek Harness with persona, memory and daily cards",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Depthinker925/whale-voice-call.git"
+  },
+  "homepage": "https://github.com/Depthinker925/whale-voice-call#readme",
+  "bugs": {
+    "url": "https://github.com/Depthinker925/whale-voice-call/issues"
+  },
+  "author": "Depthinker",
+  "keywords": [
+    "deepseek",
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "voice-call",
+    "live2d",
+    "tts",
+    "speech-to-text",
+    "companion"
+  ],
   "type": "module",
   "main": "./index.js",
   "exports": {
@@ -18,6 +37,7 @@
     "src",
     "locale",
     "README.md",
+    "screenshots.json",
     "LICENSE",
     "icon.svg",
     "cordis.patch.yml",
