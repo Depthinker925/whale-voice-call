@@ -1033,8 +1033,8 @@ export class VoiceCallHost {
     const cleaned = cleanSpeechText(parsed.text);
     if (!cleaned) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
     const normalized = await this.normalizeSpeechLanguage(call, cleaned);
-    // Stage selection is local and never blocks the reply/TTS path. The character keeps a stable face while speaking.
-    const stage = inferStage(normalized.speech);
+    // The reply model may self-direct its avatar via a hidden wvc-stage comment; otherwise fall back to the local inferrer.
+    const stage = parsed.stage ? Object.assign({ source: 'model' }, parsed.stage) : Object.assign({ source: 'infer' }, inferStage(normalized.speech));
     return { speech: normalized.speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
   }
 

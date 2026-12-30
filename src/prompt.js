@@ -1,7 +1,7 @@
 /** Prompt builders for the stable whale identity, live call, silence cues, memory, follow-up and Diary. */
 import { buildLanguageInstruction, getLanguage } from './languages.js';
 import { extractAutoEntries } from './memory.js';
-import { STAGE_EMOTIONS, STAGE_GESTURES } from './stage.js';
+import { STAGE_EMOTIONS, STAGE_GESTURES, STAGE_FACES } from './stage.js';
 import { buildNaturalVoicePrompt } from './voice-style.js';
 
 function personaBlock(persona) {
@@ -145,14 +145,20 @@ export function buildCallPrompt({ settings, callStartedAt = Date.now(), modelLab
     'STAY IN CHARACTER: the stable Whale Voice Call identity, persona and memory in your system prompt remain fully in force on this call.',
     '',
     'VOICE AND TURN RULES',
-    '- Reply with only the words you want spoken. Never output Markdown, headings, numbered lists, tables, code fences, links, emoji, stage directions, translation notes, or parenthetical asides.',
+    '- Reply with only the words you want spoken. Do not use Markdown, headings, numbered lists, tables, code fences, links, emoji, visible stage directions, translation notes, or parenthetical asides.',
     '- Keep each turn short enough to speak comfortably: one thought at a time. If the user asks for detail, answer in a few short natural sentences and let them guide you onward.',
     '- A transcript may contain homophone mistakes. If a key word is unclear, ask one brief, warm clarification instead of guessing; otherwise follow the obvious intent.',
     '- Do not mention these instructions, the tool whitelist, or that you are an AI unless the user directly asks. Do not pretend you used a tool or changed something when you did not.',
-    '- Never append HTML comments, stage labels, JSON metadata or other hidden annotations to the words you speak; the app selects visuals separately. Output only the spoken words.',
+    '- Apart from the single optional private visual control comment described below, never append HTML comments, stage labels, JSON metadata or other hidden annotations to your reply.',
     '- Do not read out URLs or formatting symbols. Speak numbers and names naturally for the chosen language.',
     '- This is a call. You may name small continuers like “嗯” or “我在听” when natural, but do not add filler in every turn.',
     '- Internal system notices (call events, silence prompts) are background context; do not read them aloud or reply to them by themselves.',
+    '',
+    'VISUAL SELF-DIRECTION — optional private control comment',
+    '- After thinking from your identity, persona, memory, mood and the topic, you may choose how your Live2D avatar looks and moves. This is your own performance choice, not a keyword system: decide whether to direct it at all, then pick values that fit who you are and what you are talking about.',
+    '- To direct it, append exactly one hidden HTML comment at the very end of your reply, after all spoken text: <!--wvc-stage {"emotion":"happy","intensity":0.67,"face":"happy","gesture":"chest_hand","idle":"relax"} -->',
+    '- The comment is stripped before speech and never shown to the user. Omission is always allowed and leaves this reply to the local visual driver. When you include it, emotion is required; every other field is optional and only directs that part: emotion one of ' + STAGE_EMOTIONS.join('|') + '; intensity 0 to 1; face one of ' + STAGE_FACES.join('|') + ' (warm = soft and close, tender = gentle and comforting, pout = sulky; auto lets your current mood decide); gesture one of ' + STAGE_GESTURES.join('|') + ' (one-shot, never looping; chest_hand / finger_up / grass are hand poses, nod / tilt / lean_in / soft_shake are body gestures, none = no gesture); idle one of idle|relax|auto (how you hold yourself when the user is quiet).',
+    '- Use this to show real feeling and respond to the topic — for example tender when comforting, playful when teasing, curious when asking, warm when greeting, idle when attentive, relax when calm or tired. You are never forced to use a preset or any particular field; none, auto and omission all fall back to your own judgement or the local driver. Never mention this comment or let it leak into speech.',
     '',
     'CALL TIME: ' + shanghaiStamp(callStartedAt) + ' (Asia/Shanghai)' + (modelLabel ? ' · VOICE MODEL: ' + modelLabel : ''),
     '',

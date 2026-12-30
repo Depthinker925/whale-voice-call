@@ -251,8 +251,11 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(prompt.includes('LIVE VOICE CALL'));
   assert.ok(!prompt.includes('在海边灯塔工作'));
   assert.ok(!prompt.includes('用户喜欢雨声'));
-  assert.ok(!prompt.includes('wvc-stage'), 'the visible reply must not carry a stage marker');
-  assert.match(prompt, /Never output Markdown, headings, numbered lists/);
+  assert.match(prompt, /VISUAL SELF-DIRECTION/);
+  assert.ok(prompt.includes('<!--wvc-stage'), 'the call prompt offers the optional private visual control comment to the model');
+  assert.match(prompt, /Omission is always allowed/);
+  assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control comment');
+  assert.match(prompt, /Do not use Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
   const noSearch = buildCallPrompt({ settings: { ...settings, allowSearch: false } });
   assert.match(noSearch, /Do not call any tool/);
@@ -295,6 +298,11 @@ test('hidden stage tags parse and strip safely; local fallback stays conservativ
   const parsed = parseStageMarker('你好呀。\n<!--wvc-stage {"v":1,"emotion":"shy","intensity":0.7,"gesture":"chest_hand"}-->');
   assert.equal(parsed.text, '你好呀。');
   assert.deepEqual(parsed.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
+  const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"playful","gesture":"nod","idle":"relax"}-->');
+  assert.equal(directed.text, '好呀。');
+  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'playful', idle: 'relax' });
+  const auto = parseStageMarker('嗯。<!--wvc-stage {"emotion":"neutral","face":"auto","gesture":"bogus","idle":"auto"}-->');
+  assert.equal(auto.stage.face, undefined); assert.equal(auto.stage.gesture, undefined); assert.equal(auto.stage.idle, undefined);
   const bad = parseStageMarker('嗯。<!--wvc-stage {"emotion":"nonsense"}-->');
   assert.equal(bad.text, '嗯。'); assert.equal(bad.stage, null);
   assert.equal(parseStageMarker('普通回答').stage, null);
@@ -324,7 +332,7 @@ test('call notices, silence cues and decision prompts carry the agreed meanings'
   assert.match(decision, /valid JSON/); assert.ok(decision.includes('用户喜欢雨声。')); assert.ok(decision.includes('温柔而主动'));
   assert.match(decision, /USER: 今天好累/); assert.match(decision, /YOU: 我在。/);
   const director = buildStageDecisionPrompt({ text: '好呀，我最喜欢下雨天了。', userText: '你喜欢下雨吗？' });
-  assert.match(director, /Allowed emotions: neutral, happy, excited/); assert.match(director, /Allowed gestures: none, chest_hand, finger_up, grass/);
+  assert.match(director, /Allowed emotions: neutral, happy, excited/); assert.match(director, /Allowed gestures: none, chest_hand, finger_up, grass, nod, tilt, lean_in, soft_shake/);
   assert.ok(director.includes('REPLY TO ACT: 好呀，我最喜欢下雨天了。')); assert.ok(director.includes('USER SAID: 你喜欢下雨吗？'));
   assert.ok(!director.includes('wvc-stage'));
 });

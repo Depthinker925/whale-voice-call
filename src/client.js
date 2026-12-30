@@ -1088,8 +1088,48 @@ window.__ModuleLoader__.load({
     };
     const LIVE2D_GESTURE_DEFAULTS = { Movement1: 0, Movement2: 0, Movement3: 0, Param36: 0, Param39: 0, Param40: 0, Param41: 0, Param42: 0, Param43: 0, Param56: 1, Param57: 0, Param59: 0, Param60: 0, Param61: 0, Param62: 0 };
     const LIVE2D_BODY_GESTURES = new Set(['nod', 'tilt', 'lean_in', 'soft_shake']);
+    const MOOD_RECIPES = {
+      neutral: { idle: 'idle', energy: 0.5, smile: 0.14, eyeSmile: 0.10, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.06 },
+      warm: { idle: 'relax', energy: 0.38, smile: 0.28, eyeSmile: 0.22, blush: 0.14, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.05 },
+      happy: { idle: 'idle', energy: 0.65, smile: 0.40, eyeSmile: 0.32, blush: 0.12, fang: 0.22, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.10 },
+      excited: { idle: 'idle', energy: 0.9, smile: 0.48, eyeSmile: 0.38, blush: 0.18, fang: 0.28, tears: 0, sweat: 0, smug: 0, squeeze: 0.28, brow: 0.15 },
+      playful: { idle: 'idle', energy: 0.8, smile: 0.42, eyeSmile: 0.24, blush: 0.10, fang: 0.30, tears: 0, sweat: 0, smug: 0.52, squeeze: 0, brow: 0.14 },
+      shy: { idle: 'relax', energy: 0.35, smile: 0.20, eyeSmile: 0.16, blush: 0.62, fang: 0.10, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.08 },
+      tender: { idle: 'relax', energy: 0.3, smile: 0.24, eyeSmile: 0.20, blush: 0.12, fang: 0, tears: 0.16, sweat: 0, smug: 0, squeeze: 0, brow: 0.04 },
+      sad: { idle: 'relax', energy: 0.25, smile: -0.12, eyeSmile: 0.04, blush: 0, fang: 0, tears: 0.30, sweat: 0, smug: 0, squeeze: 0, brow: 0.12 },
+      pout: { idle: 'idle', energy: 0.5, smile: 0.08, eyeSmile: 0.04, blush: 0, fang: 0.18, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.20 },
+      curious: { idle: 'idle', energy: 0.55, smile: 0.16, eyeSmile: 0.12, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.24 },
+      surprised: { idle: 'idle', energy: 0.7, smile: 0.12, eyeSmile: 0.05, blush: 0, fang: 0.20, tears: 0, sweat: 0.18, smug: 0, squeeze: 0, brow: 0.24 },
+    };
+    /** Topic + mood classifier: text keywords first, then the reply's inferred emotion as a fallback. */
+    function selectLive2DMood(replyText, userText, stage) {
+      const user = String(userText || '').replace(/\s+/g, ''); const reply = String(replyText || '').replace(/\s+/g, ''); const emotion = stage && stage.emotion || 'neutral'; const both = user + reply;
+      if (/难过|伤心|委屈|想哭|哭|崩溃|压力|焦虑|好累|累死|失眠|孤独|不开心|烦躁/.test(user)) return 'tender';
+      if (/生气|气死|讨厌|不理你|过分|欺负|吵架|烦死/.test(user)) return 'pout';
+      if (/喜欢你|爱你|想你|好看|漂亮|可爱|亲亲|抱抱/.test(user)) return 'shy';
+      if (/成功|通过|赢了|拿了|offer|录取|太好了|好耶|太棒|中奖/.test(both)) return 'excited';
+      if (/吃|饭|奶茶|火锅|鸡腿|摸鱼|零食|甜|好喝/.test(user) && emotion !== 'sad') return 'happy';
+      if (/游戏|动漫|电影|音乐|猫|狗|鲸鱼|大肥鱼/.test(user) && emotion !== 'sad') return 'happy';
+      if (emotion === 'playful' || /嘿嘿|逗你|才不|休想|坏蛋|笨蛋|傻瓜|鬼畜/.test(reply)) return 'playful';
+      if (emotion === 'shy') return 'shy';
+      if (emotion === 'excited' || (emotion === 'happy' && /[!！]{2,}|好耶|太棒/.test(reply))) return 'excited';
+      if (emotion === 'happy') return 'happy';
+      if (emotion === 'sad' || /别怕|过来|听我说|悄悄|抱抱|对不起|抱歉|心疼/.test(reply)) return 'tender';
+      if (emotion === 'angry' || /哼|不理你|讨厌|生气/.test(reply)) return 'pout';
+      if (emotion === 'surprised' || /真的吗|没想到|竟然|天哪/.test(reply)) return 'surprised';
+      if (emotion === 'confused' || emotion === 'thinking' || /[？?]/.test(reply) || /为什么|怎么|想想|啥/.test(reply)) return 'curious';
+      if (/工作|学习|考试|开会|加班|项目|代码|任务|写/.test(user)) return 'warm';
+      if (/晚安|睡|休息|慢慢|别急|不急|陪着|一直在/.test(reply)) return 'warm';
+      return 'neutral';
+    }
+    /** Idle/relax is chosen from the current mood and how long the user has been quiet, not by a fixed animation loop. */
+    function chooseIdleMode(moodName, silentMs, userSpeaking) {
+      if (userSpeaking) return 'idle';
+      const recipe = MOOD_RECIPES[moodName] || MOOD_RECIPES.neutral;
+      return recipe.idle === 'relax' || Number(silentMs) >= 10000 ? 'relax' : 'idle';
+    }
     /** Pick one context-appropriate gesture for the whole reply; the avatar never cycles through a gesture carousel. */
-    function selectLive2DGesture(text, stage) {
+    function selectLive2DGesture(text, stage, moodName) {
       const source = String(text || '').replace(/\s+/g, ''); const emotion = stage && stage.emotion || 'neutral';
       if (source.length < 5) return 'none';
       if (/谢谢|感谢|记得|在乎|陪你|心疼|抱抱|对不起|抱歉|别难过|辛苦|喜欢你|照顾|一直在/.test(source)) return 'chest_hand';
@@ -1105,7 +1145,25 @@ window.__ModuleLoader__.load({
       if (/[!！]/.test(source)) return 'finger_up';
       if (/啦|呀|嘛|呢|吧/.test(source)) return 'tilt';
       if (source.length >= 12) return 'nod';
+      if (moodName === 'warm' || moodName === 'tender' || moodName === 'shy') return 'chest_hand';
+      if (moodName === 'playful') return 'finger_up';
+      if (moodName === 'happy' || moodName === 'excited') return 'nod';
+      if (moodName === 'pout') return 'soft_shake';
+      if (moodName === 'curious' || moodName === 'surprised') return 'tilt';
       return 'none';
+    }
+    /**
+     * The main conversation model may self-direct its avatar with the hidden stage comment.
+     * Valid values from the model win; missing or invalid values fall back to the local mood/gesture logic.
+     */
+    function resolveReplyDirection(stage, replyText, userText) {
+      const fromModel = Boolean(stage && stage.source === 'model');
+      const modelFace = fromModel && typeof stage.face === 'string' && Object.prototype.hasOwnProperty.call(MOOD_RECIPES, stage.face) ? stage.face : '';
+      const moodName = modelFace || selectLive2DMood(replyText, userText, stage);
+      const isGesture = name => name === 'none' || Object.prototype.hasOwnProperty.call(LIVE2D_GESTURE_POSES, name) || LIVE2D_BODY_GESTURES.has(name);
+      const gestureName = fromModel && isGesture(stage.gesture) ? stage.gesture : selectLive2DGesture(replyText, stage, moodName);
+      const idlePreference = fromModel && (stage.idle === 'idle' || stage.idle === 'relax') ? stage.idle : '';
+      return { moodName, gestureName, idlePreference, source: fromModel ? 'model' : 'infer' };
     }
     class Live2DDriver {
       constructor({ vendor, model, engine, stageAssets }) {
@@ -1117,17 +1175,25 @@ window.__ModuleLoader__.load({
         const getHandle = name => { if (!idManager || !this.present.has(name)) return null; try { return idManager.getId(name); } catch { return null; } };
         this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
         this.gestureHandles = {}; for (const name of Object.keys(LIVE2D_GESTURE_DEFAULTS)) { const handle = getHandle(name); if (handle) this.gestureHandles[name] = handle; }
+        this.keyHandles = {}; for (let i = 1; i <= 13; i++) { const handle = getHandle('key' + i); if (handle) this.keyHandles['key' + i] = handle; }
         this.blinkStart = 0; this.nextBlinkAt = performance.now() + 2400 + Math.random() * 3000; this.blinkOpen = 1; this.writeState = null;
         this.speakEnergy = 0; this.lastSpeaking = false; this.mouthSmooth = 0; this.eyeSmoothX = 0; this.eyeSmoothY = 0;
+        this.face = { smile: 0.14, eyeSmile: 0.10, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.06, energy: 0.5 };
+        this.moodName = 'neutral'; this.idleMode = 'idle'; this.idleRelax = 0; this.lastActivityAt = performance.now();
+        this.idlePreference = '';
         this.gestureName = 'none'; this.gestureIsHand = false; this.gestureStartAt = 0; this.gestureWeight = 0; this.gestureProgress = 0; this.gestureActive = false; this.gestureClosing = false; this.gestureCloseStart = 0; this.gestureCloseFrom = 0; this.gestureDone = true;
         this.onBeforeModelUpdate = () => this.writeParameters();
         this.im.on('beforeModelUpdate', this.onBeforeModelUpdate);
       }
       beginStage(_stage, _now) { /* Expressions stay neutral; liveliness is driven by smooth micro-motion and one chosen gesture. */ }
-      startReplyGesture(now) {
-        const text = this.engine && this.engine.reveal && this.engine.reveal.text || '';
+      startReply(now) {
+        const reply = this.engine && this.engine.reveal && this.engine.reveal.text || '';
+        const captions = this.engine && Array.isArray(this.engine.captions) ? this.engine.captions : []; let userText = '';
+        for (let i = captions.length - 1; i >= 0; i--) { const item = captions[i]; if (item && item.role === 'user' && item.text) { userText = String(item.text); break; } }
         const stage = this.engine && this.engine.stage || null;
-        this.gestureName = selectLive2DGesture(text, stage);
+        const direction = resolveReplyDirection(stage, reply, userText);
+        this.moodName = direction.moodName; this.idlePreference = direction.idlePreference;
+        this.gestureName = direction.gestureName;
         this.gestureIsHand = Object.prototype.hasOwnProperty.call(LIVE2D_GESTURE_POSES, this.gestureName);
         this.gestureActive = false; this.gestureClosing = false; this.gestureDone = this.gestureName === 'none' || !(this.gestureIsHand || LIVE2D_BODY_GESTURES.has(this.gestureName));
         this.gestureWeight = 0; this.gestureProgress = 0; this.gestureStartAt = now + 420 + Math.random() * 180;
@@ -1136,12 +1202,23 @@ window.__ModuleLoader__.load({
         const dt = Math.max(0.001, Math.min(0.05, (Number(dtMs) || 16.7) / 1000)); const now = performance.now();
         const phase = this.engine && this.engine.phase; const audioAt = Number(this.engine && this.engine.audioStartedAt) || 0;
         const speaking = phase === 'speaking' && audioAt > 0 && now >= audioAt; const wasSpeaking = this.lastSpeaking;
-        if (speaking && !wasSpeaking) this.startReplyGesture(now);
+        if (speaking && !wasSpeaking) this.startReply(now);
         if (!speaking && wasSpeaking) {
           if (!this.gestureDone && (this.gestureActive || this.gestureWeight > 0)) { this.gestureActive = false; this.gestureClosing = true; this.gestureCloseStart = now; this.gestureCloseFrom = this.gestureWeight; }
           else { this.gestureActive = false; this.gestureWeight = 0; this.gestureDone = true; }
         }
         this.lastSpeaking = speaking;
+        if (speaking) {
+          this.lastActivityAt = now;
+          const preferred = ((this.idlePreference || (MOOD_RECIPES[this.moodName] || MOOD_RECIPES.neutral).idle) === 'relax') ? 0.45 : 0.15;
+          this.idleRelax += (preferred - this.idleRelax) * (1 - Math.exp(-dt / 0.8));
+        } else {
+          const userSpeaking = Boolean(this.engine && this.engine.autoActive && this.engine.speechHeard);
+          const silentMs = now - (this.lastActivityAt || now);
+          this.idleMode = userSpeaking ? 'idle' : (this.idlePreference || chooseIdleMode(this.moodName, silentMs, false));
+          const goalRelax = this.idleMode === 'relax' ? 1 : 0;
+          this.idleRelax += (goalRelax - this.idleRelax) * (1 - Math.exp(-dt / (userSpeaking ? 0.35 : 1.5)));
+        }
         this.speakEnergy += ((speaking ? 1 : 0) - this.speakEnergy) * (1 - Math.exp(-dt / (speaking ? 0.32 : 0.55)));
         if (!this.gestureDone && this.gestureClosing) {
           const p = Math.max(0, Math.min(1, (now - this.gestureCloseStart) / 550)); this.gestureWeight = this.gestureCloseFrom * (1 - smootherStep(p));
@@ -1159,26 +1236,42 @@ window.__ModuleLoader__.load({
         if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
         if (this.blinkStart) {
           const p = (now - this.blinkStart) / 250;
-          if (p >= 1) { this.blinkStart = 0; this.blinkOpen = 1; this.nextBlinkAt = now + 3200 + Math.random() * 3400; }
+          if (p >= 1) { this.blinkStart = 0; this.blinkOpen = 1; this.nextBlinkAt = now + 2700 + this.idleRelax * 1100 + (this.face.energy < 0.35 ? 700 : 0) + Math.random() * 3000; }
           else { const amount = p < 0.38 ? Math.sin((p / 0.38) * Math.PI / 2) : Math.cos(((p - 0.38) / 0.62) * Math.PI / 2); this.blinkOpen = 1 - 0.9 * Math.max(0, Math.min(1, amount)); }
         } else this.blinkOpen = 1;
         let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
         this.mouthSmooth += (mouth - this.mouthSmooth) * (1 - Math.exp(-dt / 0.16));
-        const t = now / 1000; const energy = 1 + 0.45 * this.speakEnergy; const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
-        // Slow C2-continuous organic drift (no random target jumps, no twitch at knots), plus breathing and voice-linked motion.
-        const organic = 0.9 + 0.25 * this.speakEnergy;
-        const driftBodyX = smoothNoise(t / 3.6, 1.3) * 1.2 + smoothNoise(t / 1.9, 4.7) * 0.45;
-        const driftBodyZ = smoothNoise(t / 4.1, 2.1) * 0.8;
-        const driftHeadX = smoothNoise(t / 3.1, 3.7) * 1.9 + smoothNoise(t / 1.65, 5.2) * 0.65;
-        const driftHeadY = smoothNoise(t / 3.5, 6.4) * 1.0;
-        const driftHeadZ = smoothNoise(t / 2.8, 7.8) * 1.5 + smoothNoise(t / 1.55, 8.3) * 0.5;
-        const breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / 4.2 + 0.12 * Math.sin(t * 2 * Math.PI / 3.1) + 0.2 * smoothNoise(t / 5.3, 11.2));
-        let sway = (Math.sin(t * 2 * Math.PI / 7.4) * 2.1 + Math.sin(t * 2 * Math.PI / 4.6 + 1.0) * 0.75 + driftBodyX * organic) * energy;
-        let swayZ = (Math.sin(t * 2 * Math.PI / 8.1 + 0.6) * 1.0 + driftBodyZ * organic) * energy;
-        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.45 + Math.sin(t * 2 * Math.PI / 9.3 + 0.4) * 0.35 + smoothNoise(t / 4.7, 12.6) * 0.22;
-        let headX = (Math.sin(t * 2 * Math.PI / 6.1 + 0.4) * 2.6 + Math.sin(t * 2 * Math.PI / 3.9 + 1.2) * 1.1 + driftHeadX * organic) * energy;
-        let headY = Math.sin(t * 2 * Math.PI / 7.7 + 0.9) * 1.6 + Math.sin(t * 2 * Math.PI / 4.8) * 0.7 + driftHeadY * organic - mouthLift * 1.6;
-        let headZ = (Math.sin(t * 2 * Math.PI / 5.7 + 2.0) * 2.0 + Math.sin(t * 2 * Math.PI / 3.4 + 0.4) * 0.75 + driftHeadZ * organic) * energy;
+        const t = now / 1000; const energy = (1 + 0.45 * this.speakEnergy) * (0.86 + 0.28 * this.face.energy); const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
+        // Mood drives facial micro-expression targets; all changes are low-pass filtered to avoid expression pops.
+        const recipe = MOOD_RECIPES[this.moodName] || MOOD_RECIPES.neutral;
+        const specialTarget = recipe.smug > 0.01 ? 'smug' : recipe.squeeze > 0.01 ? 'squeeze' : 'none';
+        const faceTargets = {
+          smile: recipe.smile + 0.035 * smoothNoise(t / 2.7, 31.4) + (speaking ? 0.05 * this.mouthSmooth : 0),
+          eyeSmile: recipe.eyeSmile + 0.025 * smoothNoise(t / 3.1, 32.8) + (speaking ? 0.06 * this.mouthSmooth : 0),
+          blush: recipe.blush + Math.max(0, smoothNoise(t / 4.3, 34.9)) * 0.10,
+          fang: recipe.fang, tears: recipe.tears, sweat: recipe.sweat, brow: recipe.brow + 0.05 * smoothNoise(t / 2.2, 33.6) + (speaking ? 0.05 * this.mouthSmooth : 0),
+          energy: recipe.energy, smug: specialTarget === 'smug' ? recipe.smug : 0, squeeze: specialTarget === 'squeeze' ? recipe.squeeze : 0,
+        };
+        const faceAlpha = 1 - Math.exp(-dt / 0.55);
+        for (const key of ['smile', 'eyeSmile', 'blush', 'fang', 'tears', 'sweat', 'brow', 'energy', 'smug', 'squeeze']) this.face[key] += ((faceTargets[key] || 0) - (this.face[key] || 0)) * faceAlpha;
+        // Only one special-eye texture may be active at a time.
+        let eyeSpecial = null;
+        if (specialTarget === 'smug' && this.face.smug > 0.01) eyeSpecial = ['smug', this.face.smug]; else if (specialTarget === 'squeeze' && this.face.squeeze > 0.01) eyeSpecial = ['squeeze', this.face.squeeze];
+        // Non-periodic organic motion: C2 smooth noise only, so the idle never repeats like a fixed loop.
+        const relax = this.idleRelax; const attentive = !speaking && Boolean(this.engine && this.engine.autoActive && this.engine.speechHeard);
+        const amp = energy * (1 - 0.16 * relax);
+        const driftBodyX = smoothNoise(t / 5.2, 1.3) * 2.4 + smoothNoise(t / 2.6, 4.7) * 0.9;
+        const driftBodyZ = smoothNoise(t / 6.1, 2.1) * 1.2;
+        const driftHeadX = smoothNoise(t / 4.3, 3.7) * 3.2 + smoothNoise(t / 2.1, 5.2) * 1.2;
+        const driftHeadY = smoothNoise(t / 4.8, 6.4) * 1.8;
+        const driftHeadZ = smoothNoise(t / 3.9, 7.8) * 2.8 + smoothNoise(t / 1.9, 8.3) * 0.8;
+        const breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / (4.2 + 1.1 * relax) + 0.18 * smoothNoise(t / 5.3, 11.2));
+        let sway = driftBodyX * amp;
+        let swayZ = driftBodyZ * amp;
+        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.4 + smoothNoise(t / 6.5, 12.6) * 0.3 + relax * 0.55 - (attentive ? 0.35 : 0);
+        let headX = driftHeadX * amp;
+        let headY = driftHeadY * amp * 0.8 + relax * 1.1 - (attentive ? 0.6 : 0) - mouthLift * 1.6;
+        let headZ = driftHeadZ * amp * 0.9 + relax * 1.7;
         if (w > 0) {
           if (this.gestureIsHand) {
             if (this.gestureName === 'chest_hand') { headZ -= 1.0 * w; headY += 0.5 * w; }
@@ -1193,20 +1286,22 @@ window.__ModuleLoader__.load({
         const targetEyeX = Math.max(-0.55, Math.min(0.55, -(headX / 30 + sway / 10)));
         const targetEyeY = Math.max(-0.42, Math.min(0.42, -(headY / 30 + bodyY / 15)));
         this.eyeSmoothX += (targetEyeX - this.eyeSmoothX) * (1 - Math.exp(-dt / 0.09)); this.eyeSmoothY += (targetEyeY - this.eyeSmoothY) * (1 - Math.exp(-dt / 0.09));
-        const browBase = Math.max(0.02, Math.min(0.40, 0.04 + 0.14 * mouthLift));
-        const browL = browBase + 0.022 * Math.sin(t * 2 * Math.PI / 4.3); const browR = browBase + 0.022 * Math.sin(t * 2 * Math.PI / 4.8 + 0.7);
-        const mouthForm = Math.max(-0.2, Math.min(0.5, 0.10 + 0.08 * this.speakEnergy + 0.07 * mouthLift + 0.035 * Math.sin(t * 2 * Math.PI / 5.4)));
-        const eyeSmile = Math.max(0, Math.min(0.32, 0.05 + 0.08 * this.speakEnergy + 0.025 * Math.sin(t * 2 * Math.PI / 6.0)));
+        const browBase = Math.max(0.02, Math.min(0.42, this.face.brow + 0.08 * mouthLift));
+        const browL = browBase + 0.018 * smoothNoise(t / 2.4, 41.3); const browR = browBase + 0.018 * smoothNoise(t / 2.7, 42.1);
+        const mouthForm = Math.max(-0.35, Math.min(0.62, this.face.smile + 0.06 * mouthLift));
+        const eyeSmile = Math.max(0, Math.min(0.5, this.face.eyeSmile + 0.06 * mouthLift));
+        const eyeKeys = { key1: 0, key2: this.face.tears, key3: 0, key4: 0, key5: eyeSpecial && eyeSpecial[0] === 'squeeze' ? eyeSpecial[1] : 0, key6: eyeSpecial && eyeSpecial[0] === 'smug' ? eyeSpecial[1] : 0, key7: this.face.blush, key8: 0, key9: this.face.fang, key10: 0, key11: 0, key12: 0, key13: this.face.sweat };
         const pose = this.gestureIsHand && LIVE2D_GESTURE_POSES[this.gestureName] ? LIVE2D_GESTURE_POSES[this.gestureName] : null;
         const gestureValues = {}; const gestureWeight = pose ? w : 0;
         for (const [name, base] of Object.entries(LIVE2D_GESTURE_DEFAULTS)) { const target = pose && Object.prototype.hasOwnProperty.call(pose, name) ? pose[name] : base; gestureValues[name] = base + (target - base) * gestureWeight; }
-        this.writeState = { mouth, breath, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, gestureValues };
+        this.writeState = { mouth, breath, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, eyeKeys, gestureValues, idleMode: this.idleMode, mood: this.moodName };
       }
       writeParameters() {
         const state = this.writeState; if (!state) return; const cm = this.cm;
         const set = (name, value) => { const handle = this.paramHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } };
         set('ParamMouthOpenY', state.mouth); set('ParamEyeLOpen', state.eyeOpen); set('ParamEyeROpen', state.eyeOpen); set('ParamBreath', state.breath); set('ParamEyeBallX', state.eyeX); set('ParamEyeBallY', state.eyeY); set('ParamBrowLY', state.browL); set('ParamBrowRY', state.browR); set('ParamMouthForm', state.mouthForm); set('EyeSmile', state.eyeSmile);
         for (const [name, value] of Object.entries(state.gestureValues || {})) { const handle = this.gestureHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } }
+        for (const [id, handle] of Object.entries(this.keyHandles)) { try { cm.setParameterValueById(handle, (state.eyeKeys && state.eyeKeys[id]) || 0); } catch {} }
         try {
           const add = (name, value) => { const handle = this.paramHandles[name]; if (handle) cm.addParameterValueById(handle, value); };
           add('ParamBodyAngleX', state.sway); add('ParamBodyAngleY', state.bodyY); add('ParamBodyAngleZ', state.swayZ * 0.6); add('ParamAngleX', state.headX); add('ParamAngleY', state.headY); add('ParamAngleZ', state.headZ);
@@ -2153,6 +2248,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, smoothNoise, smootherStep, VAD_CONFIG, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, smoothNoise, smootherStep, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

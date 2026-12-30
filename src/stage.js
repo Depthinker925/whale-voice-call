@@ -1,6 +1,7 @@
 /** Pure helpers for the hidden stage tags in call replies and silence decisions. */
 export const STAGE_EMOTIONS = Object.freeze(['neutral', 'happy', 'excited', 'shy', 'sad', 'angry', 'surprised', 'confused', 'thinking', 'playful']);
-export const STAGE_GESTURES = Object.freeze(['none', 'chest_hand', 'finger_up', 'grass']);
+export const STAGE_GESTURES = Object.freeze(['none', 'chest_hand', 'finger_up', 'grass', 'nod', 'tilt', 'lean_in', 'soft_shake']);
+export const STAGE_FACES = Object.freeze(['auto', 'neutral', 'warm', 'happy', 'excited', 'playful', 'shy', 'tender', 'sad', 'pout', 'curious', 'surprised']);
 const MARKER_RE = /<!--\s*wvc-stage\s*(\{[\s\S]{0,500}?\})\s*-->/g;
 
 export function normalizeStage(value) {
@@ -11,9 +12,14 @@ export function normalizeStage(value) {
   if (!Number.isFinite(intensity)) intensity = 0.5;
   intensity = Math.max(0, Math.min(1, intensity));
   intensity = Math.round(intensity * 3) / 3;
-  const rawGesture = typeof value.gesture === 'string' ? value.gesture.trim().toLowerCase() : 'none';
-  const gesture = STAGE_GESTURES.includes(rawGesture) ? rawGesture : 'none';
-  return { v: 1, emotion, intensity: Math.round(intensity * 100) / 100, gesture };
+  const out = { v: 1, emotion, intensity: Math.round(intensity * 100) / 100 };
+  const rawGesture = typeof value.gesture === 'string' ? value.gesture.trim().toLowerCase() : '';
+  if (STAGE_GESTURES.includes(rawGesture)) out.gesture = rawGesture;
+  const rawFace = typeof value.face === 'string' ? value.face.trim().toLowerCase() : '';
+  if (STAGE_FACES.includes(rawFace) && rawFace !== 'auto') out.face = rawFace;
+  const rawIdle = typeof value.idle === 'string' ? value.idle.trim().toLowerCase() : '';
+  if (rawIdle === 'idle' || rawIdle === 'relax') out.idle = rawIdle;
+  return out;
 }
 
 export function stageMarker(value) {
