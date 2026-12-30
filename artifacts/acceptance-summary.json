@@ -451,5 +451,27 @@
         "4c1dc35"
       ]
     }
+  },
+  "round15": {
+    "recordedAt": "2026-12-30T03:55:09.583Z",
+    "tests": {
+      "passed": 58,
+      "total": 58
+    },
+    "checks": [
+      "用户认为 11:00 左右版本对话最自然，之后 AI 味变浓；已还原 11 点对话输入：移除 llm/stream 上下文裁剪（15 条+自组 system）与 PHONE-CALL BREVITY，恢复完整会话历史与原始系统提示词；保留呼吸相位修复、去手势、隐藏舞台、整段一次性 TTS、VAD 700ms",
+      "曾按用户选择接入 Edge TTS（Python edge_tts + 整段 MP3 + 客户端 decodeAudioData），实测整段 21 字约 1.76s、27 字约 1.85s；但用户反馈音色奇怪且延迟仍极高，已完整回退到 DeepSeek TTS（Stella/Tide），删除 fast-tts 模块、MP3 解码、音色映射与相关测试",
+      "恢复完整上下文后的真实通话中，一轮 LLM 回合实测约 5.6s（裁剪版约 1s），是还原 11 点风格的主要代价；58 项自动测试通过；重载后 DeepSeek 音色整段播放正常",
+      "联网调研：DSH 上游 read-aloud 注记确认 DeepSeek TTS 有 POST/WebSocket，但 DSH 分段是为计费非提速；本地中文 TTS 候选 Kokoro v1.1-zh/sherpa-onnx、Melo-208M-TTS、Piper-plus、CosyVoice；Silero VAD/FunASR 可优化端到端判停/STT；RelayS2S 为推测式实时对话研究方向。本机 i5-14450HX + RTX 5060 Laptop + 16GB RAM 可跑小参数本地 TTS。尚未实施，等待用户决定"
+    ],
+    "limitations": [
+      "保留 DeepSeek 音色和完整上下文后延迟仍高：LLM 约 5.6s（历史约 300 条/42 万字符且云端波动）+ DeepSeek TTS 整段约 1–3s + VAD 700ms/STT",
+      "Edge TTS 已移除；本地 TTS、同音色预合成短垫音、保留原 system 的中间上下文裁剪、Silero VAD 等均未实施，需要用户选择并试听/验证",
+      "当前已部署 DeepSeek 音色版本；研究资料来自 2026-12-30 联网检索（见 README 第十三轮链接）"
+    ],
+    "git": {
+      "previous": "eca796f",
+      "revert": "a1a2fdc"
+    }
   }
 }

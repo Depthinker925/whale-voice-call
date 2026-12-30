@@ -65,7 +65,42 @@
 | ![几何大胆](artifacts/style-samples/sample-geometric.png) | ![Outrun](artifacts/style-samples/sample-outrun.png) | ![macOS 毛玻璃](artifacts/style-samples/sample-macos.png) |
 
 
+## 第十三轮：恢复 11 点版本对话风格；Edge TTS 尝试回退（2026-12-30）
+
+### 1. 目标与还原
+
+- 用户反馈：11:00 左右的版本对话最自然，之后“AI 味”变浓，要求把目标设为“完美还原 11 点那个版本”。
+- 原因定位：11 点版本使用**完整会话上下文 + 原始系统提示词**；之后的上下文裁剪（只保留最多 15 条非系统消息并自组 system）与 `PHONE-CALL BREVITY` 短句规则改变了模型的接续感和表达方式。
+- 已还原：移除 `llm/stream` 通话请求拦截与上下文裁剪，移除 `PHONE-CALL BREVITY`；模型重新收到完整会话历史与原始 DSH 人设/系统装配。保留用户要求的呼吸相位根因修复、去手势、隐藏舞台 Markdown 定义、整段一次性 TTS、VAD 700ms。现在通话 LLM 输入与 11 点版本一致（仅手势部分按用户要求删除）。
+- 代价：完整上下文使 LLM 回合延迟回升。裁剪版曾测得首 token 0.8–1.1s；恢复完整上下文后的真实通话中，一轮 LLM 回合实测约 **5.6s**（历史已增至约 300 条 / 42 万字符，且云端波动大）。这是还原 11 点对话风格的直接代价。
+
+### 2. Edge TTS 尝试（已回退）
+
+- 曾按用户选择接入 `edge_tts`：新增 `src/fast-tts.js`，通话 TTS 一次整段合成 MP3（实测 21 字约 1.76s、27 字约 1.85s），客户端用 WebAudio `decodeAudioData` 解码后整段播放，失败回退 DeepSeek TTS，音色映射到 Edge 神经音色。
+- 用户实测反馈：**音色听起来很奇怪，延迟仍然极其恐怖地高**。已完整移除 Edge TTS 集成（`src/fast-tts.js`、宿主快速 TTS 分支、客户端 MP3 解码、音色映射/标签、相关测试），恢复 DeepSeek TTS 音色（Stella/Tide）与整段一次性合成。
+
+### 3. 联网调研：还有哪些低延迟方法/仓库（未实施，待用户决定）
+
+- **DeepSeek 官方 TTS**：DSH 上游 read-aloud 笔记确认 `/v1/tools/tts` 同时有 POST 与 WebSocket；DSH 在客户端按片段合成是为了停止朗读时少计费，不是加速；云端单次整段仍是主要延迟源，没有本地可调的快速参数。
+- **本地中文 TTS 仓库**（本机：i5-14450HX / RTX 5060 Laptop / 16GB RAM）：
+  - [hexgrad/Kokoro-82M-v1.1-zh](https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh) + [k2-fsa/sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)：Apache-2.0，103 音色（55 女 / 45 男中文），347MB（int8 140MB），CPU 可实时，句级回调；LightRead 2026-10 中文 TTS 调研将其列为桌面首选（多音字偶有误读）。
+  - [wuxinxi/Melo-208M-TTS](https://github.com/wuxinxi/Melo-208M-TTS)：208MB，纯 CPU，宣称 RTF≈0.20、首包 <200ms，MIT，Kokoro 兼容 API（宣称值未独立验证）。
+  - [ayutaz/piper-plus](https://github.com/ayutaz/piper-plus)：MIT，推理 P50 约 27ms（固定音素基准，非端到端），支持中文；VITS 音色偏机械。
+  - [FunAudioLLM/CosyVoice](https://github.com/FunAudioLLM/CosyVoice)：CosyVoice2/3 双流式 GPU 首包可低至约 150ms、质量高，但 0.5B 模型与依赖重，CPU 不实时。
+  - [snakers4/silero-vad](https://github.com/snakers4/silero-vad)：MIT，30ms 音频块 <1ms 判定，可用于更短、更可靠的句尾判停；[FunASR/SenseVoice](https://github.com/modelscope/FunASR) 为快速本地/流式 STT。
+  - 架构参考：DSH 上游 [read-aloud segment pacing](https://github.com/deepseek-ai/deepseek-harness/blob/da0d9842537f4ce472691d53ad9467eaa5a0b0a8/.agents/notes/implemented/feature/2026-11-23-read-aloud-segment-pacing.md)、[LightRead 中文 TTS 调研](https://github.com/yzfly/LightRead/blob/39988dfed1daca1aa35f29291a5bc4273e5eb3da/docs/tts-research.md)、RelayS2S 推测式实时对话（arXiv 2603.23346）。
+- 结论（尚未实施）：保留 DeepSeek 音色与完整上下文时，TTS 1–3s 无安全速解；可选路径：① 同音色预合成短垫音，先出声、整段回复仍一次合成（不改音色）；② 试用本地 Kokoro/Melo 等 TTS（会换音色，需用户试听）；③ 尝试“保留原 system + 更多历史”的中间路线并用 A/B 验证接续感；④ Silero VAD/流式 STT 可省约 0.2–0.5s 句尾等待；⑤ 推测式生成（RelayS2S 等）仍属研究。
+
+### 4. 验证与提交
+
+- 自动测试 **58 项全通过**（Edge 相关测试随回退移除；保留呼吸相位、整段一次 TTS、去手势、隐藏舞台等回归测试）。
+- 真实通话：DeepSeek 音色整段播放正常；恢复完整上下文后的首轮实测 LLM 回合约 5.6s（裁剪版约 1s）。
+- 提交：`a1a2fdc`（回退 Edge TTS / 恢复 DeepSeek 音色）；`eca796f`（Edge TTS 尝试，已回退）；`4c1dc35`（整段一次 TTS）；`7c177dc`（呼吸修复/去手势/上下文裁剪等，其中上下文裁剪/短句规则已回退）。
+
+
 ## 第十二轮：呼吸相位抖动根因、去手势与通话延迟优化（2026-12-30）
+
+> 后续说明：本轮的上下文裁剪（15 条上限 + 自组 system）、`PHONE-CALL BREVITY` 短句规则以及随后短暂尝试的流式/Edge TTS 均已按用户要求回退；最终状态以第十三轮为准。
 
 ### 1. 头部抖动的真正根因（对第十轮结论的校正）
 
@@ -447,7 +482,7 @@ whale-voice-call/
 |-- vendor/live2d-vendor.js   已构建的浏览器运行时（约 1.11 MB）
 |-- assets/hangup/            wood.wav（默认）与 glass.wav
 |-- assets/live2d/dafeiyu/    内嵌大肥鱼模型（约 63.2 MB，入口 大肥鱼.model3.json）
-|-- tests/                    59 个纯逻辑/Host/Client 测试
+|-- tests/                    58 个纯逻辑/Host/Client 测试
 |-- artifacts/                真实截图、验收摘要、六风格样例、5 套挂断音候选
 ```
 ```
@@ -466,7 +501,7 @@ pnpm test
 
 最近验证（2026-12-30，DSH 0.4.0-rc.1）：
 
-- **自动测试 59 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、VAD 700ms、有机动作/缓动、表情与 idle 选择、模型自导 `face/idle` 的解析/宿主剥离/禁用表情忽略/优先级回退、二阶弹簧阻尼、Live2DDriver 的倾听/思考/语毕缓冲状态测试、口型音量不得驱动头身的高频回归测试、不可见 Markdown 引用定义协议的提示词/解析/宿主测试、长时运行呼吸相位回归、快速上下文 15 条裁剪，以及整段单次 TTS 与标点保留测试。
+- **自动测试 58 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、VAD 700ms、有机动作/缓动、表情与 idle 选择、模型自导 `face/idle` 的解析/宿主剥离/禁用表情忽略/优先级回退、二阶弹簧阻尼、Live2DDriver 的倾听/思考/语毕缓冲状态测试、口型音量不得驱动头身的高频回归测试、不可见 Markdown 引用定义协议的提示词/解析/宿主测试、长时运行呼吸相位回归，以及整段单次 TTS 与标点保留测试。
 - **本轮文案**：中文 `locale/zh.json` 与英文 `package.json` 介绍已按用户指定互换为最终文案；默认人设 GLM 描述加入“又称嘎啦嘛”并统一标点。
 - **隐藏舞台控制**：确认 DSH 渲染器会把原始 HTML 注释按文本显示；提示词改用 Markdown 引用定义，解析器兼容旧 HTML 注释并都从朗读文本剥除；已发出的历史消息中的旧 HTML 注释无法撤回。
 - **自然动画与颤抖根因修复**：初版仅调整重音弹簧未解决。后在真实 Cubism 引擎中逐帧记录全部 509 个参数，定位到回话时口型音量直接驱动 `headY`/`bodyY`；已完全切断口型与重音到头部/身体的链路（口型仅驱动面部），保留慢速头身跟随与呼吸/倾听/思考/手势/语毕缓冲。强音节包络下说话段 `ParamAngleY` 最大帧间二阶变化由 0.119 降到 0.001，新增回归测试通过；最终主观观感需用户真实通话复核。
@@ -478,7 +513,8 @@ pnpm test
 - **呼吸相位抖动（最终根因）**：真实页面逐帧采样显示 `headY/ShoulderY` 帧级交替，根因为以页面运行时长 `t` 计算呼吸相位且 `breathPeriod` 随 `relax` 缓动：页面运行约 2.3 小时后极小周期变化会让相位每帧跳几弧度。改为按 `dt` 累加相位后，真实页面 `headY` 最大单帧变化 3.0°→0.134°，用户确认不再抖动。
 - **去手势**：扶胸、竖指、狗尾草、点头、歪头、前倾、轻摇全部移除，仅保留自然站立的呼吸/轻幅状态变化；提示词、舞台协议、驱动和测试同步更新。
 - **延迟**：通话 LLM 请求裁剪为完整人设+记忆 system 与“通话规则 + 最近最多 15 条非系统消息”（会话日志照常完整保存），首 token 0.8–1.1s；曾试流式分句 TTS 以提前首音，但用户反馈卡顿，最终改回整段一次性 TTS，避免分段拼接；短句规则把回复从 58 字压到 21 字；VAD 静音判停保持 700ms。TTS 仍是主要剩余延迟（DeepSeek 云端 1.0–3.0s），0.5s 目标需换更快 TTS/音色或加垫音。
-- **回退点**：`4c1dc35`（整段一次 TTS / 最终状态），`7c177dc`（呼吸修复 / 去手势 / 上下文裁剪 / 短句规则）；第十一轮隐藏文本修复提交为 `8162f6a`，上一稳定提交为 `6278261`；第十轮根因修复为 `1e51cdc`，第九轮功能为 `fbb6920`，第八轮主功能为 `f9269fa`，表情修正为 `6edf6d7`、`a8bdc47`。
+- **11 点版本还原 / Edge TTS 回退**：用户认为上下文裁剪与短句规则后的回复 AI 味变浓，要求还原 11 点版本。已移除 `llm/stream` 上下文裁剪与 `PHONE-CALL BREVITY`，恢复完整会话历史与原系统提示词；Edge TTS 因音色与延迟不达标已完整移除，恢复 DeepSeek 音色和整段一次性 TTS；58 项测试通过。保留呼吸相位修复、去手势与隐藏舞台协议。
+- **回退点**：`a1a2fdc`（回退 Edge TTS / 恢复 DeepSeek 音色与完整上下文，当前状态），`eca796f`（Edge TTS 尝试，已回退），`4c1dc35`（整段一次 TTS），`7c177dc`（呼吸修复 / 去手势 / 上下文裁剪 / 短句规则，后两项已回退）；第十一轮隐藏文本修复提交为 `8162f6a`，上一稳定提交为 `6278261`；第十轮根因修复为 `1e51cdc`，第九轮功能为 `fbb6920`，第八轮主功能为 `f9269fa`，表情修正为 `6edf6d7`、`a8bdc47`。
 
 ## 许可
 
