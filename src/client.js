@@ -64,31 +64,32 @@ window.__ModuleLoader__.load({
       return rows;
     }
     function loadProgressFrames() {
-      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=2'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
+      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=3'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
       return progressFramesPromise;
     }
-    /** Bake the 96 traced frames once into two 400x130 transparent atlases; 180fps playback becomes two small GPU blits per tick. */
+    /** Bake the 192 traced/interpolated frames once into 400x130 transparent atlases; 180fps playback becomes two small GPU blits per tick. */
     function prepareProgressAtlas() {
       if (progressAtlasPromise) return progressAtlasPromise;
       progressAtlasPromise = loadProgressFrames().then(data => new Promise(resolve => {
         if (!data || !Array.isArray(data.frames) || !data.frames.length || typeof document === 'undefined') { resolve(null); return; }
-        const cellW = 400, cellH = 130, cols = 4, rows = 12, perAtlas = 48, total = Math.min(96, data.frames.length), y0 = Number(data.y0) || 170, levels = Number(data.levels) || 15;
+        const cellW = 400, cellH = 130, cols = 4, rows = 12, perAtlas = 48, total = data.frames.length, y0 = Number(data.y0) || 170, levels = Number(data.levels) || 15;
+        const atlasCount = Math.max(1, Math.ceil(total / perAtlas));
         const targets = [];
-        for (let i = 0; i < 2; i++) { const canvas = document.createElement('canvas'); canvas.width = cols * cellW; canvas.height = rows * cellH; const ctx = canvas.getContext('2d'); if (!ctx) { resolve(null); return; } targets.push({ canvas, ctx }); }
+        for (let i = 0; i < atlasCount; i++) { const canvas = document.createElement('canvas'); canvas.width = cols * cellW; canvas.height = rows * cellH; const ctx = canvas.getContext('2d'); if (!ctx) { resolve(null); return; } targets.push({ canvas, ctx }); }
         const atlas = { cellW, cellH, cols, rows, perAtlas, total, y0, levels, atlases: targets.map(item => item.canvas) };
         let index = 0;
         const paint = (limit) => {
           const end = Math.min(total, index + limit);
           for (; index < end; index++) {
             const rowsData = decodeProgressFrame(data.frames[index], y0);
-            const which = index < perAtlas ? 0 : 1; const local = index % perAtlas; const col = local % cols; const row = Math.floor(local / cols); const ctx = targets[which].ctx;
+            const which = Math.floor(index / perAtlas); const local = index % perAtlas; const col = local % cols; const row = Math.floor(local / cols); const ctx = targets[which].ctx;
             ctx.save(); ctx.beginPath(); ctx.rect(col * cellW, row * cellH, cellW, cellH); ctx.clip(); ctx.translate(col * cellW, row * cellH); ctx.scale(0.5, 0.5); ctx.fillStyle = '#ffffff';
             for (const [rowY, runs] of rowsData) for (const run of runs) { ctx.globalAlpha = run[2] / levels; ctx.fillRect(run[0], rowY - y0, run[1], 1); }
             ctx.restore();
           }
-          if (index < total) setTimeout(() => paint(2), 0); else { progressAtlasReady = atlas; resolve(atlas); }
+          if (index < total) setTimeout(() => paint(4), 0); else { progressAtlasReady = atlas; resolve(atlas); }
         };
-        paint(2);
+        paint(4);
       })).catch(error => { progressAtlasPromise = null; try { console.warn('[whale-voice-call] progress atlas unavailable', error && error.message || error); } catch {} return null; });
       return progressAtlasPromise;
     }
@@ -99,7 +100,7 @@ window.__ModuleLoader__.load({
       const tts = 1 - Math.exp(-Math.pow(Math.max(0, (Number(ttsBytes) || 0)) / expected * 1.2, 1.6));
       return Math.max(0, Math.min(0.985, 0.42 * llm + 0.56 * tts));
     }
-    /** Advance displayed frames at most maxStep per tick so the 96-frame sequence is never skipped. */
+    /** Advance displayed frames at most maxStep per tick so the 192-frame sequence is never skipped. */
     function advanceProgressFrame(current, target, maxStep = 1) {
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
@@ -1094,7 +1095,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130); context.globalCompositeOperation = 'lighter';
           const draw = (index, alpha) => {
             if (alpha <= 0.001) return;
-            const which = index < atlas.perAtlas ? 0 : 1; const local = index % atlas.perAtlas; const col = local % atlas.cols; const row = Math.floor(local / atlas.cols);
+            const which = Math.floor(index / atlas.perAtlas); const local = index % atlas.perAtlas; const col = local % atlas.cols; const row = Math.floor(local / atlas.cols);
             context.globalAlpha = alpha;
             context.drawImage(atlas.atlases[which], col * atlas.cellW, row * atlas.cellH, atlas.cellW, atlas.cellH, 0, 0, atlas.cellW, atlas.cellH);
           };
@@ -1125,10 +1126,10 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
               const creepFrame = progressCreepRatio(waitElapsed) * maxIndex;
               targetFrame = Math.min(maxIndex, Math.max(liveFrame, creepFrame)); finishStarted = false;
               const gap = Math.max(0, targetFrame - displayFrame);
-              desiredSpeed = gap > 0.001 ? Math.min(90, gap * 14) : 0;
+              desiredSpeed = gap > 0.001 ? Math.min(180, gap * 14) : 0;
             } else {
               targetFrame = maxIndex;
-              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.min(180, Math.max(60, remaining / 0.45)) : 60; }
+              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.min(360, Math.max(120, remaining / 0.45)) : 120; }
               const gap = Math.max(0, targetFrame - displayFrame);
               desiredSpeed = gap > 0.001 ? Math.min(finishSpeed, Math.max(18, gap * 14)) : 0;
             }

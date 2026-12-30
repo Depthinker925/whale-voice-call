@@ -388,14 +388,16 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('.wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}') && source.includes('wvc-badge--action wvc-badge--quiet') && source.includes('wvc-badge--bad wvc-badge--action wvc-badge--quiet'), 'phone access badge uses the same text color and weight as static synthesis badge');
 });
 
-test('progress-frame vector data covers all 96 traced loading-bar frames', () => {
+test('progress-frame vector data covers all 192 traced and interpolated loading-bar frames', () => {
   const data = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets', 'progress-frames.json'), 'utf8'));
-  assert.equal(data.frames.length, 96);
+  assert.equal(data.frames.length, 192); assert.equal(data.sourceFrames, 96);
   assert.equal(data.y0, 170); assert.equal(data.levels, 15);
   const firstRows = new Map(data.frames[0].split('/').map(row => [row.split(':')[0], row]));
   assert.ok(firstRows.get('82').includes('50.280.f'), 'the full-width centre row of the white scanline is intact');
   assert.ok(!firstRows.get('7a').includes('50.280.f') && firstRows.has('7a'), 'the top row has rounded capsule ends instead of square corners');
-  assert.ok(data.frames[95].length > 0 && data.frames[95].length < data.frames[0].length, 'the last frame keeps only faint particle remnants');
+  assert.ok(data.frames[191].length > 0 && data.frames[191].length < data.frames[0].length, 'the last frame keeps only faint particle remnants');
+  assert.ok(data.frames[1] !== data.frames[0] && data.frames[1] !== data.frames[2], 'adjacent source frames get a distinct intermediate frame');
+  assert.equal(data.frames[0], data.frames[0].trim());
 });
 
 

@@ -681,7 +681,7 @@ test('progress frame data is served as static JSON for the code-drawn bar', asyn
     const res = { status: 0, headers: null, body: null, writeHead(status, headers) { this.status = status; this.headers = headers; }, end(data) { this.body = Buffer.isBuffer(data) ? data : Buffer.from(data || ''); } };
     await host.handle({ method: 'GET', url: '/whale-voice-call/api/progress-frames.json' }, res);
     assert.equal(res.status, 200); assert.match(res.headers['content-type'], /application\/json/);
-    const parsed = JSON.parse(res.body.toString('utf8')); assert.equal(parsed.frames.length, 96);
+    const parsed = JSON.parse(res.body.toString('utf8')); assert.equal(parsed.frames.length, 192);
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
