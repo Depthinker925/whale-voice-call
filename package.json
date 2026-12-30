@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "license": "Apache-2.0",
   "private": true,
-  "description": "鲸语来电：专为 DeepSeek Harness 打造的电话式实时语音聊天，集成角色设定、记忆功能及对话日记卡片。",
+  "description": "Whale Voice Call: phone-style realtime voice chat for DeepSeek Harness with persona, memory and daily cards",
   "type": "module",
   "main": "./index.js",
   "exports": {

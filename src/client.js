@@ -197,7 +197,7 @@ window.__ModuleLoader__.load({
         this.call = null; this.captions = []; this.phase = 'idle'; this.status = ''; this.error = ''; this.memoryNotice = null; this.muted = false;
         this.processing = false; this.ended = false; this.destroyed = false; this.lastMemorySeen = null;
         this.playCtx = null; this.playAnalyser = null; this.playbackGen = 0; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = 0; this.audioStartedAt = 0; this.activeSources = 0;
-        this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null;
+        this.mouthEnv = 0; this.mouthPeak = 0.08; this.lastMouthAt = 0; this.mouthSamples = null; this.mouthLevel = 0;
         this.captionSeq = 0; this.reveal = null; this.revealTimer = null; this.stage = null;
         this.silenceTimers = []; this.silenceEpoch = 0; this.nudgeBusy = false; this.lastUserSpeechAt = 0;
         this.micStream = null; this.micCtx = null; this.micAnalyser = null; this.micSource = null; this.autoActive = false; this.vadTimer = null; this.mediaRecorder = null; this.pcmTap = null; this.pcmSink = null; this.pcmChunks = []; this.pcmFrames = 0; this.pcmCaptureActive = false; this.pcmSourceRate = 0;
@@ -645,6 +645,7 @@ window.__ModuleLoader__.load({
             target = Math.pow(normalized, 0.65);
           } catch { target = 0; }
         } else { this.mouthPeak = 0.08; }
+        this.mouthLevel = target;
         const tau = target > this.mouthEnv ? 0.045 : 0.11; const alpha = 1 - Math.exp(-elapsed / tau);
         this.mouthEnv += (target - this.mouthEnv) * alpha;
         if (target === 0 && this.mouthEnv < 0.004) this.mouthEnv = 0;
@@ -1081,6 +1082,12 @@ window.__ModuleLoader__.load({
     /** Smooth, deterministic organic drift in [-1, 1], continuous through its knots. */
     function smoothNoise(t, seed) { const x = t + seed; const i = Math.floor(x); const f = x - i; const hash = n => { const v = Math.sin(n * 127.1 + seed * 311.7) * 43758.5453; return (v - Math.floor(v)) * 2 - 1; }; const u = f * f * f * (f * (f * 6 - 15) + 10); return hash(i) * (1 - u) + hash(i + 1) * u; }
     function smootherStep(p) { p = Math.max(0, Math.min(1, p)); return p * p * p * (p * (p * 6 - 15) + 10); }
+    /** Semi-implicit spring-damper used for body follow-through and speech accents. */
+    function springUpdate(position, velocity, target, stiffness, damping, dt) {
+      const steps = Math.max(1, Math.ceil(dt / 0.02)); const h = dt / steps; let p = position, v = velocity;
+      for (let i = 0; i < steps; i++) { v += ((target - p) * stiffness - v * damping) * h; p += v * h; }
+      return [p, v];
+    }
     const LIVE2D_GESTURE_POSES = {
       chest_hand: { Movement2: 1, Param56: 1, Param57: 0, Param62: 0.034, Param59: 0.476, Param60: 0.86, Param61: 0.002 },
       finger_up: { Movement1: 0, Movement3: 1, Param56: 1, Param57: 0, Param40: 1, Param36: 0, Param39: 0.322, Param41: 0.702, Param42: 0, Param43: 0 },
@@ -1146,7 +1153,7 @@ window.__ModuleLoader__.load({
         try { const count = this.cm.getParameterCount(); for (let i = 0; i < count; i++) { const id = this.cm.getParameterId(i); const name = id && typeof id.getString === 'function' ? id.getString().s : ''; if (name) this.present.add(name); } } catch {}
         const idManager = vendor.CubismFramework && typeof vendor.CubismFramework.getIdManager === 'function' ? vendor.CubismFramework.getIdManager() : null;
         const getHandle = name => { if (!idManager || !this.present.has(name)) return null; try { return idManager.getId(name); } catch { return null; } };
-        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
+        this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile', 'ShoulderY']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
         this.gestureHandles = {}; for (const name of Object.keys(LIVE2D_GESTURE_DEFAULTS)) { const handle = getHandle(name); if (handle) this.gestureHandles[name] = handle; }
         this.keyHandles = {}; for (let i = 1; i <= 13; i++) { const handle = getHandle('key' + i); if (handle) this.keyHandles['key' + i] = handle; }
         this.blinkStart = 0; this.nextBlinkAt = performance.now() + 2400 + Math.random() * 3000; this.blinkOpen = 1; this.writeState = null;
@@ -1154,6 +1161,11 @@ window.__ModuleLoader__.load({
         this.face = { smile: 0.14, eyeSmile: 0.10, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.06, energy: 0.5 };
         this.moodName = 'neutral'; this.idleMode = 'idle'; this.idleRelax = 0; this.lastActivityAt = performance.now();
         this.idlePreference = '';
+        // Smooth state blends, listening/thinking latches, speech tail and spring-damper motion state.
+        this.listeningWeight = 0; this.thinkingWeight = 0; this.listeningLatched = false; this.thinkingLatched = false; this.listeningTilt = 0; this.nextListenNodAt = 0; this.listenNodStart = 0; this.thinkingSide = 1;
+        this.speechTail = 0; this.tailStart = 0;
+        this.mouthFast = 0; this.mouthSlow = 0; this.nextAccentAt = 0; this.accentPos = 0; this.accentVel = 0;
+        this.followX = 0; this.followVX = 0; this.followY = 0; this.followVY = 0; this.followZ = 0; this.followVZ = 0;
         this.gestureName = 'none'; this.gestureIsHand = false; this.gestureStartAt = 0; this.gestureWeight = 0; this.gestureProgress = 0; this.gestureActive = false; this.gestureClosing = false; this.gestureCloseStart = 0; this.gestureCloseFrom = 0; this.gestureDone = true;
         this.onBeforeModelUpdate = () => this.writeParameters();
         this.im.on('beforeModelUpdate', this.onBeforeModelUpdate);
@@ -1176,22 +1188,46 @@ window.__ModuleLoader__.load({
         const phase = this.engine && this.engine.phase; const audioAt = Number(this.engine && this.engine.audioStartedAt) || 0;
         const speaking = phase === 'speaking' && audioAt > 0 && now >= audioAt; const wasSpeaking = this.lastSpeaking;
         if (speaking && !wasSpeaking) this.startReply(now);
+        if (speaking) this.speechTail = 0;
+        else if (!wasSpeaking && this.speechTail > 0) {
+          const tp = Math.max(0, Math.min(1, (now - this.tailStart) / 600));
+          this.speechTail = tp >= 1 ? 0 : 1 - smootherStep(tp);
+        }
         if (!speaking && wasSpeaking) {
+          this.speechTail = 1; this.tailStart = now;
           if (!this.gestureDone && (this.gestureActive || this.gestureWeight > 0)) { this.gestureActive = false; this.gestureClosing = true; this.gestureCloseStart = now; this.gestureCloseFrom = this.gestureWeight; }
           else { this.gestureActive = false; this.gestureWeight = 0; this.gestureDone = true; }
         }
         this.lastSpeaking = speaking;
+        const listening = !speaking && Boolean(this.engine && this.engine.autoActive && this.engine.speechHeard);
+        const waiting = !speaking && (phase === 'transcribing' || phase === 'thinking' || (phase === 'speaking' && !audioAt));
         if (speaking) {
           this.lastActivityAt = now;
           const preferred = ((this.idlePreference || (MOOD_RECIPES[this.moodName] || MOOD_RECIPES.neutral).idle) === 'relax') ? 0.45 : 0.15;
           this.idleRelax += (preferred - this.idleRelax) * (1 - Math.exp(-dt / 0.8));
         } else {
-          const userSpeaking = Boolean(this.engine && this.engine.autoActive && this.engine.speechHeard);
           const silentMs = now - (this.lastActivityAt || now);
-          this.idleMode = userSpeaking ? 'idle' : (this.idlePreference || chooseIdleMode(this.moodName, silentMs, false));
+          this.idleMode = listening ? 'idle' : (this.idlePreference || chooseIdleMode(this.moodName, silentMs, false));
           const goalRelax = this.idleMode === 'relax' ? 1 : 0;
-          this.idleRelax += (goalRelax - this.idleRelax) * (1 - Math.exp(-dt / (userSpeaking ? 0.35 : 1.5)));
+          this.idleRelax += (goalRelax - this.idleRelax) * (1 - Math.exp(-dt / (listening ? 0.35 : 1.5)));
         }
+        // State weights are exponentially blended (~0.35s), and the 0.6s speech tail finishes before a new state takes over.
+        const stateGate = this.speechTail > 0.01 ? 0 : 1;
+        const listeningGoal = listening && stateGate ? 1 : 0;
+        const thinkingGoal = waiting && stateGate ? 1 : 0;
+        if (listeningGoal && !this.listeningLatched) {
+          this.listeningLatched = true; this.listeningTilt = (Math.random() < 0.5 ? -1 : 1) * (2.4 + Math.random() * 1.6);
+          this.nextListenNodAt = now + 2000 + Math.random() * 1500;
+        } else if (!listeningGoal) { this.listeningLatched = false; this.listenNodStart = 0; }
+        if (thinkingGoal && !this.thinkingLatched) { this.thinkingLatched = true; this.thinkingSide = Math.random() < 0.5 ? -1 : 1; }
+        else if (!thinkingGoal) this.thinkingLatched = false;
+        this.listeningWeight += (listeningGoal - this.listeningWeight) * (1 - Math.exp(-dt / 0.35));
+        this.thinkingWeight += (thinkingGoal - this.thinkingWeight) * (1 - Math.exp(-dt / 0.35));
+        if (listeningGoal && this.listeningWeight > 0.35 && !this.listenNodStart && now >= this.nextListenNodAt) {
+          this.listenNodStart = now; this.nextListenNodAt = now + 2000 + Math.random() * 2000;
+        }
+        let listenNod = 0;
+        if (this.listenNodStart) { const np = (now - this.listenNodStart) / 400; if (np >= 1) this.listenNodStart = 0; else listenNod = Math.sin(Math.PI * Math.max(0, np)); }
         this.speakEnergy += ((speaking ? 1 : 0) - this.speakEnergy) * (1 - Math.exp(-dt / (speaking ? 0.32 : 0.55)));
         if (!this.gestureDone && this.gestureClosing) {
           const p = Math.max(0, Math.min(1, (now - this.gestureCloseStart) / 550)); this.gestureWeight = this.gestureCloseFrom * (1 - smootherStep(p));
@@ -1214,6 +1250,22 @@ window.__ModuleLoader__.load({
         } else this.blinkOpen = 1;
         let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
         this.mouthSmooth += (mouth - this.mouthSmooth) * (1 - Math.exp(-dt / 0.16));
+        // Real playback level -> fast/slow envelopes; a sudden syllable accent kicks the head and body springs.
+        const liveLevel = this.engine && Number.isFinite(Number(this.engine.mouthLevel)) ? Math.max(0, Math.min(1, Number(this.engine.mouthLevel))) : mouth;
+        this.mouthFast += (liveLevel - this.mouthFast) * (1 - Math.exp(-dt / 0.07));
+        this.mouthSlow += (liveLevel - this.mouthSlow) * (1 - Math.exp(-dt / (speaking ? 0.6 : 0.8)));
+        if (speaking && now >= this.nextAccentAt && mouth > 0.18) {
+          const emphasis = this.mouthFast - this.mouthSlow;
+          const threshold = Math.max(0.16, this.mouthSlow * 0.55);
+          if (emphasis > threshold) {
+            const strength = Math.max(0.25, Math.min(1, (emphasis - threshold * 0.7) / 0.4));
+            // A capped, non-accumulating impulse: strong syllables only, never a resonant repeating kick.
+            this.accentVel = Math.min(this.accentVel, -(5 + 4 * strength));
+            this.nextAccentAt = now + 420 + Math.random() * 260;
+          }
+        }
+        const acc = springUpdate(this.accentPos, this.accentVel, 0, 80, 12.5, dt);
+        this.accentPos = Math.max(-1.2, Math.min(1.2, acc[0])); this.accentVel = Math.max(-12, Math.min(12, acc[1]));
         const t = now / 1000; const energy = (1 + 0.45 * this.speakEnergy) * (0.86 + 0.28 * this.face.energy); const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
         // Mood drives facial micro-expression targets; all changes are low-pass filtered to avoid expression pops.
         const recipe = MOOD_RECIPES[this.moodName] || MOOD_RECIPES.neutral;
@@ -1231,20 +1283,30 @@ window.__ModuleLoader__.load({
         let eyeSpecial = null;
         if (specialTarget === 'smug' && this.face.smug > 0.01) eyeSpecial = ['smug', this.face.smug]; else if (specialTarget === 'squeeze' && this.face.squeeze > 0.01) eyeSpecial = ['squeeze', this.face.squeeze];
         // Non-periodic organic motion: C2 smooth noise only, so the idle never repeats like a fixed loop.
-        const relax = this.idleRelax; const attentive = !speaking && Boolean(this.engine && this.engine.autoActive && this.engine.speechHeard);
-        const amp = energy * (1 - 0.16 * relax);
+        const relax = this.idleRelax; const lw = this.listeningWeight; const tw = this.thinkingWeight;
+        const amp = energy * (1 - 0.16 * relax) * (1 - 0.35 * lw - 0.12 * tw);
         const driftBodyX = smoothNoise(t / 5.2, 1.3) * 2.4 + smoothNoise(t / 2.6, 4.7) * 0.9;
         const driftBodyZ = smoothNoise(t / 6.1, 2.1) * 1.2;
         const driftHeadX = smoothNoise(t / 4.3, 3.7) * 3.2 + smoothNoise(t / 2.1, 5.2) * 1.2;
         const driftHeadY = smoothNoise(t / 4.8, 6.4) * 1.8;
         const driftHeadZ = smoothNoise(t / 3.9, 7.8) * 2.8 + smoothNoise(t / 1.9, 8.3) * 0.8;
-        const breath = 0.5 + 0.5 * Math.sin(t * 2 * Math.PI / (4.2 + 1.1 * relax) + 0.18 * smoothNoise(t / 5.3, 11.2));
+        const breathPeriod = 3.8 + 0.6 * relax;
+        const breathPhase = t * 2 * Math.PI / breathPeriod + 0.18 * smoothNoise(t / 5.3, 11.2);
+        const breath = 0.5 + 0.5 * Math.sin(breathPhase);
+        const breathWave = Math.sin(breathPhase - 0.15 * 2 * Math.PI / breathPeriod);
         let sway = driftBodyX * amp;
         let swayZ = driftBodyZ * amp;
-        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.4 + smoothNoise(t / 6.5, 12.6) * 0.3 + relax * 0.55 - (attentive ? 0.35 : 0);
+        let bodyY = -0.45 * this.speakEnergy + mouthLift * 0.4 + smoothNoise(t / 6.5, 12.6) * 0.3 + relax * 0.55;
         let headX = driftHeadX * amp;
-        let headY = driftHeadY * amp * 0.8 + relax * 1.1 - (attentive ? 0.6 : 0) - mouthLift * 1.6;
+        let headY = driftHeadY * amp * 0.8 + relax * 1.1 - mouthLift * 1.6;
         let headZ = driftHeadZ * amp * 0.9 + relax * 1.7;
+        // Breathing peak lifts head and ShoulderY with a 0.15s lag; listening and thinking blend in with state weights.
+        headY += 1.5 * breathWave;
+        const shoulderY = 0.2 * breathWave;
+        if (lw > 0.001) { headZ += this.listeningTilt * lw; headY -= 0.6 * lw + 4.0 * listenNod * lw; bodyY -= 0.35 * lw; }
+        if (tw > 0.001) { headY += 1.6 * tw + 0.35 * smoothNoise(t / 2.6, 61.7) * tw; headZ += 0.9 * smoothNoise(t / 3.1, 62.4) * tw; bodyY += 0.15 * tw; }
+        headY += this.accentPos * 1.3; bodyY += this.accentPos * 0.25;
+        headX = Math.max(-9, Math.min(9, headX)); headY = Math.max(-10, Math.min(10, headY)); headZ = Math.max(-9, Math.min(9, headZ));
         if (w > 0) {
           if (this.gestureIsHand) {
             if (this.gestureName === 'chest_hand') { headZ -= 1.0 * w; headY += 0.5 * w; }
@@ -1255,11 +1317,21 @@ window.__ModuleLoader__.load({
           else if (this.gestureName === 'lean_in') { bodyY -= 2.1 * w; headY += 0.8 * w; }
           else if (this.gestureName === 'soft_shake') { headX += 2.6 * Math.sin(Math.PI * 4 * p) * w; }
         }
-        // Look at the camera: counter the yaw/pitch of both head and torso, then smooth the eyeball motion.
-        const targetEyeX = Math.max(-0.55, Math.min(0.55, -(headX / 30 + sway / 10)));
-        const targetEyeY = Math.max(-0.42, Math.min(0.42, -(headY / 30 + bodyY / 15)));
-        this.eyeSmoothX += (targetEyeX - this.eyeSmoothX) * (1 - Math.exp(-dt / 0.09)); this.eyeSmoothY += (targetEyeY - this.eyeSmoothY) * (1 - Math.exp(-dt / 0.09));
-        const browBase = Math.max(0.02, Math.min(0.42, this.face.brow + 0.08 * mouthLift));
+        // Head leads and the torso follows through an underdamped spring; eyes counter the final head/torso pose.
+        const followX = springUpdate(this.followX, this.followVX, headX * 0.20, 36, 10.8, dt);
+        const followY = springUpdate(this.followY, this.followVY, headY * 0.15, 36, 10.8, dt);
+        const followZ = springUpdate(this.followZ, this.followVZ, headZ * 0.18, 36, 10.8, dt);
+        this.followX = followX[0]; this.followVX = followX[1]; this.followY = followY[0]; this.followVY = followY[1]; this.followZ = followZ[0]; this.followVZ = followZ[1];
+        sway += followX[0]; bodyY += followY[0]; swayZ += followZ[0];
+        // Low-frequency saccades keep the gaze alive; listening suppresses them, thinking looks up-left/up-right.
+        const saccadeScale = 1 - 0.9 * lw;
+        const saccadeX = 0.08 * (0.75 * smoothNoise(t / 2.3, 51.7) + 0.25 * smoothNoise(t / 1.15, 52.3)) * saccadeScale;
+        const saccadeY = 0.065 * (0.75 * smoothNoise(t / 2.7, 53.1) + 0.25 * smoothNoise(t / 1.35, 54.2)) * saccadeScale;
+        let targetEyeX = -(headX / 30 + sway / 10) + saccadeX + this.thinkingSide * 0.24 * tw;
+        let targetEyeY = -(headY / 30 + bodyY / 15) + saccadeY + 0.16 * tw;
+        targetEyeX = Math.max(-0.6, Math.min(0.6, targetEyeX)); targetEyeY = Math.max(-0.45, Math.min(0.45, targetEyeY));
+        this.eyeSmoothX += (targetEyeX - this.eyeSmoothX) * (1 - Math.exp(-dt / 0.12)); this.eyeSmoothY += (targetEyeY - this.eyeSmoothY) * (1 - Math.exp(-dt / 0.12));
+        const browBase = Math.max(0.02, Math.min(0.42, this.face.brow + 0.08 * mouthLift + 0.05 * tw));
         const browL = browBase + 0.018 * smoothNoise(t / 2.4, 41.3); const browR = browBase + 0.018 * smoothNoise(t / 2.7, 42.1);
         const mouthForm = Math.max(-0.35, Math.min(0.62, this.face.smile + 0.06 * mouthLift));
         const eyeSmile = Math.max(0, Math.min(0.5, this.face.eyeSmile + 0.06 * mouthLift));
@@ -1267,7 +1339,7 @@ window.__ModuleLoader__.load({
         const pose = this.gestureIsHand && LIVE2D_GESTURE_POSES[this.gestureName] ? LIVE2D_GESTURE_POSES[this.gestureName] : null;
         const gestureValues = {}; const gestureWeight = pose ? w : 0;
         for (const [name, base] of Object.entries(LIVE2D_GESTURE_DEFAULTS)) { const target = pose && Object.prototype.hasOwnProperty.call(pose, name) ? pose[name] : base; gestureValues[name] = base + (target - base) * gestureWeight; }
-        this.writeState = { mouth, breath, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, eyeKeys, gestureValues, idleMode: this.idleMode, mood: this.moodName };
+        this.writeState = { mouth, breath, shoulderY, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, eyeKeys, gestureValues, idleMode: this.idleMode, mood: this.moodName, listeningWeight: lw, thinkingWeight: tw, speechTail: this.speechTail };
       }
       writeParameters() {
         const state = this.writeState; if (!state) return; const cm = this.cm;
@@ -1277,7 +1349,7 @@ window.__ModuleLoader__.load({
         for (const [id, handle] of Object.entries(this.keyHandles)) { try { cm.setParameterValueById(handle, (state.eyeKeys && state.eyeKeys[id]) || 0); } catch {} }
         try {
           const add = (name, value) => { const handle = this.paramHandles[name]; if (handle) cm.addParameterValueById(handle, value); };
-          add('ParamBodyAngleX', state.sway); add('ParamBodyAngleY', state.bodyY); add('ParamBodyAngleZ', state.swayZ * 0.6); add('ParamAngleX', state.headX); add('ParamAngleY', state.headY); add('ParamAngleZ', state.headZ);
+          add('ParamBodyAngleX', state.sway); add('ParamBodyAngleY', state.bodyY); add('ParamBodyAngleZ', state.swayZ * 0.6); add('ParamAngleX', state.headX); add('ParamAngleY', state.headY); add('ParamAngleZ', state.headZ); add('ShoulderY', state.shoulderY || 0);
         } catch {}
       }
       destroy() { try { this.im.off('beforeModelUpdate', this.onBeforeModelUpdate); } catch {} }
@@ -2221,6 +2293,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, smoothNoise, smootherStep, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

@@ -257,6 +257,13 @@ test('release timing config and motion helpers stay smooth', () => {
   assert.ok(Math.abs(noise(1.2, 3.4)) <= 1); assert.ok(Math.abs(noise(7.7, 0.2)) <= 1);
   assert.ok(Math.abs(noise(2.999, 1.3) - noise(3.001, 1.3)) < 0.01, 'noise is continuous through knots');
   assert.equal(ease(0), 0); assert.equal(ease(1), 1); assert.equal(ease(0.5), 0.5);
+  const spring = mod.__test.springUpdate; let pos = 0, vel = 0;
+  for (let i = 0; i < 150; i++) { const next = spring(pos, vel, 1, 44, 10.5, 1 / 60); pos = next[0]; vel = next[1]; }
+  assert.ok(Math.abs(pos - 1) < 0.02, 'spring-damper settles on its target');
+  const kick = spring(0, -18, 0, 100, 9.5, 1 / 60); let kp = kick[0], kv = kick[1], rebounded = false;
+  assert.ok(kp < 0, 'accent velocity kicks the head downward without a position jump');
+  for (let i = 0; i < 90; i++) { const next = spring(kp, kv, 0, 100, 9.5, 1 / 60); kp = next[0]; kv = next[1]; if (kp > 0.0001) rebounded = true; }
+  assert.ok(rebounded, 'underdamped spring rebounds after the accent'); assert.ok(Math.abs(kp) < 0.05);
 });
 
 
@@ -289,4 +296,44 @@ test('model-directed face, gesture and idle posture win over local keyword fallb
   assert.equal(invalid.moodName, 'neutral'); assert.equal(invalid.gestureName, 'lean_in'); assert.equal(invalid.idlePreference, '');
   const fallback = resolve({ source: 'infer', emotion: 'neutral', face: 'shy', gesture: 'grass', idle: 'relax' }, '为什么会这样呢？', '');
   assert.equal(fallback.moodName, 'neutral'); assert.equal(fallback.gestureName, 'tilt'); assert.equal(fallback.idlePreference, ''); assert.equal(fallback.source, 'infer');
+});
+
+
+test('Live2D driver blends listening and thinking states with breathing and spring state', () => {
+  const { mod } = makeHarness();
+  const names = ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile', 'ShoulderY'];
+  for (let i = 1; i <= 13; i++) names.push('key' + i);
+  const values = {};
+  const core = {
+    getParameterCount() { return names.length; },
+    getParameterId(i) { return { getString() { return { s: names[i] }; } }; },
+    setParameterValueById(id, value) { values[id] = value; },
+    addParameterValueById(id, value) { values[id] = (values[id] || 0) + value; }
+  };
+  const im = { coreModel: core, width: 852, height: 852, lipSync: true, on() {}, off() {} };
+  const vendor = { CubismFramework: { getIdManager: () => ({ getId: name => name }) } };
+  const engine = { phase: 'idle', autoActive: false, speechHeard: false, audioStartedAt: 0, mouthLevel: 0, readMouthOpen: () => 0 };
+  const driver = new mod.__test.Live2DDriver({ vendor, model: { internalModel: im }, engine });
+  try {
+    for (let i = 0; i < 30; i++) driver.update(16);
+    assert.equal(driver.listeningWeight, 0);
+    engine.autoActive = true; engine.speechHeard = true;
+    for (let i = 0; i < 50; i++) driver.update(16);
+    assert.ok(driver.listeningWeight > 0.75, 'listening weight blends in smoothly');
+    assert.ok(Math.abs(driver.listeningTilt) >= 2.4 && Math.abs(driver.listeningTilt) <= 4, 'listening tilt stays within ±4 degrees');
+    assert.ok(Number.isFinite(driver.writeState.headZ) && Number.isFinite(driver.writeState.headY));
+    engine.autoActive = false; engine.speechHeard = false; engine.phase = 'thinking';
+    for (let i = 0; i < 50; i++) driver.update(16);
+    assert.ok(driver.thinkingWeight > 0.75, 'thinking weight blends in smoothly');
+    assert.equal(Math.abs(driver.thinkingSide), 1);
+    assert.ok(driver.listeningWeight < 0.25, 'listening weight fades out when thinking begins');
+    driver.writeParameters();
+    assert.ok(Number.isFinite(values.ShoulderY), 'breathing drives ShoulderY');
+    assert.ok(Number.isFinite(values.ParamBreath));
+    assert.equal(driver.writeState.speechTail, 0);
+    engine.phase = 'speaking'; engine.audioStartedAt = 1; engine.autoActive = false; engine.speechHeard = false;
+    driver.update(16); assert.equal(driver.speechTail, 0);
+    engine.phase = 'listening'; engine.audioStartedAt = 0; engine.autoActive = true; engine.speechHeard = true;
+    driver.update(16); assert.ok(driver.speechTail > 0.9, 'speech end keeps a 0.6s tail before a new state takes over');
+  } finally { driver.destroy(); }
 });
