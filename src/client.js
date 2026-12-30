@@ -981,6 +981,11 @@ window.__ModuleLoader__.load({
       ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(248,251,255,.92);text-shadow:0 2px 18px rgba(0,0,0,.6)}",
       ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
       ".wvc-call-waiting{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(calc(100vw - 32px),420px);aspect-ratio:800/260;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:10}",
+      ".wvc-call-waiting-fade{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0}",
+      ".wvc-call-waiting--visible .wvc-call-waiting-fade{animation:wvc-wait-in .5s cubic-bezier(.2,.75,.2,1) both}",
+      ".wvc-call-waiting--leaving .wvc-call-waiting-fade{animation:wvc-wait-out .24s ease-in both}",
+      "@keyframes wvc-wait-in{0%{opacity:0;transform:translateY(14px) scale(.96)}100%{opacity:1;transform:translateY(0) scale(1)}}",
+      "@keyframes wvc-wait-out{0%{opacity:1;transform:translateY(0) scale(1)}100%{opacity:0;transform:translateY(-6px) scale(.985)}}",
       ".wvc-call-waiting-glow{position:absolute;left:-14%;right:-14%;top:-22%;bottom:-22%;background:radial-gradient(62% 90% at 50% 50%,rgba(112,154,255,.32) 0%,rgba(73,109,215,.16) 42%,rgba(20,35,75,0) 74%);opacity:.65;animation:wvc-wait-glow 2.4s ease-in-out infinite alternate;pointer-events:none}",
       ".wvc-call-progress-canvas{position:relative;z-index:1;display:block;width:100%;height:100%;background:transparent}",
       "@keyframes wvc-wait-glow{0%{opacity:.3}100%{opacity:.8}}",
@@ -1074,14 +1079,14 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           if (!atlas) return;
           const maxIndex = atlas.total - 1; const value = clamp(frameValue, 0, maxIndex);
           const low = Math.floor(value); const high = Math.min(maxIndex, low + 1); const frac = value - low;
-          context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130);
+          context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130); context.globalCompositeOperation = 'lighter';
           const draw = (index, alpha) => {
             if (alpha <= 0.001) return;
             const which = index < atlas.perAtlas ? 0 : 1; const local = index % atlas.perAtlas; const col = local % atlas.cols; const row = Math.floor(local / atlas.cols);
             context.globalAlpha = alpha;
             context.drawImage(atlas.atlases[which], col * atlas.cellW, row * atlas.cellH, atlas.cellW, atlas.cellH, 0, 0, atlas.cellW, atlas.cellH);
           };
-          draw(low, 1 - frac); if (high !== low) draw(high, frac); context.globalAlpha = 1;
+          draw(low, 1 - frac); if (high !== low) draw(high, frac); context.globalAlpha = 1; context.globalCompositeOperation = 'source-over';
         };
         const paintFallback = progress => {
           context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
@@ -1128,11 +1133,30 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
 
     function CallProgress({ active, callId }) {
       const [visible, setVisible] = useState(active === true);
-      useEffect(() => { if (active) setVisible(true); }, [active]);
+      const [leaving, setLeaving] = useState(false);
+      const [attempt, setAttempt] = useState(0);
+      const hideTimer = useRef(0); const prevActive = useRef(active === true);
+      useEffect(() => {
+        if (active) {
+          if (hideTimer.current) { clearTimeout(hideTimer.current); hideTimer.current = 0; }
+          setLeaving(false); setVisible(true);
+          if (!prevActive.current) setAttempt(value => value + 1);
+        }
+        prevActive.current = active === true;
+      }, [active]);
+      useEffect(() => () => { if (hideTimer.current) clearTimeout(hideTimer.current); }, []);
       if (!active && !visible) return null;
-      return h('div', { className: 'wvc-call-waiting', role: 'status', 'aria-label': '等待回应' },
-        h('div', { className: 'wvc-call-waiting-glow', 'aria-hidden': true }),
-        h(WaitingProgress, { active: active === true, callId, onFinished: () => setVisible(false) })
+      function handleFinished() {
+        setLeaving(true);
+        if (hideTimer.current) clearTimeout(hideTimer.current);
+        hideTimer.current = setTimeout(() => { hideTimer.current = 0; setVisible(false); setLeaving(false); }, 260);
+      }
+      const className = 'wvc-call-waiting' + (active ? ' wvc-call-waiting--visible' : (leaving ? ' wvc-call-waiting--leaving' : ' wvc-call-waiting--visible'));
+      return h('div', { className, role: 'status', 'aria-label': '等待回应' },
+        h('div', { className: 'wvc-call-waiting-fade' },
+          h('div', { className: 'wvc-call-waiting-glow', 'aria-hidden': true }),
+          h(WaitingProgress, { key: attempt, active: active === true, callId, onFinished: handleFinished })
+        )
       );
     }
 
