@@ -56,7 +56,7 @@ test('LAN HTTP fallback: no getUserMedia, recorder upload reaches STT, reply pla
   try {
     assert.equal(engine.lanFallback, true);
     const started = await engine.start({ sessionId: 's1' }); assert.equal(started, true);
-    let snap = engine.snapshot(); assert.equal(snap.lanFallback, true); assert.equal(snap.mode, 'recorder'); assert.equal(snap.phase, 'idle'); assert.match(snap.status, /录音并发送/); assert.equal(getGetUserMediaCount(), 0);
+    let snap = engine.snapshot(); assert.equal(snap.lanFallback, true); assert.equal(snap.mode, 'recorder'); assert.equal(snap.phase, 'idle'); assert.match(snap.status, /手机录音器/); assert.equal(getGetUserMediaCount(), 0);
     engine.togglePreferredMode(); assert.match(engine.snapshot().error, /局域网 HTTP/); assert.equal(engine.snapshot().preferredMode, 'auto');
     const blob = new Blob([new Uint8Array(1200)], { type: 'audio/webm' }); await engine.processRecorderBlob(blob);
     snap = engine.snapshot(); assert.equal(snap.phase, 'idle'); assert.equal(snap.captions.length, 2); assert.equal(snap.captions[0].text, '你好'); assert.equal(snap.captions[1].text, '你好呀');

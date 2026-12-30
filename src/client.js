@@ -396,12 +396,12 @@ window.__ModuleLoader__.load({
       }
       async afterCallConnected() {
         if (!this.call || this.ended) return;
-        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网 HTTP 页面不能直接开麦，请点“录音并发送”用手机录音器说一句。'; this.emit(); return; }
+        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网 HTTP 页面无法直接开麦：点“说话”会打开手机录音器/音频选择，录好后自动发送。'; this.emit(); return; }
         if (this.preferredMode === 'auto') await this.startAuto(); else { this.phase = 'idle'; this.status = '点一下说话'; this.emit(); }
       }
       chime() { const ctx = this.playCtx; if (!ctx) return; try { const now = ctx.currentTime + 0.03; const notes = [[660, 0, 0.11], [880, 0.14, 0.15]]; for (const note of notes) { const osc = ctx.createOscillator(), gain = ctx.createGain(); osc.type = 'sine'; osc.frequency.value = note[0]; gain.gain.setValueAtTime(0.0001, now + note[1]); gain.gain.exponentialRampToValueAtTime(0.035, now + note[1] + 0.02); gain.gain.exponentialRampToValueAtTime(0.0001, now + note[1] + note[2]); osc.connect(gain); gain.connect(ctx.destination); osc.start(now + note[1]); osc.stop(now + note[1] + note[2] + 0.03); } } catch {} }
       async ensureMic() {
-        if (this.lanFallback) { const message = '当前局域网 HTTP 页面不能直接开麦，请使用“录音并发送”。'; this.error = message; throw new Error(message); }
+        if (this.lanFallback) { const message = '当前局域网 HTTP 页面不能直接开麦，请点“说话”打开手机录音器。'; this.error = message; throw new Error(message); }
         if (this.micStream) return;
         try { this.micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }); }
         catch (error) { let message = '没有拿到麦克风权限，请在浏览器或系统设置里允许使用麦克风后重试。'; if (error && error.name === 'NotFoundError') message = '没有找到可用的麦克风。'; else if (error && error.name === 'NotReadableError') message = '麦克风正被其他程序占用，或者暂时无法读取。'; else if (error && error.name === 'SecurityError') message = '当前页面不允许使用麦克风。'; this.error = message; throw new Error(message); }
@@ -543,7 +543,7 @@ window.__ModuleLoader__.load({
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
-        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网模式下，点“录音并发送”继续说。'; this.emit(); return; }
+        if (this.lanFallback) { this.phase = 'idle'; this.status = '局域网模式：点“说话”打开手机录音器/音频选择。'; this.emit(); return; }
         if (this.preferredMode === 'auto' && !this.muted) { await this.startAuto(); }
         else { this.phase = 'idle'; this.status = this.muted ? '已静音' : '点一下说话'; this.emit(); }
       }
@@ -639,7 +639,7 @@ window.__ModuleLoader__.load({
         return { startAt, duration: buffer.duration };
       }
       togglePreferredMode() {
-        if (this.lanFallback) { this.error = '局域网 HTTP 下只能用系统录音器；公网 HTTPS 或电脑本机可直接实时开麦。'; this.emit(); return; }
+        if (this.lanFallback) { this.error = '局域网 HTTP 下浏览器禁止网页直接开麦，只能用手机录音器/音频文件；用 HTTPS 打开即可直接实时开麦。'; this.emit(); return; }
         const next = this.preferredMode === 'auto' ? 'tap' : 'auto'; this.preferredMode = next; this.stopMicWork(); this.error = ''; if (this.call && !this.ended && !this.processing) this.afterTurnReady(); this.emit();
         api('settings.save', { callMode: next }).catch(() => {});
       }
@@ -958,7 +958,7 @@ window.__ModuleLoader__.load({
       ".wvc-ended-bar{display:flex;flex-direction:column;align-items:center;gap:9px}",
       ".wvc-ended-title{font-size:13px;color:rgba(231,239,255,.8)}",
       ".wvc-inline-btn{border:0;background:transparent;padding:0;color:inherit;text-decoration:underline;text-underline-offset:3px;cursor:pointer;font:inherit}",
-      "@media(max-width:620px){.wvc-portal{padding:0;backdrop-filter:none;-webkit-backdrop-filter:none;background:#04060b}.wvc-phone{width:100vw;height:100dvh;max-height:none;min-height:0;border-radius:0;box-shadow:none}.wvc-hero{padding-top:20px}.wvc-avatar{width:78px;height:78px}.wvc-name{font-size:22px}.wvc-timer{font-size:38px}.wvc-captions{margin-left:18px;margin-right:18px}.wvc-controls{padding-left:18px;padding-right:18px}.wvc-bind-banner,.wvc-error,.wvc-keyboard{margin-left:18px;margin-right:18px}.wvc-tool-row{gap:8px}.wvc-tool{min-width:64px}}",
+      "@media(max-width:620px){.wvc-portal{padding:0;backdrop-filter:none;-webkit-backdrop-filter:none;background:#04060b;align-items:stretch;justify-content:center;overflow:hidden}.wvc-phone{width:100%;max-width:100%;height:100%;max-height:none;min-height:0;margin:0 auto;border-radius:0;box-shadow:none}.wvc-hero{padding-top:20px}.wvc-avatar{width:78px;height:78px}.wvc-name{font-size:22px}.wvc-timer{font-size:38px}.wvc-captions{margin-left:18px;margin-right:18px}.wvc-controls{padding-left:18px;padding-right:18px}.wvc-bind-banner,.wvc-error,.wvc-keyboard{margin-left:18px;margin-right:18px}.wvc-tool-row{gap:8px}.wvc-tool{min-width:64px}}",
       "@media(max-height:650px){.wvc-phone{height:100dvh;min-height:0}.wvc-hero{padding-top:12px}.wvc-avatar{width:62px;height:62px}.wvc-avatar svg{width:37px;height:37px}.wvc-name{margin-top:8px;font-size:19px}.wvc-timer{margin-top:5px;font-size:31px}.wvc-captions{margin-top:7px}.wvc-controls{gap:7px;padding-top:2px}.wvc-action{min-height:82px}}",
       ".wvc-switch::before{content:\"\";position:absolute;inset:-9px -2px}",
       ".wvc-btn--small{min-height:36px}",
@@ -980,7 +980,7 @@ window.__ModuleLoader__.load({
       ".wvc-call-top{position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
       ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(248,251,255,.92);text-shadow:0 2px 18px rgba(0,0,0,.6)}",
       ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
-      ".wvc-call-waiting{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(calc(100vw - 32px),420px);aspect-ratio:800/260;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:10}",
+      ".wvc-call-waiting{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(100%,420px);aspect-ratio:800/260;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:10}",
       ".wvc-call-waiting-fade{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;opacity:0}",
       ".wvc-call-waiting--visible .wvc-call-waiting-fade{animation:wvc-wait-in .5s cubic-bezier(.2,.75,.2,1) both}",
       ".wvc-call-waiting--leaving .wvc-call-waiting-fade{animation:wvc-wait-out .24s ease-in both}",
@@ -1067,7 +1067,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         canvas.width = 400; canvas.height = 130;
         const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
         let atlas = progressAtlasReady; let stopped = false; let reading = false; let pollTimer = 0; let fallbackFinishTimer = 0; let raf = 0; let last = 0;
-        let displayFrame = 0; let finishStarted = false; let finishSpeed = 90; let done = false;
+        let displayFrame = 0; let velocity = 0; let finishStarted = false; let finishSpeed = 90; let done = false;
         let counts = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0 };
         prepareProgressAtlas().then(result => { if (!stopped && result) atlas = result; });
         const readProgress = () => {
@@ -1104,16 +1104,25 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           const activeNow = activeRef.current === true;
           if (atlas) {
             clearTimeout(fallbackFinishTimer); fallbackFinishTimer = 0;
-            const maxIndex = atlas.total - 1; let targetFrame;
+            const maxIndex = atlas.total - 1; let targetFrame; let desiredSpeed;
             if (activeNow) {
               const live = Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes));
               targetFrame = clamp((live - 0.04) / 0.92, 0, 1) * maxIndex; finishStarted = false;
+              const gap = Math.max(0, targetFrame - displayFrame);
+              desiredSpeed = gap > 0.001 ? Math.min(90, gap * 14) : 0;
             } else {
               targetFrame = maxIndex;
-              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.max(90, remaining / 0.4) : 90; }
+              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.min(180, Math.max(60, remaining / 0.45)) : 60; }
+              const gap = Math.max(0, targetFrame - displayFrame);
+              desiredSpeed = gap > 0.001 ? Math.min(finishSpeed, Math.max(18, gap * 14)) : 0;
             }
-            const maxStep = Math.min(1, (activeNow ? 90 : finishSpeed) * dt);
+            const tau = activeNow ? 0.10 : 0.12;
+            velocity += (desiredSpeed - velocity) * (1 - Math.exp(-dt / tau));
+            if (velocity < 0.02 && desiredSpeed === 0) velocity = 0;
+            const gapNow = Math.max(0, targetFrame - displayFrame);
+            const maxStep = Math.min(1, Math.max(0, velocity * dt), gapNow);
             displayFrame = advanceProgressFrame(displayFrame, targetFrame, maxStep);
+            if (targetFrame - displayFrame <= 0.0001) { displayFrame = targetFrame; velocity = 0; }
             paintAtlas(displayFrame);
             if (!activeNow && displayFrame >= maxIndex - 0.0001) { finish(); return; }
           } else {
@@ -1671,7 +1680,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         if (snapshot.preferredMode === 'auto' && phase === 'idle' && !snapshot.muted) { pinnedRef.current = true; engine.startAuto(); }
       }
       function handleToggleMode() {
-        if (snapshot.lanFallback) { setDialogError('局域网 HTTP 下只能用系统录音器；公网 HTTPS 或电脑本机可直接实时开麦。'); return; }
+        if (snapshot.lanFallback) { setDialogError('局域网 HTTP 下浏览器禁止网页直接开麦，只能用手机录音器/音频文件；用 HTTPS 打开即可直接实时开麦。'); return; }
         if (['thinking', 'transcribing', 'ending', 'connecting'].includes(snapshot.phase)) return;
         const engine = engineRef.current; if (engine && !leavingRef.current) engine.togglePreferredMode();
       }
@@ -1795,7 +1804,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
               renderCaptions(),
               inlineError && connected ? h('div', { className: 'wvc-error wvc-error--inline', role: 'alert' }, inlineError) : null,
               renderControls(),
-              h('input', { type: 'file', accept: 'audio/*', capture: 'microphone', ref: fileInputRef, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
+              h('input', { type: 'file', accept: 'audio/*', ref: fileInputRef, className: 'wvc-file-input', style: { display: 'none' }, onChange: handleFileChange, tabIndex: -1, 'aria-hidden': true })
             )
           );
         }

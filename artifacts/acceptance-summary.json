@@ -603,5 +603,27 @@
     "git": {
       "previous": "7432bd9"
     }
+  },
+  "round22": {
+    "recordedAt": "2026-12-30T05:21:51.732Z",
+    "tests": {
+      "passed": 65,
+      "total": 65
+    },
+    "checks": [
+      "收尾切换：引入帧速度状态与 0.10s/0.12s 速度平滑，收尾目标速度为 clamp(remaining/0.45,60,180) 帧/秒；每 tick 最多 1 源帧、不回退。180Hz 公式模拟中速度从 43.7 平滑升到 138.1 帧/秒，在 1.55s 到达第 95 帧",
+      "手机端居中：固定定位 portal 使用 align-items:stretch/justify-content:center/overflow:hidden；手机容器改为 width:100%;max-width:100%;height:100% 并 margin:0 auto；进度条宽度改为 min(100%,420px)，不再用 100vw 相对视口计算",
+      "手机端录音入口：隐藏 input 移除 capture=\"microphone\"，只保留 accept=\"audio/*\"，避免浏览器直接把 capture 解析为摄像/录像；更新局域网 HTTP 提示文案",
+      "限制说明：手机通过局域网 HTTP 打开时浏览器禁用 getUserMedia，只能调用系统录音器/音频选择；HTTPS（或 localhost）才能网页直接开麦，DSH webServer 可配置 TLS 材料",
+      "新增移动端居中与无 capture 的回归断言，65 项自动测试全部通过"
+    ],
+    "limitations": [
+      "手机端在局域网 HTTP 下仍无法网页直接使用麦克风，这是浏览器安全策略；使用 HTTPS 访问后可走实时开麦路径",
+      "不同手机 ROM 对 accept=audio/* 的文件选择器展示不同，可能显示系统录音器或文件选择器",
+      "手机端最终布局与录音路径仍需用户在真实手机浏览器确认"
+    ],
+    "git": {
+      "previous": "be1ed4f"
+    }
   }
 }

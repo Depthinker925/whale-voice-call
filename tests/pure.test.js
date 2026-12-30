@@ -372,6 +372,15 @@ test('deployed hangup sound assets exist and are PCM WAV files', () => {
   }
 });
 
+test('mobile call layout is container-centered and uses an audio-only picker', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src', 'client.js'), 'utf8');
+  assert.ok(!source.includes('width:100vw;height:100dvh'), 'mobile phone must not size with 100vw against a narrower fixed container');
+  assert.ok(source.includes('width:100%;max-width:100%;height:100%'), 'mobile phone fills its centered container by percentage');
+  assert.ok(source.includes('width:min(100%,420px);aspect-ratio:800/260;'), 'progress overlay width follows its centered parent, not 100vw');
+  assert.ok(source.includes("type: 'file', accept: 'audio/*', ref: fileInputRef"), 'LAN fallback opens an audio-only picker');
+  assert.ok(!source.includes("capture: 'microphone'"), 'no capture hint that mobile browsers interpret as a camcorder');
+});
+
 test('progress-frame vector data covers all 96 traced loading-bar frames', () => {
   const data = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'assets', 'progress-frames.json'), 'utf8'));
   assert.equal(data.frames.length, 96);
