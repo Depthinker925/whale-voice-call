@@ -379,5 +379,28 @@
       "previous": "e957aa4",
       "feature": "fbb6920"
     }
+  },
+  "round12": {
+    "recordedAt": "2026-12-30T02:31:15.133Z",
+    "tests": {
+      "passed": 57,
+      "total": 57
+    },
+    "checks": [
+      "用户明确抖动只在回话时发生；用真实 Live2DDriver + 大肥鱼模型 + physics3.json，在 Edge/Cubism 真实运行时以固定 60fps 和约 4.6Hz 强音节包络逐帧记录全部 509 个参数，复现说话阶段头部高频运动",
+      "根因：回话时 headY 含 -mouthLift*1.6、bodyY 含 +mouthLift*0.4，mouthLift 跟随每个音节音量包络；静止时 speakEnergy=0 故不抖。第九轮只调重音弹簧未切断该链路，因此无效",
+      "修复：口型 EMA 现在只驱动面部表情，不再进入头身姿态；删除 mouthFast/mouthSlow/accentPos/accentVel 等音频重音与弹簧耦合；springUpdate 仅保留给慢速头身跟随；保留 speakEnergy 平滑、呼吸、倾听/思考、手势与 0.6s 语毕缓冲",
+      "同一强音节包络验证：说话段 ParamAngleY 最大帧间二阶变化 0.119→0.001，最大单帧变化 0.206°→0.056°（60fps）；ParamMouthOpenY 仍正常开合（二阶变化 0.17）",
+      "新增回归测试 lip-sync volume drives the face but never shakes the head or body posture；57 项自动测试全部通过；插件已重载并刷新页面"
+    ],
+    "limitations": [
+      "最终主观观感仍需用户真实通话确认；参数级与真实引擎复现已验证音节级头部抖动来源已切断",
+      "音频重音触发姿态功能已移除（重音仅不再进入头身；口型 EMA 保留用于面部）",
+      "其余自然动画（呼吸、倾听、思考、手势、语毕缓冲）仍属程序化表演，非模型 action 文件"
+    ],
+    "git": {
+      "previous": "35db8af",
+      "feature": "1e51cdc"
+    }
   }
 }
