@@ -585,7 +585,7 @@ window.__ModuleLoader__.load({
           const entry = this.captions.find(item => item.id === rev.entryId); if (!entry) return;
           const chars = this.revealVisibleChars(this.playCtx.currentTime);
           if (chars > (entry.visibleChars || 0)) { entry.visibleChars = chars; this.emit(); }
-        }, 55);
+        }, 16);
         if (this.revealTimer && typeof this.revealTimer.unref === 'function') this.revealTimer.unref();
       }
       finishReveal() { this.stopReveal(true); this.emit(); }
@@ -1016,13 +1016,13 @@ window.__ModuleLoader__.load({
       ".wvc-call-captions-wrap{position:relative;z-index:4;flex:0 0 auto}",
       ".wvc-call-captions{position:relative;z-index:4;flex:0 0 auto;height:clamp(88px,21vh,156px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:8px 2px 4px;padding:6px 2px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%)}",
       ".wvc-call-captions::-webkit-scrollbar{display:none}",
-      ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto}",
-      ".wvc-call-bubble--user{align-self:flex-end;background:linear-gradient(135deg,rgba(75,134,255,.97),rgba(39,93,214,.97));color:#fff;border-bottom-right-radius:5px}",
+      ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto;transform-origin:0 100%}",
+      ".wvc-call-bubble--user{align-self:flex-end;background:linear-gradient(135deg,rgba(75,134,255,.97),rgba(39,93,214,.97));color:#fff;border-bottom-right-radius:5px;transform-origin:100% 100%}",
       ".wvc-call-bubble--assistant{align-self:flex-start;background:rgba(10,17,31,.76);border:1px solid rgba(255,255,255,.12);color:rgba(248,251,255,.97);border-bottom-left-radius:5px;text-shadow:0 1px 8px rgba(0,0,0,.35)}",
-      ".wvc-call-bubble--enter{animation:wvc-call-in .3s ease both}",
-      ".wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-send .46s cubic-bezier(.2,.75,.2,1) both}",
-      "@keyframes wvc-call-in{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}",
-      "@keyframes wvc-call-send{0%{opacity:0;transform:translateY(26px) scale(.94)}65%{opacity:1;transform:translateY(-2px) scale(1.01)}100%{opacity:1;transform:none}}",
+      ".wvc-call-bubble--enter{animation:wvc-call-pop-assistant .52s cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}",
+      ".wvc-call-bubble--user.wvc-call-bubble--enter{animation:wvc-call-pop-user .5s cubic-bezier(.16,1,.3,1) both}",
+      "@keyframes wvc-call-pop-user{0%{opacity:0;transform:translate3d(0,18px,0) scale(.86)}58%{opacity:1;transform:translate3d(0,-1.5px,0) scale(1.012)}80%{transform:translate3d(0,.5px,0) scale(.997)}100%{opacity:1;transform:none}}",
+      "@keyframes wvc-call-pop-assistant{0%{opacity:0;transform:translate3d(-6px,12px,0) scale(.9)}58%{opacity:1;transform:translate3d(0,-1px,0) scale(1.01)}80%{transform:translate3d(0,.5px,0) scale(.998)}100%{opacity:1;transform:none}}",
       ".wvc-call-controls{position:relative;z-index:6;flex:0 0 auto;padding-top:2px}",
       ".wvc-controls-row{display:grid;grid-template-columns:1fr auto 1fr;align-items:start;justify-items:center;gap:8px}",
       ".wvc-control-slot{display:flex;flex-direction:column;align-items:center;gap:7px;min-width:0}",
@@ -1049,7 +1049,7 @@ window.__ModuleLoader__.load({
       ".wvc-portal--leaving{background:rgba(1,4,10,0);transition:background .5s ease}",
       "@media(max-width:620px){.wvc-call-surface{padding-left:16px;padding-right:16px}.wvc-call-captions{height:clamp(86px,20vh,146px)}.wvc-call-controls .wvc-primary{width:84px;height:84px}}",
       "@media(max-height:650px){.wvc-call-top .wvc-timer{font-size:22px}.wvc-call-captions{height:84px;margin-top:4px;margin-bottom:2px}.wvc-control-slot .wvc-hang-btn,.wvc-control-slot .wvc-mode-btn{margin-top:8px}.wvc-call-controls .wvc-primary{width:74px;height:74px}}",
-      "@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter{animation:none}.wvc-connecting-ring::after{animation:none}.wvc-call-surface{transition:none}}"
+      "@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter,.wvc-call-bubble--user.wvc-call-bubble--enter{animation:none}.wvc-connecting-ring::after{animation:none}.wvc-call-surface{transition:none}}"
     ].join('\n');
 
     function iconBase(size, children, stroke) {

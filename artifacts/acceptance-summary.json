@@ -706,5 +706,25 @@
     "git": {
       "previous": "b9ccc95"
     }
+  },
+  "round27": {
+    "recordedAt": "2026-12-30T06:07:22.639Z",
+    "tests": {
+      "passed": 67,
+      "total": 67
+    },
+    "checks": [
+      "上下文裁剪由最近 20 条改为最近 50 条非系统消息；规则消息不在窗口时占 1 席并保留最近 49 条；system 消息与原始系统提示词不变。宿主测试使用 70 条消息验证规则 + m22–m70 共 50 条保留",
+      "用户气泡动画 wvc-call-pop-user（0.5s，右下原点）与 AI 气泡动画 wvc-call-pop-assistant（0.52s，左下原点）均为仅 transform/opacity 的关键帧微回弹弹出；AI 首次出现即带 wvc-call-bubble--enter",
+      "AI 逐字显现间隔由 55ms 改为 16ms，仅在可见字符增加时 emit；prefers-reduced-motion 仍禁用气泡动画",
+      "自动测试 67 项全部通过"
+    ],
+    "limitations": [
+      "弹出动画与逐字显现的最终主观顺滑度需真实通话观感复核",
+      "上下文裁剪为 50 条后单次请求 token 数会比 20 条时增加，首 token 延迟可能略升；system 与会话日志保持完整"
+    ],
+    "git": {
+      "previous": "ec92eac"
+    }
   }
 }

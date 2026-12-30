@@ -407,7 +407,7 @@ export class VoiceCallHost {
     } catch {}
     return '';
   }
-  /** Trim the provider request to the latest 20 non-system messages while leaving the original system prompt and session log untouched. */
+  /** Trim the provider request to the latest 50 non-system messages while leaving the original system prompt and session log untouched. */
   handleCallLlmStream(options, next) {
     const call = this.activeCall;
     if (!call || !options || options.sessionId !== call.sessionId || !Array.isArray(options.messages)) return next();
@@ -421,8 +421,8 @@ export class VoiceCallHost {
     if (ruleIndex < 0) return next();
     const nonSystem = [];
     for (let i = 0; i < messages.length; i++) if (messages[i] && messages[i].role !== 'system') nonSystem.push(i);
-    let keep = nonSystem.slice(-20);
-    if (!keep.includes(ruleIndex)) keep = [ruleIndex, ...nonSystem.slice(-19)];
+    let keep = nonSystem.slice(-50);
+    if (!keep.includes(ruleIndex)) keep = [ruleIndex, ...nonSystem.slice(-49)];
     const selected = new Set(keep);
     const slimMessages = [];
     for (let i = 0; i < messages.length; i++) {
