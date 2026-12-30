@@ -333,5 +333,28 @@
       "feature": "f9269fa",
       "followup": "6edf6d7"
     }
+  },
+  "round10": {
+    "recordedAt": "2026-12-30T01:41:15.976Z",
+    "tests": {
+      "passed": 55,
+      "total": 55
+    },
+    "checks": [
+      "后台以与大肥鱼实际驱动相同的配方和参数映射渲染全部 10 种候选脸部表情，各 900×900：artifacts/face-review/01–10、总览图与 index.html 画廊；29 个所需参数句柄全部存在",
+      "用户逐项查看截图后确认仅保留 neutral 与 shy；warm / happy / excited / tender / sad / pout / curious / surprised（以及此前 playful）全部从 STAGE_FACES 和 MOOD_RECIPES 移除；本地 selectLive2DMood 只输出 neutral / shy，提示词示例与枚举同步精简",
+      "插件 package.json description 更新为指定中文介绍：鲸语来电：专为 DeepSeek Harness 打造的电话式实时语音聊天，集成角色设定、记忆功能及对话日记卡片。",
+      "检查 C:\\\\Users\\\\Depth\\\\Downloads\\\\live2d-master.zip（GitHub imuncle/live2d）：47 个 Cubism 3 模型、579 个 motion3.json、0 个 exp3.json；0 个动作与大肥鱼参数完全匹配（最佳 50%，典型 26%–33%），且 README 声明模型版权归原公司/个人、仅限学习与非营利使用；因此不导入第三方动作",
+      "55 项自动测试全部通过；补充断言确认旧脸部值会被解析器忽略并回落本地"
+    ],
+    "limitations": [
+      "脸部表情仅保留 neutral / shy；其它情绪仍能通过 emotion、手势、idle/relax 与程序化动作表达",
+      "GitHub 动作包中的动作绑定其它模型骨骼，无法直接或无损重定向；需要模型专用 motion3 或有明确授权的同参数资源"
+    ],
+    "git": {
+      "previous": "8b4d817",
+      "feature": "a8bdc47",
+      "description": "7396427"
+    }
   }
 }

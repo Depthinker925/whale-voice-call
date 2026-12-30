@@ -1,6 +1,6 @@
 # Whale Voice Call · 鲸语来电
 
-把 DeepSeek Harness 里选定的一个会话，变成可以拨通的电话：电脑上的 **SenseVoice** 听懂你的话，DeepSeek 云端合成让回答出声；通话双方的话会同步写回这个会话。插件还提供 **鲸语来电** 预设、从系统提示层根除“任务助手化”的陪伴式角色（complete 提示段 + 反任务助手规则 + 提炼自 Humanizer-zh / Humanizer 5.0.2 的去 AI 味自然口吻约束 + 「像人类一样说口语化的短句」开关）、输出语言锁定、可恢复的人设、自动更新的记忆、挂断后 AI 自主判断的一条文字延续、会根据心情与话题变化微表情、自主切换 idle/relax，并可由主模型自主选择表情/手势/空闲姿态的大肥鱼 **Live2D** 角色（模型经作者许可随仓库附带）、主题化磨砂通话背景、拦截 dsh-notify-me 的会话通知开关，以及每天 22:00（电脑本地时间）为有真实对话的日期生成的六种风格艺术卡片。
+把 DeepSeek Harness 里选定的一个会话，变成可以拨通的电话：电脑上的 **SenseVoice** 听懂你的话，DeepSeek 云端合成让回答出声；通话双方的话会同步写回这个会话。插件还提供 **鲸语来电** 预设、从系统提示层根除“任务助手化”的陪伴式角色（complete 提示段 + 反任务助手规则 + 提炼自 Humanizer-zh / Humanizer 5.0.2 的去 AI 味自然口吻约束 + 「像人类一样说口语化的短句」开关）、输出语言锁定、可恢复的人设、自动更新的记忆、挂断后 AI 自主判断的一条文字延续、会根据心情与话题在 neutral / shy 两种脸部表情间变化、自主切换 idle/relax，并可由主模型自主选择可选表情/手势/空闲姿态的大肥鱼 **Live2D** 角色（模型经作者许可随仓库附带）、主题化磨砂通话背景、拦截 dsh-notify-me 的会话通知开关，以及每天 22:00（电脑本地时间）为有真实对话的日期生成的六种风格艺术卡片。
 
 > 适用版本：DeepSeek Harness `0.4.0-rc.1`（Windows x64 真实环境已验证；窗口标题/入口显示为「鲸语来电」）。完成本说明的步骤需要电脑已经登录 DeepSeek，或已经配置可用的 DeepSeek API Key。
 
@@ -73,25 +73,28 @@
 - 待机分为 **idle**（专注、有回应）与 **relax**（放松、安静）两种姿态：本地兜底会根据用户是否正在说话、当前心情与沉默时长平滑切换；模型也可以在舞台控制里直接选择 `idle` 或 `relax`。
 - 手势仍是一次一位：每次回话最多一个手势，音频实际开始后 420–600ms 起手，五阶缓动；不会循环，也不会自动轮播。
 
-### 2. 10 种心情与实时微表情
+### 2. 脸部表情逐项审查与精简
 
-- 心情底层有 10 套配方：`neutral / warm / happy / excited / shy / tender / sad / pout / curious / surprised`。每套驱动微笑、眼笑、脸红、小虎牙、泪光、汗滴、坏笑眼、眨眼挤眼、眉形与整体能量。
-- 按用户后续要求，**`playful` 表情已从模型可选 `face` 枚举和本地配方中移除**：调皮情绪仍保留在 `emotion` 与手势判断里，但脸部改用 `happy` 配方，模型与本地兜底都不会再生成或应用 `face:"playful"`。
-- 驱动在配方上叠加连续的低幅噪声微变化，并用低通滤波平滑过渡；说话时微笑/眼笑会随口型能量轻微联动，放松或疲惫时眨眼间隔变长。特殊眼型同一时刻只启用一种，避免叠图冲突。
+- 最初实现了 10 套心情配方（每套驱动微笑、眼笑、脸红、小虎牙、泪光、汗滴、坏笑眼、眨眼挤眼、眉形与整体能量），并用与大肥鱼驱动完全相同的配方与参数映射，在后台逐张渲染出每套表情的 900×900 截图（所需参数句柄全部存在）。
+- 截图交用户亲自逐项查看后，用户确认只保留 **neutral（平静）** 与 **shy（害羞）**：`warm / happy / excited / tender / sad / pout / curious / surprised` 以及此前移除的 `playful`，全部从模型可选 `face` 枚举和本地配方中删除。本地兜底 `selectLive2DMood` 现在只在 neutral 与 shy 之间判断；其它情绪仍可通过 `emotion`、手势、idle/relax 与程序化动作表达。
+- 当前只保留两套配方：`neutral`（平静、idle 待机）与 `shy`（脸红、眼笑、小虎牙、relax 待机）。驱动仍在配方上叠加连续低幅噪声微变化并低通平滑；说话时微笑/眼笑与口型联动，放松时眨眼间隔变长。审查用截图保留为历史记录：
+  - [10 种候选表情总览](artifacts/face-review/face-review-contact-sheet.png)
+  - [可点击放大的画廊](artifacts/face-review/index.html)
 
 ### 3. 把表情与动作交给主模型自主选择
 
-- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（10 种 + auto）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏控制注释 `<!--wvc-stage {...} -->`；不要求每轮必用，也没有关键词到表情的硬绑定。
+- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（`auto` 或 `neutral` / `shy`）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏控制注释 `<!--wvc-stage {...} -->`；不要求每轮必用，也没有关键词到表情的硬绑定。
 - 提示词修复了此前“禁止一切 HTML 注释”与舞台控制规则相互冲突的两句话；并注明注释会在朗读前剥离，不会出现在字幕与通话转写中。
 - 宿主在 `finalizeSpokenReply` 用 `parseStageMarker` 剥离并校验；有效值标记 `source: 'model'`，未提供或字段无效时 `source: 'infer'` 回落本地心情/手势选择。客户端 `resolveReplyDirection` 让模型给出的 `face / gesture / idle` 优先；`auto`、`none` 与无效值分别按约定回落，不会把角色锁死。
-- 真实通话日志确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`（该次日志发生在按用户反馈移除 `face:"playful"` 之前）；通话转写只保留口语正文，`wvc-stage` 注释被正确剥离。
-- 真实界面截图：[开场：warm / tilt / relax](artifacts/ui-call-motion-opener-round8.webp)、[回应（旧版 playful 表情，随后已移除）：nod / relax](artifacts/ui-call-motion-reply-round8.webp)。
+- 真实通话日志（表情精简前）确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`；通话转写只保留口语正文，`wvc-stage` 注释被正确剥离。现在可选 `face` 仅剩 `auto / neutral / shy`，旧值会被解析器忽略并回落本地。
+- 真实界面截图（精简前）：[开场：warm / tilt / relax](artifacts/ui-call-motion-opener-round8.webp)、[回应（旧版 playful）：nod / relax](artifacts/ui-call-motion-reply-round8.webp)。
 
-### 4. 关于下载的 Blender / ActorCore 动作
+### 4. 关于下载的 Blender / ActorCore 与 GitHub Live2D 动作包
 
 - 检查了 `C:\Users\Depth\Downloads` 中的两个包：`Actorcore-Blender-1230-005763.zip`（`male-idle_279398.fbx` + `.json`）与 `Actorcore-Blender-1230-023315.zip`（`relax-378947.fbx` + `.json`）。两份 FBX 均为 **Kaydara FBX Binary**；JSON 标明为 Reallusion Character Creator（`RL_CC3_Plus`）的 `CC_Base_BoneRoot` 等 3D 人形骨骼，属于 3D 动作，不是 Live2D Cubism 参数动画。
 - 当前大肥鱼是 2D Live2D `.moc3` 模型，动作与表情只识别其自身的 `motion3.json` / `exp3.json` 参数体系（模型参数、自定义 `Movement1-3`、`Param56...`、`key1...key13`）。因此这两个 FBX **无法直接绑定**；若要走 3D 路线，需要换成 3D 模型并做骨骼重定向，属于另一套渲染体系，不是当前 Live2D 的导入步骤。
 - 已通过提问工具向用户说明，并请其提供大肥鱼同款模型可用的 Live2D `.motion3.json`（动作）或 `.exp3.json`（表情）文件；否则继续使用当前程序化微表情与模型自导。
+- 另外检查了 `C:\Users\Depth\Downloads\live2d-master.zip`（GitHub `imuncle/live2d`）：包内有 47 个 Cubism 3 模型、579 个 `.motion3.json`（确有动作）和 0 个 `.exp3.json`。但逐个解析后，**579 个动作没有一个与大肥鱼的参数完全匹配**；最佳仅覆盖 50%（2 条参数曲线中的 1 条），最常见的典型覆盖率为 26%–33%，大量曲线指向其它模型的 `PARAM_Arm_*`、`PARAM_Mouth`、`ParamCheek` 等参数。直接调用只会触发局部头部参数，且当前驱动会用程序化值覆盖同参数。该仓库 README 还声明模型收集自互联网、版权归原公司/个人、仅限学习或非营利使用，未给出可随插件再分发的许可。因此**不导入这些第三方动作**，继续使用大肥鱼自带动作与当前程序化动作系统。
 
 
 ## 第七轮：发布前准备-I（2026-12-29）
@@ -365,11 +368,13 @@ pnpm test
 
 最近验证（2026-12-30，DSH 0.4.0-rc.1）：
 
-- **自动测试 55 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、7 种语境动作、VAD 700ms、有机动作/缓动、心情与 idle 选择，以及模型自导 `face/gesture/idle` 的注释解析、宿主剥离与优先级回退测试。
-- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`（旧版；随后已按用户要求移除 `face:"playful"`，并补充断言确认它不再被接受或由本地配方生成）；通话转写只包含口语正文，`wvc-stage` 注释未泄漏。两张真实界面截图已保存到 `artifacts/`（见第八轮）。
+- **自动测试 55 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、7 种语境动作、VAD 700ms、有机动作/缓动、表情与 idle 选择，以及模型自导 `face/gesture/idle` 的注释解析、宿主剥离、禁用表情忽略与优先级回退测试。
+- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`（旧版；现在这些表情均已禁用，并补充断言确认旧值不再被接受或由本地配方生成）；通话转写只包含口语正文，`wvc-stage` 注释未泄漏。
+- **表情逐项审查**：后台渲染 `neutral / warm / happy / excited / shy / tender / sad / pout / curious / surprised` 共 10 张 900×900 截图（`artifacts/face-review/`，含总览图与 `index.html` 画廊）；用户亲自查看后确认只保留 **neutral + shy**，其余 8 种与 playful 全部移除。
+- **GitHub 动作包**：`live2d-master.zip` 中 579 个 `motion3.json` 无一与大肥鱼参数完全匹配（最佳 50%，典型 26%–33%），且许可证无法确认；不导入第三方动作。
 - **Blender 文件**：两个 ActorCore 包已解压检查，确认为 3D Character Creator 人形 FBX，无法直接绑定 Live2D 模型；已通过提问工具请用户提供模型专用 `.motion3.json` / `.exp3.json`。临时解压目录已清理。
 - **真实设置页与历史验证**：标题、版本对齐、链接按钮、记忆恢复默认、去 AI 味提示与内嵌 Live2D 模型均沿用第七轮验收结果；手机端 Live2D 保持开启。
-- **回退点**：第八轮主功能提交为 `f9269fa`，`face:"playful"` 移除修正为 `6edf6d7`，上一稳定提交为 `3fecf9a`；700ms 调整为 `a5bd409`，更早稳定提交为 `9baeb78`。
+- **回退点**：第八轮主功能提交为 `f9269fa`，表情修正提交为 `6edf6d7`，本轮表情精简提交为 `a8bdc47`，插件介绍更新为 `7396427`，上一稳定提交为 `8b4d817`。
 
 ## 许可
 
