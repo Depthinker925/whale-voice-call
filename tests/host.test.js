@@ -136,7 +136,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     } },
     get: () => undefined,
   };
-  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true, fastTts: false });
   try {
     await host.ready; const saved = await host.saveSettings({ sessionId: 's1' }); assert.equal(saved.settings.sessionId, 's1');
     const boot = await host.bootstrap(); assert.equal(boot.speech.ready, true); assert.equal(boot.tts.ready, true); assert.equal(boot.sessions[0].title, '小小通话'); assert.equal(boot.sessions[0].model.model, 'fake-model');
@@ -641,27 +641,4 @@ test('bundled Live2D model resolves without user configuration', async () => {
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-
-test('call fast path keeps the companion system prompt plus the latest 15 messages including call rules', async () => {
-  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
-  try {
-    await host.ready;
-    host.activeCall = { id: 'c1', sessionId: 's1', status: 'active', startedAt: Date.now(), model: { provider: 'p', model: 'm' }, scope: { agent: {} }, searchAvailable: false };
-    const messages = [{ role: 'system', content: [{ type: 'text', text: 'generic system prompt that must be replaced' }] }, { role: 'user', content: [{ type: 'text', text: 'LIVE VOICE CALL — CALL RULES\nkeep character' }] }];
-    for (let i = 0; i < 30; i++) messages.push({ role: i % 2 === 0 ? 'assistant' : 'user', content: [{ type: 'text', text: 'history-' + i }] });
-    let captured = null;
-    host.ctx.llm = { stream: async function* (request) { captured = request; yield { type: 'text-delta', text: '你好呀，' }; yield { type: 'text-delta', text: '这次是测试。' }; yield { type: 'finish', reason: { kind: 'stop' } }; } };
-    const options = { sessionId: 's1', provider: 'p', model: 'm', reasoningEffort: 'off', messages, maxTokens: 256000 };
-    let output = '';
-    for await (const chunk of host.handleCallLlmStream(options, () => { throw new Error('original request should be replaced'); })) { if (chunk.type === 'text-delta') output += chunk.text; }
-    assert.equal(output, '你好呀，这次是测试。');
-    assert.ok(captured, 'slim request was dispatched');
-    assert.equal(captured.messages.length, 15, 'exactly the latest 15 non-system messages are kept');
-    assert.ok(captured.messages[0].content[0].text.includes('LIVE VOICE CALL — CALL RULES'), 'the call rules are kept even when older than 15 messages');
-    assert.equal(captured.messages[captured.messages.length - 1].content[0].text, 'history-29');
-    assert.ok(captured.system.includes('WHALE VOICE CALL — STABLE IDENTITY'));
-    assert.ok(!JSON.stringify(captured.messages).includes('generic system prompt'), 'generic system message is replaced by the companion prompt');
-    assert.equal(captured.maxTokens, 512);
-  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
-});
 

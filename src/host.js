@@ -14,6 +14,7 @@ import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAt
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
 import { Live2DHostService } from './live2d.js';
+import { findEdgePython, synthesizeEdge, resolveEdgeVoice } from './fast-tts.js';
 
 export const API_PREFIX = '/whale-voice-call/api';
 const MAX_HTTP_BODY = 16 * 1024 * 1024;
@@ -376,7 +377,6 @@ export class VoiceCallHost {
         this.modeEventDisposers.push(this.ctx.on('agent/created', ({ agent }) => { this.ensureModeAgent(agent); }));
         this.modeEventDisposers.push(this.ctx.on('agent/disposed', ({ agent }) => { this.dropModeAgent(agent.id); }));
         this.modeEventDisposers.push(this.ctx.on('session/event', (session, event) => { this.onModeSessionEvent(session, event); }));
-        try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleCallLlmStream(options, next))); } catch {}
       }
       const current = this.ctx.agents && typeof this.ctx.agents.list === 'function' ? this.ctx.agents.list() : [];
       for (const agent of current) this.ensureModeAgent(agent);
@@ -1006,6 +1006,7 @@ export class VoiceCallHost {
     const now = Date.now();
     const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null };
     this.activeCall = call;
+    if (this.options.fastTts !== false) this.edgePythonReady().catch(() => {});
     try { await this.refreshMemoryCache(); await this.applyCallScope(call, agent); } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
     this.notifyCallEvent(agent, buildCallStartedNotice({ at: now }), 'Whale Voice Call connected', { event: 'call-connected' });
     this.syncCallState(call); await this.persistState();
@@ -1018,30 +1019,6 @@ export class VoiceCallHost {
     return call;
   }
 
-  messageTextForFastPath(m) {
-    try { const content = m && m.content; if (typeof content === "string") return content; if (Array.isArray(content)) return content.map(block => block && block.type === "text" ? String(block.text || "") : "").join(""); } catch {}
-    return "";
-  }
-  /** Keep the stable persona prompt and only the current call segment; trim hundreds of unrelated history messages from the provider request. */
-  handleCallLlmStream(options, next) {
-    const active = this.activeCall;
-    if (!active || !options || options.sessionId !== active.sessionId || !Array.isArray(options.messages)) return next();
-    if (this._fastCallRequests && this._fastCallRequests.has(options)) return next();
-    const messages = options.messages; let start = -1;
-    for (let i = messages.length - 1; i >= 0; i--) { const m = messages[i]; if (m && m.role === "user" && this.messageTextForFastPath(m).includes("LIVE VOICE CALL")) { start = i; break; } }
-    if (start < 0) return next();
-    const agent = this.currentAgentFor(active.sessionId) || (active.scope && active.scope.agent);
-    if (!agent) return next();
-    const system = [this.identityPromptFor(agent), "", this.memoryPromptFor(agent)].join("\n");
-    const callRule = messages[start];
-    const nonSystem = messages.filter(m => m && m.role !== "system");
-    let kept = nonSystem.slice(-15);
-    if (!kept.includes(callRule)) kept = [callRule, ...nonSystem.slice(-14)];
-    const slim = Object.assign({}, options, { system, messages: kept, maxTokens: Math.min(Number(options.maxTokens) || 512, 512) });
-    if (!this._fastCallRequests) this._fastCallRequests = new WeakSet();
-    this._fastCallRequests.add(slim);
-    return this.ctx.llm.stream(slim);
-  }
   async transcribe(payload = {}) {
     await this.ready; const call = this.requireActive(payload.callId);
     const pcm = decodeBase64Pcm(payload.audioBase64 || payload.pcmBase64 || '');
@@ -1124,12 +1101,25 @@ export class VoiceCallHost {
     } finally { call.nudging = false; }
   }
 
+  edgePythonReady() {
+    if (!this.edgePythonPromise) this.edgePythonPromise = findEdgePython().catch(() => null);
+    return this.edgePythonPromise;
+  }
   async callSpeak(payload = {}) {
     await this.ready; const call = this.requireActive(payload.callId);
     const text = String(payload.text ?? '').trim(); if (!text) throw new AppError('EMPTY_SPEECH', '没有可朗读的文字。'); if (text.length > 5000) throw new AppError('SPEECH_TOO_LONG', '这一段文字太长，无法合成。');
     const voice = VOICES.some(item => item.id === this.state.settings.voice) ? this.state.settings.voice : 'stella';
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(new Error('tts timeout')), 120000); if (timeout.unref) timeout.unref();
     try {
+      // Fast path: Edge TTS one-shot MP3; falls back to DeepSeek cloud TTS on any failure.
+      if (this.options.fastTts !== false) try {
+        const python = await this.edgePythonReady();
+        if (python) {
+          const edgeVoice = resolveEdgeVoice(voice, this.state.settings.language, text);
+          const mp3 = await synthesizeEdge({ python, text, voice: edgeVoice, signal: controller.signal, timeoutMs: 45000 });
+          return { audioBase64: mp3.toString('base64'), sampleRate: 24000, durationMs: 0, bytes: mp3.length, voice, edgeVoice, provider: 'edge-tts', format: 'mp3', mimeType: 'audio/mpeg' };
+        }
+      } catch (error) { this.warn('Edge TTS failed for this reply, using DeepSeek cloud TTS:', error && error.message || String(error)); }
       const spec = this.ctx.textToSpeech.resolve({ text, voice }); const chunks = [];
       for await (const chunk of this.ctx.textToSpeech.synthesize(spec, controller.signal)) chunks.push(Buffer.from(chunk));
       const pcm = Buffer.concat(chunks); if (pcm.length === 0) throw new Error('合成服务没有返回音频'); if (pcm.length % 2 !== 0) throw new Error('合成音频长度不是 16 位 PCM 的整数倍');

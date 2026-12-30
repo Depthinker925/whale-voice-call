@@ -540,7 +540,13 @@ window.__ModuleLoader__.load({
           // Synthesize the complete reply as one uninterrupted buffer, then play it.
           const response = await api('call.speak', { callId: callId || this.call.id, text: fullText });
           if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
-          const info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
+          let info;
+          if (response && (response.format === 'mp3' || (response.mimeType && /mpeg|mp3/i.test(response.mimeType)))) {
+            const binary = atob(response.audioBase64 || ''); const bytes = new Uint8Array(binary.length); for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+            const audioBuffer = await ctx.decodeAudioData(bytes.buffer);
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+            info = this.enqueueAudioBuffer(ctx, audioBuffer);
+          } else info = this.enqueuePcm(ctx, response.audioBase64, response.sampleRate || 24000);
           const reveal = this.reveal;
           if (reveal) { reveal.cues.push({ start: 0, end: reveal.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); reveal.searchFrom = reveal.text.length; this.ensureRevealTimer(); }
           const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
@@ -555,10 +561,14 @@ window.__ModuleLoader__.load({
       }
       enqueuePcmInt16(ctx, samples, sampleRate) {
         const frames = samples ? samples.length : 0;
-        const startAt0 = Math.max(ctx.currentTime + 0.01, this.nextPlayAt || 0);
-        if (!frames) return { startAt: startAt0, duration: 0 };
+        if (!frames) return { startAt: Math.max(ctx.currentTime + 0.01, this.nextPlayAt || 0), duration: 0 };
         const buffer = ctx.createBuffer(1, frames, sampleRate || 24000); const channel = buffer.getChannelData(0);
         for (let i = 0; i < frames; i++) channel[i] = samples[i] / 32768;
+        return this.enqueueAudioBuffer(ctx, buffer);
+      }
+      enqueueAudioBuffer(ctx, buffer) {
+        const startAt0 = Math.max(ctx.currentTime + 0.01, this.nextPlayAt || 0);
+        if (!buffer || !buffer.length) return { startAt: startAt0, duration: 0 };
         const source = ctx.createBufferSource(); source.buffer = buffer;
         try { if (this.playAnalyser) source.connect(this.playAnalyser); else source.connect(ctx.destination); } catch { try { source.connect(ctx.destination); } catch {} }
         const startAt = Math.max(ctx.currentTime + 0.01, this.nextPlayAt || 0); source.start(startAt); this.nextPlayAt = startAt + buffer.duration; if (!this.audioStartedAt) this.audioStartedAt = performance.now() + Math.max(0, (startAt - ctx.currentTime) * 1000);

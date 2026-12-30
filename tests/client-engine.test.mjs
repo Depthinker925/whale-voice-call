@@ -33,7 +33,7 @@ function makeHarness(options = {}) {
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
     else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], stage: options.turnStage || { v: 1, emotion: 'happy', intensity: 0.67 }, language: 'auto', model: callInfo.model };
     else if (action === 'call.nudge') value = options.nudgeResponse || { speak: false };
-    else if (action === 'call.speak') value = { audioBase64: Buffer.from([1, 0, 2, 0]).toString('base64'), sampleRate: 24000, durationMs: 1 };
+    else if (action === 'call.speak') value = options.mp3Tts ? { audioBase64: Buffer.from('ID3fake-mp3').toString('base64'), sampleRate: 24000, durationMs: 0, format: 'mp3', mimeType: 'audio/mpeg' } : { audioBase64: Buffer.from([1, 0, 2, 0]).toString('base64'), sampleRate: 24000, durationMs: 1 };
     else if (action === 'call.end') { hostStarted = false; value = { ended: true, call: { ...callInfo, status: 'ended', endedAt: Date.now(), durationMs: 1000 } }; }
     else if (action === 'state') value = { activeCall: hostStarted ? { ...callInfo, transcript: [] } : null, cards: [], recentCalls: [], memory: {} };
     else if (action === 'settings.save') value = { settings: {}, memory: {}, speech: {}, tts: {} };
@@ -384,4 +384,19 @@ test('breathing stays smooth after long page uptime while relax changes the peri
     assert.ok(maxD2 < 0.02, 'head has no frame-rate tremor after long uptime, got ' + maxD2.toFixed(4));
     assert.ok(maxBreathStep < 0.05, 'breathing advances smoothly with dt, got ' + maxBreathStep.toFixed(4));
   } finally { driver.destroy(); }
+});
+
+
+test('Edge TTS MP3 replies are decoded and played from one complete buffer', async () => {
+  const { mod, calls } = makeHarness({ mp3Tts: true });
+  const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
+  try {
+    await engine.start({ sessionId: 's1' });
+    const text = '你好呀，这回是来真的聊天，还是又接着测我？';
+    const entry = engine.pushCaption('assistant', text, { visibleChars: 0 });
+    await engine.speakSegments([text], 'call_1', { entry, text });
+    assert.equal(calls.filter(c => c.action === 'call.speak').length, 1);
+    assert.equal(engine.snapshot().error, '');
+    assert.equal(entry.visibleChars, text.length, 'reveal completes after playback');
+  } finally { engine.destroy(); }
 });

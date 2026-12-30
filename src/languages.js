@@ -13,8 +13,8 @@ export const LANGUAGES = [
   { code: 'vi', label: '越南语', english: 'Vietnamese', native: 'Tiếng Việt', instruction: 'Reply ONLY in natural, conversational Vietnamese with proper Vietnamese diacritics. Do not use English, Chinese, or any other language.' },
 ];
 export const VOICES = [
-  { id: 'stella', label: 'Stella · 女声（默认）' },
-  { id: 'tide', label: 'Tide · 男声' },
+  { id: 'stella', label: '女声（Edge · 默认）' },
+  { id: 'tide', label: '男声（Edge）' },
 ];
 export const LANGUAGE_CODES = LANGUAGES.map(l => l.code);
 export const VOICE_IDS = VOICES.map(v => v.id);
