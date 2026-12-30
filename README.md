@@ -1,6 +1,6 @@
 # Whale Voice Call · 鲸语来电
 
-把 DeepSeek Harness 里选定的一个会话，变成可以拨通的电话：电脑上的 **SenseVoice** 听懂你的话，DeepSeek 云端合成让回答出声；通话双方的话会同步写回这个会话。插件还提供 **鲸语来电** 预设、从系统提示层根除“任务助手化”的陪伴式角色（complete 提示段 + 反任务助手规则 + 提炼自 Humanizer-zh / Humanizer 5.0.2 的去 AI 味自然口吻约束 + 「像人类一样说口语化的短句」开关）、输出语言锁定、可恢复的人设、自动更新的记忆、挂断后 AI 自主判断的一条文字延续、稳定表情与轻微待机摆动的大肥鱼 **Live2D** 角色（模型经作者许可随仓库附带）、主题化磨砂通话背景、拦截 dsh-notify-me 的会话通知开关，以及每天 22:00（电脑本地时间）为有真实对话的日期生成的六种风格艺术卡片。
+把 DeepSeek Harness 里选定的一个会话，变成可以拨通的电话：电脑上的 **SenseVoice** 听懂你的话，DeepSeek 云端合成让回答出声；通话双方的话会同步写回这个会话。插件还提供 **鲸语来电** 预设、从系统提示层根除“任务助手化”的陪伴式角色（complete 提示段 + 反任务助手规则 + 提炼自 Humanizer-zh / Humanizer 5.0.2 的去 AI 味自然口吻约束 + 「像人类一样说口语化的短句」开关）、输出语言锁定、可恢复的人设、自动更新的记忆、挂断后 AI 自主判断的一条文字延续、会根据心情与话题变化微表情、自主切换 idle/relax，并可由主模型自主选择表情/手势/空闲姿态的大肥鱼 **Live2D** 角色（模型经作者许可随仓库附带）、主题化磨砂通话背景、拦截 dsh-notify-me 的会话通知开关，以及每天 22:00（电脑本地时间）为有真实对话的日期生成的六种风格艺术卡片。
 
 > 适用版本：DeepSeek Harness `0.4.0-rc.1`（Windows x64 真实环境已验证；窗口标题/入口显示为「鲸语来电」）。完成本说明的步骤需要电脑已经登录 DeepSeek，或已经配置可用的 DeepSeek API Key。
 
@@ -63,6 +63,34 @@
 | ![企业简洁风](artifacts/style-samples/sample-corporate.png) | ![蓝晒图鉴](artifacts/style-samples/sample-cyanotype.png) | ![VHS 美学](artifacts/style-samples/sample-vhs.png) |
 | **几何大胆** | **Outrun 复古未来** | **macOS 毛玻璃** |
 | ![几何大胆](artifacts/style-samples/sample-geometric.png) | ![Outrun](artifacts/style-samples/sample-outrun.png) | ![macOS 毛玻璃](artifacts/style-samples/sample-macos.png) |
+
+
+## 第八轮：心情微表情与模型自主表演（2026-12-30）
+
+### 1. 不再循环播放引擎动作
+
+- 仍完全停用 `model.motion()` 的循环/打断播放，不再 `stopAllMotions()` 或硬复位参数；待机与说话由程序化、非周期的平滑噪声驱动，头、躯干与呼吸不会按固定周期重复同一套动作。
+- 待机分为 **idle**（专注、有回应）与 **relax**（放松、安静）两种姿态：本地兜底会根据用户是否正在说话、当前心情与沉默时长平滑切换；模型也可以在舞台控制里直接选择 `idle` 或 `relax`。
+- 手势仍是一次一位：每次回话最多一个手势，音频实际开始后 420–600ms 起手，五阶缓动；不会循环，也不会自动轮播。
+
+### 2. 11 种心情与实时微表情
+
+- 心情底层有 11 套配方：`neutral / warm / happy / excited / playful / shy / tender / sad / pout / curious / surprised`。每套驱动微笑、眼笑、脸红、小虎牙、泪光、汗滴、坏笑眼、眨眼挤眼、眉形与整体能量。
+- 驱动在配方上叠加连续的低幅噪声微变化，并用低通滤波平滑过渡；说话时微笑/眼笑会随口型能量轻微联动，放松或疲惫时眨眼间隔变长。特殊眼型同一时刻只启用一种，避免叠图冲突。
+
+### 3. 把表情与动作交给主模型自主选择
+
+- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（11 种 + auto）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏控制注释 `<!--wvc-stage {...} -->`；不要求每轮必用，也没有关键词到表情的硬绑定。
+- 提示词修复了此前“禁止一切 HTML 注释”与舞台控制规则相互冲突的两句话；并注明注释会在朗读前剥离，不会出现在字幕与通话转写中。
+- 宿主在 `finalizeSpokenReply` 用 `parseStageMarker` 剥离并校验；有效值标记 `source: 'model'`，未提供或字段无效时 `source: 'infer'` 回落本地心情/手势选择。客户端 `resolveReplyDirection` 让模型给出的 `face / gesture / idle` 优先；`auto`、`none` 与无效值分别按约定回落，不会把角色锁死。
+- 真实通话日志确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`；通话转写只保留口语正文，`wvc-stage` 注释被正确剥离。
+- 真实界面截图：[开场：warm / tilt / relax](artifacts/ui-call-motion-opener-round8.webp)、[回应：playful / nod / relax](artifacts/ui-call-motion-reply-round8.webp)。
+
+### 4. 关于下载的 Blender / ActorCore 动作
+
+- 检查了 `C:\Users\Depth\Downloads` 中的两个包：`Actorcore-Blender-1230-005763.zip`（`male-idle_279398.fbx` + `.json`）与 `Actorcore-Blender-1230-023315.zip`（`relax-378947.fbx` + `.json`）。两份 FBX 均为 **Kaydara FBX Binary**；JSON 标明为 Reallusion Character Creator（`RL_CC3_Plus`）的 `CC_Base_BoneRoot` 等 3D 人形骨骼，属于 3D 动作，不是 Live2D Cubism 参数动画。
+- 当前大肥鱼是 2D Live2D `.moc3` 模型，动作与表情只识别其自身的 `motion3.json` / `exp3.json` 参数体系（模型参数、自定义 `Movement1-3`、`Param56...`、`key1...key13`）。因此这两个 FBX **无法直接绑定**；若要走 3D 路线，需要换成 3D 模型并做骨骼重定向，属于另一套渲染体系，不是当前 Live2D 的导入步骤。
+- 已通过提问工具向用户说明，并请其提供大肥鱼同款模型可用的 Live2D `.motion3.json`（动作）或 `.exp3.json`（表情）文件；否则继续使用当前程序化微表情与模型自导。
 
 
 ## 第七轮：发布前准备-I（2026-12-29）
@@ -317,7 +345,7 @@ whale-voice-call/
 |-- vendor/live2d-vendor.js   已构建的浏览器运行时（约 1.11 MB）
 |-- assets/hangup/            wood.wav（默认）与 glass.wav
 |-- assets/live2d/dafeiyu/    内嵌大肥鱼模型（约 63.2 MB，入口 大肥鱼.model3.json）
-|-- tests/                    53 个纯逻辑/Host/Client 测试
+|-- tests/                    55 个纯逻辑/Host/Client 测试
 |-- artifacts/                真实截图、验收摘要、六风格样例、5 套挂断音候选
 ```
 ```
@@ -334,15 +362,13 @@ pnpm test
 
 如果 PowerShell 找不到 `node`，把 DeepSeek Harness 自带的 Node 24 目录临时加入 `PATH`。
 
-本轮验证（2026-12-29，DSH 0.4.0-rc.1）：
+最近验证（2026-12-30，DSH 0.4.0-rc.1）：
 
-- **自动测试 53 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切函数、整句 TTS 缓冲回归（确认不调用流式路由）、7 种语境动作选择，以及发布前 VAD 配置（700ms）与有机动作/缓动辅助函数测试。
-- **真实设置页**：标题显示 `鲸语来电`，版本号 `0.1.0` 位于标题右侧底对齐；左侧导航 `鲸语来电 0.1.0`；原“当前版本 / is installed neither…”说明块不再出现；语言提示与昵称占位文案已更新；Live2D 区域只保留两个开关与“模型「大肥鱼」已就绪 · Core 已缓存”，手机端开关已打开且说明改为默认加载；关于页 7 个链接按钮（含新增霓虹猫_NeonNeko）与三行署名小字、无日期的感谢语可见；悬停为统一灰色背景、无蓝框。
-- **模型与通话**：内嵌 `assets/live2d/dafeiyu/` 的文件完整（5 张纹理、23 个表情、动作与预览图）；Host 自动测试确认 `Live2DHostService` 无需配置即可解析内嵌目录；真实测试-II 通话成功渲染整屏 Live2D，随后挂断，无进行中的通话。
-- **记忆**：真实记忆页显示「重新载入」右侧的「恢复默认」；点击后弹出确认弹窗，`取消`关闭且不改文件；恢复写入、自动区清空与撤销清理由 Host 测试验证。
-- **去 AI 味与提示词**：测试-I 新系统提示 9,879 字符，包含中英文去 AI 味规则且仍无 Task planning/cua 段；发送日常问题后得到 3 句角色回复（见上图）。此前第三轮的完整系统提示修复、延迟优化、Live2D 比例、通知静音与更新检查仍保留。
-- **恢复**：测试结束后选中会话为测试-II，无进行中的通话；未改动用户当前人设与记忆文件内容；手机端 Live2D 已在真实设置页保存为开启。
-- **回退点**：700ms 调整提交为 `a5bd409`，上一稳定提交为 `9baeb78`；可按提交回退。
+- **自动测试 55 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、7 种语境动作、VAD 700ms、有机动作/缓动、心情与 idle 选择，以及模型自导 `face/gesture/idle` 的注释解析、宿主剥离与优先级回退测试。
+- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`；通话转写只包含口语正文，`wvc-stage` 注释未泄漏。两张真实界面截图已保存到 `artifacts/`（见第八轮）。
+- **Blender 文件**：两个 ActorCore 包已解压检查，确认为 3D Character Creator 人形 FBX，无法直接绑定 Live2D 模型；已通过提问工具请用户提供模型专用 `.motion3.json` / `.exp3.json`。临时解压目录已清理。
+- **真实设置页与历史验证**：标题、版本对齐、链接按钮、记忆恢复默认、去 AI 味提示与内嵌 Live2D 模型均沿用第七轮验收结果；手机端 Live2D 保持开启。
+- **回退点**：第八轮功能提交为 `f9269fa`，上一稳定提交为 `3fecf9a`；700ms 调整为 `a5bd409`，更早稳定提交为 `9baeb78`。
 
 ## 许可
 
