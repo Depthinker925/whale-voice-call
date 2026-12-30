@@ -256,6 +256,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!prompt.includes('<!--wvc-stage'), 'visible HTML comments are no longer requested');
   assert.match(prompt, /Omission is always allowed/);
   assert.match(prompt, /face one of auto\|neutral\|shy/);
+  assert.match(prompt, /PHONE-CALL BREVITY/);
   assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control definition');
   assert.match(prompt, /Do not use visible Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
@@ -299,13 +300,13 @@ test('post-call follow-up prompts ask for a private decision and a natural short
 test('hidden stage tags parse and strip safely; local fallback stays conservative', () => {
   const parsed = parseStageMarker('你好呀。\n<!--wvc-stage {"v":1,"emotion":"shy","intensity":0.7,"gesture":"chest_hand"}-->');
   assert.equal(parsed.text, '你好呀。');
-  assert.deepEqual(parsed.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
+  assert.deepEqual(parsed.stage, { v: 1, emotion: 'shy', intensity: 0.67 }, 'legacy gesture fields are ignored and removed');
   const linked = parseStageMarker("好呀。\n\n[wvc-stage]: <> '{\"emotion\":\"shy\",\"intensity\":0.6,\"face\":\"shy\",\"gesture\":\"nod\",\"idle\":\"relax\"}'");
   assert.equal(linked.text, '好呀。');
-  assert.deepEqual(linked.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'nod', face: 'shy', idle: 'relax' });
+  assert.deepEqual(linked.stage, { v: 1, emotion: 'shy', intensity: 0.67, face: 'shy', idle: 'relax' });
   const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"shy","gesture":"nod","idle":"relax"}-->');
   assert.equal(directed.text, '好呀。');
-  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'shy', idle: 'relax' });
+  assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, face: 'shy', idle: 'relax' });
   const removedFace = parseStageMarker('嗯。<!--wvc-stage {"emotion":"happy","face":"playful"}-->');
   assert.equal(removedFace.stage.face, undefined, 'playful is no longer a selectable face');
   const removedHappy = parseStageMarker('嗯。<!--wvc-stage {"emotion":"happy","face":"happy"}-->');
@@ -318,11 +319,11 @@ test('hidden stage tags parse and strip safely; local fallback stays conservativ
   assert.equal(inferStage('哈哈哈，好有意思').emotion, 'happy');
   assert.equal(inferStage('呜呜，别走嘛').emotion, 'sad');
   assert.equal(inferStage('今天吃饭了').emotion, 'neutral');
-  assert.deepEqual(inferStage('').gesture, 'none');
+  assert.equal('gesture' in inferStage(''), false, 'local fallback never invents a gesture');
   assert.equal(parseSilenceDecision('{"speak":true}'), true);
   assert.equal(parseSilenceDecision('```json\n{"speak":false}\n```'), false);
   assert.equal(parseSilenceDecision('不是 JSON'), false);
-  assert.deepEqual(parseStageDecision('{"v":1,"emotion":"happy","intensity":0.6,"gesture":"none"}'), { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'none' });
+  assert.deepEqual(parseStageDecision('{"v":1,"emotion":"happy","intensity":0.6,"gesture":"none"}'), { v: 1, emotion: 'happy', intensity: 0.67 });
   assert.equal(parseStageDecision('not json'), null);
 });
 
@@ -341,7 +342,7 @@ test('call notices, silence cues and decision prompts carry the agreed meanings'
   assert.match(decision, /valid JSON/); assert.ok(decision.includes('用户喜欢雨声。')); assert.ok(decision.includes('温柔而主动'));
   assert.match(decision, /USER: 今天好累/); assert.match(decision, /YOU: 我在。/);
   const director = buildStageDecisionPrompt({ text: '好呀，我最喜欢下雨天了。', userText: '你喜欢下雨吗？' });
-  assert.match(director, /Allowed emotions: neutral, happy, excited/); assert.match(director, /Allowed gestures: none, chest_hand, finger_up, grass, nod, tilt, lean_in, soft_shake/);
+  assert.match(director, /Allowed emotions: neutral, happy, excited/); assert.ok(!/Allowed gestures|gesture/i.test(director), 'the director no longer selects gestures');
   assert.ok(director.includes('REPLY TO ACT: 好呀，我最喜欢下雨天了。')); assert.ok(director.includes('USER SAID: 你喜欢下雨吗？'));
   assert.ok(!director.includes('wvc-stage'));
 });

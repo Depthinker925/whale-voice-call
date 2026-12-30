@@ -31,7 +31,7 @@ function makeHarness(options = {}) {
     if (action === 'call.start' && options.slowStart) { return await new Promise((resolve, reject) => { const signal = init && init.signal; if (signal) signal.addEventListener('abort', () => { hostStarted = true; const error = new Error('aborted'); error.name = 'AbortError'; reject(error); }, { once: true }); }); }
     if (action === 'call.start') value = { attached: false, call: callInfo };
     else if (action === 'call.transcribe') value = { text: '你好', provider: 'sensevoice-local', language: 'auto' };
-    else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], stage: options.turnStage || { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'none' }, language: 'auto', model: callInfo.model };
+    else if (action === 'call.turn') value = { callId: 'call_1', userText: body.text, assistantText: '你好呀', speechText: '你好呀', segments: ['你好呀'], stage: options.turnStage || { v: 1, emotion: 'happy', intensity: 0.67 }, language: 'auto', model: callInfo.model };
     else if (action === 'call.nudge') value = options.nudgeResponse || { speak: false };
     else if (action === 'call.speak') value = { audioBase64: Buffer.from([1, 0, 2, 0]).toString('base64'), sampleRate: 24000, durationMs: 1 };
     else if (action === 'call.end') { hostStarted = false; value = { ended: true, call: { ...callInfo, status: 'ended', endedAt: Date.now(), durationMs: 1000 } }; }
@@ -39,7 +39,7 @@ function makeHarness(options = {}) {
     else if (action === 'settings.save') value = { settings: {}, memory: {}, speech: {}, tts: {} };
     return { ok: true, status: 200, json: async () => ({ ok: true, value }) };
   }
-  const sandbox = { window: { __ModuleLoader__: { load(m) { loaded = m; } }, AudioContext: FakeAudioContext }, navigator: {}, document: { baseURI: 'http://192.168.1.10:3081/' }, fetch: fetchStub, URL, URLSearchParams, Blob, atob, btoa, TextEncoder, performance, setTimeout, clearTimeout, setInterval, clearInterval, console, Promise, Uint8Array, Float32Array, Int16Array, ArrayBuffer, DataView, MediaRecorder: FakeMediaRecorder, DOMException, AbortController, Error };
+  const sandbox = { window: { __ModuleLoader__: { load(m) { loaded = m; } }, AudioContext: FakeAudioContext }, navigator: {}, document: { baseURI: 'http://192.168.1.10:3081/' }, fetch: fetchStub, URL, URLSearchParams, Blob, atob, btoa, TextEncoder, performance: options.performance || performance, setTimeout, clearTimeout, setInterval, clearInterval, console, Promise, Uint8Array, Float32Array, Int16Array, ArrayBuffer, DataView, MediaRecorder: FakeMediaRecorder, DOMException, AbortController, Error };
   if (options.secureMic) sandbox.navigator.mediaDevices = { getUserMedia: async () => { getUserMediaCount++; return { getTracks: () => [{ stop() {} }] }; } };
   vm.createContext(sandbox); vm.runInContext(fs.readFileSync(path.join(here, '..', 'src', 'client.js'), 'utf8'), sandbox, { filename: 'client.js' });
   const fakeReact = { createElement() {}, Fragment: 'Fragment', useState() {}, useEffect() {}, useRef() {}, useMemo() {}, useCallback() {}, useSyncExternalStore() {} };
@@ -113,7 +113,7 @@ test('5s opener nudge fires while the caller is silent and stores no empty capti
 });
 
 test('a speaking silence nudge adds only an assistant caption and does not reset the silence anchor', async () => {
-  const { mod, calls } = makeHarness({ nudgeResponse: { speak: true, kind: 'silence-30', callId: 'call_1', assistantText: '还在吗？', segments: ['还在吗？'], stage: { v: 1, emotion: 'shy', intensity: 1, gesture: 'chest_hand' } } });
+  const { mod, calls } = makeHarness({ nudgeResponse: { speak: true, kind: 'silence-30', callId: 'call_1', assistantText: '还在吗？', segments: ['还在吗？'], stage: { v: 1, emotion: 'shy', intensity: 1 } } });
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot() {} });
   try {
     await engine.start({ sessionId: 's1' }); engine.clearSilenceTimers();
@@ -123,7 +123,7 @@ test('a speaking silence nudge adds only an assistant caption and does not reset
     const snap = engine.snapshot();
     assert.equal(calls.find(call => call.action === 'call.nudge').body.kind, 'silence-30');
     assert.equal(snap.captions.length, 1); assert.equal(snap.captions[0].role, 'assistant'); assert.equal(snap.captions[0].text, '还在吗？');
-    assert.equal(snap.captions[0].visibleChars, '还在吗？'.length); assert.equal(snap.stage.emotion, 'shy'); assert.equal(snap.stage.gesture, 'chest_hand');
+    assert.equal(snap.captions[0].visibleChars, '还在吗？'.length); assert.equal(snap.stage.emotion, 'shy'); assert.equal(snap.stage.gesture, undefined);
     assert.equal(engine.lastUserSpeechAt, anchor);
   } finally { engine.destroy(); }
 });
@@ -233,25 +233,22 @@ test('TTS playback buffers whole clauses and never uses streamed PCM chunks', as
 });
 
 
-test('reply gestures are chosen from context and vary across replies', () => {
-  const { mod } = makeHarness(); const pick = mod.__test.selectLive2DGesture;
-  assert.equal(pick('谢谢你一直记得我', { emotion: 'happy' }), 'chest_hand');
-  assert.equal(pick('才不告诉你，嘿嘿', { emotion: 'playful' }), 'grass');
-  assert.equal(pick('哼，才不是呢', { emotion: 'playful' }), 'finger_up');
-  assert.equal(pick('当然可以呀', { emotion: 'happy' }), 'nod');
-  assert.equal(pick('为什么会这样呢', { emotion: 'confused' }), 'tilt');
-  assert.equal(pick('别怕，过来听我说', { emotion: 'sad' }), 'lean_in');
-  assert.equal(pick('嗯', { emotion: 'neutral' }), 'none');
-  assert.equal(pick('你说的是插件那边，还是语音转文字认错了？', { emotion: 'neutral' }), 'lean_in');
-  assert.equal(pick('你给我站住！', { emotion: 'neutral' }), 'finger_up');
-  assert.equal(pick('今天天气不错，我们待会儿出去走走吧。', { emotion: 'neutral' }), 'tilt');
-  assert.ok(new Set(['谢谢你一直记得我', '才不告诉你，嘿嘿', '当然可以呀', '为什么会这样呢', '别怕，过来听我说'].map((text, i) => pick(text, { emotion: ['happy', 'playful', 'happy', 'confused', 'sad'][i] }))).size >= 5);
+test('hand and body gestures are removed; only natural posture remains', () => {
+  const { mod } = makeHarness();
+  assert.equal(mod.__test.selectLive2DGesture, undefined, 'gesture selection is removed from the client');
+  const resolve = mod.__test.resolveReplyDirection;
+  const directed = resolve({ source: 'model', emotion: 'happy', gesture: 'finger_up', idle: 'relax' }, '谢谢你一直记得我', '今天好累');
+  assert.equal(directed.moodName, 'neutral'); assert.equal(directed.gestureName, undefined); assert.equal(directed.idlePreference, 'relax'); assert.equal(directed.source, 'model');
+  const fallback = resolve(null, '当然可以呀', '好的');
+  assert.equal(fallback.moodName, 'neutral'); assert.equal(fallback.gestureName, undefined);
+  const stage = mod.__test.parseStageMarker ? mod.__test.parseStageMarker('好呀。\n\n[wvc-stage]: <> \'{"emotion":"happy","gesture":"chest_hand"}\'') : null;
+  assert.ok(stage === null || stage.stage.gesture === undefined);
 });
 
 
 test('release timing config and motion helpers stay smooth', () => {
   const { mod } = makeHarness();
-  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 700);
+  assert.equal(mod.__test.VAD_CONFIG.silenceMs, 400);
   assert.ok(mod.__test.VAD_CONFIG.pollMs <= 40);
   const noise = mod.__test.smoothNoise; const ease = mod.__test.smootherStep;
   assert.ok(Math.abs(noise(1.2, 3.4)) <= 1); assert.ok(Math.abs(noise(7.7, 0.2)) <= 1);
@@ -284,18 +281,18 @@ test('mood and idle mode are chosen from topic, emotion and quiet time', () => {
 });
 
 
-test('model-directed face, gesture and idle posture win over local keyword fallbacks', () => {
+test('model-directed face and idle posture win over local keyword fallbacks', () => {
   const { mod } = makeHarness(); const resolve = mod.__test.resolveReplyDirection;
   const directed = resolve({ source: 'model', emotion: 'happy', face: 'shy', gesture: 'finger_up', idle: 'relax' }, '谢谢你一直记得我', '今天好累');
-  assert.equal(directed.moodName, 'shy'); assert.equal(directed.gestureName, 'finger_up'); assert.equal(directed.idlePreference, 'relax'); assert.equal(directed.source, 'model');
+  assert.equal(directed.moodName, 'shy'); assert.equal(directed.idlePreference, 'relax'); assert.equal(directed.source, 'model'); assert.equal(directed.gestureName, undefined);
   const removed = resolve({ source: 'model', emotion: 'happy', face: 'happy', gesture: 'finger_up', idle: 'relax' }, '当然可以呀', '好的');
-  assert.equal(removed.moodName, 'neutral'); assert.equal(removed.gestureName, 'finger_up'); assert.equal(removed.idlePreference, 'relax');
-  const noGesture = resolve({ source: 'model', emotion: 'happy', face: 'auto', gesture: 'none', idle: 'auto' }, '当然可以呀', '好的');
-  assert.equal(noGesture.moodName, 'neutral'); assert.equal(noGesture.gestureName, 'none'); assert.equal(noGesture.idlePreference, ''); assert.equal(noGesture.source, 'model');
+  assert.equal(removed.moodName, 'neutral'); assert.equal(removed.idlePreference, 'relax'); assert.equal(removed.gestureName, undefined);
+  const auto = resolve({ source: 'model', emotion: 'happy', face: 'auto', gesture: 'none', idle: 'auto' }, '当然可以呀', '好的');
+  assert.equal(auto.moodName, 'neutral'); assert.equal(auto.idlePreference, ''); assert.equal(auto.source, 'model'); assert.equal(auto.gestureName, undefined);
   const invalid = resolve({ source: 'model', emotion: 'sad', face: 'bogus', gesture: 'bogus', idle: 'bogus' }, '别怕，过来听我说', '我好难过');
-  assert.equal(invalid.moodName, 'neutral'); assert.equal(invalid.gestureName, 'lean_in'); assert.equal(invalid.idlePreference, '');
+  assert.equal(invalid.moodName, 'neutral'); assert.equal(invalid.idlePreference, ''); assert.equal(invalid.gestureName, undefined);
   const fallback = resolve({ source: 'infer', emotion: 'neutral', face: 'shy', gesture: 'grass', idle: 'relax' }, '为什么会这样呢？', '');
-  assert.equal(fallback.moodName, 'neutral'); assert.equal(fallback.gestureName, 'tilt'); assert.equal(fallback.idlePreference, ''); assert.equal(fallback.source, 'infer');
+  assert.equal(fallback.moodName, 'neutral'); assert.equal(fallback.idlePreference, ''); assert.equal(fallback.source, 'infer'); assert.equal(fallback.gestureName, undefined);
 });
 
 
@@ -358,5 +355,31 @@ test('lip-sync volume drives the face but never shakes the head or body posture'
     }
     assert.ok(headD2 < 0.02, 'syllable-rate lip-sync must not become a head tremor, got ' + headD2.toFixed(4));
     assert.ok(bodyD2 < 0.02, 'syllable-rate lip-sync must not become a body tremor, got ' + bodyD2.toFixed(4));
+  } finally { driver.destroy(); }
+});
+
+
+test('breathing stays smooth after long page uptime while relax changes the period', () => {
+  let nowMs = 8_400_000; const fakePerformance = { now: () => nowMs };
+  const { mod } = makeHarness({ performance: fakePerformance });
+  const names = ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile', 'ShoulderY'];
+  for (let i = 1; i <= 13; i++) names.push('key' + i);
+  const core = { getParameterCount() { return names.length; }, getParameterId(i) { return { getString() { return { s: names[i] }; } }; }, setParameterValueById() {}, addParameterValueById() {} };
+  const im = { coreModel: core, width: 852, height: 852, lipSync: true, on() {}, off() {} };
+  const engine = { phase: 'speaking', autoActive: false, speechHeard: false, audioStartedAt: 1, reveal: { text: '测试' }, captions: [], stage: { source: 'model', face: 'shy', idle: 'relax' }, readMouthOpen: () => 0 };
+  const driver = new mod.__test.Live2DDriver({ vendor: { CubismFramework: { getIdManager: () => ({ getId: name => name }) } }, model: { internalModel: im }, engine });
+  try {
+    let prevHead = null, prevStep = null, maxStep = 0, maxD2 = 0, prevBreath = null, maxBreathStep = 0;
+    for (let i = 0; i < 240; i++) {
+      nowMs += 16.7; driver.update(16.7);
+      const head = driver.writeState.headY; const breath = driver.writeState.breath;
+      if (prevHead != null) { const step = head - prevHead; maxStep = Math.max(maxStep, Math.abs(step)); if (prevStep != null) maxD2 = Math.max(maxD2, Math.abs(step - prevStep)); prevStep = step; }
+      if (prevBreath != null) maxBreathStep = Math.max(maxBreathStep, Math.abs(breath - prevBreath));
+      prevHead = head; prevBreath = breath;
+    }
+    assert.ok(driver.idleRelax > 0.4, 'relax moved during the run, so the breathing period really changed');
+    assert.ok(maxStep < 0.25, 'head stays smooth after hours of page uptime, got ' + maxStep.toFixed(3));
+    assert.ok(maxD2 < 0.02, 'head has no frame-rate tremor after long uptime, got ' + maxD2.toFixed(4));
+    assert.ok(maxBreathStep < 0.05, 'breathing advances smoothly with dt, got ' + maxBreathStep.toFixed(4));
   } finally { driver.destroy(); }
 });

@@ -197,7 +197,7 @@ test('silence nudges use a clean decision step and store only spoken assistant m
     host.activeCall = call;
     const opener = await host.callNudge({ callId: call.id, kind: 'opener' });
     assert.equal(opener.speak, true); assert.equal(opener.assistantText, '在呀，怎么啦？');
-    assert.equal(opener.stage.source, 'model'); assert.equal(opener.stage.emotion, 'happy'); assert.equal(opener.stage.face, 'shy'); assert.equal(opener.stage.gesture, 'nod'); assert.equal(opener.stage.idle, 'relax'); assert.equal(opener.assistantText, '在呀，怎么啦？');
+    assert.equal(opener.stage.source, 'model'); assert.equal(opener.stage.emotion, 'happy'); assert.equal(opener.stage.face, 'shy'); assert.equal(opener.stage.gesture, undefined, 'legacy gesture field is dropped'); assert.equal(opener.stage.idle, 'relax'); assert.equal(opener.assistantText, '在呀，怎么啦？');
     assert.equal(llmCalls, 0, 'opener replies immediately without a blocking director call');
     assert.equal(followups.length, 1); assert.equal(followups[0].source.kind, 'whale-voice-call');
     assert.equal(call.transcript.length, 2); assert.equal(call.transcript[1].role, 'assistant'); assert.ok(!call.transcript[1].text.includes('wvc-stage'));
@@ -638,5 +638,46 @@ test('bundled Live2D model resolves without user configuration', async () => {
     const stage = await host.live2d.stageAssets();
     assert.ok(stage.expressions.blush && stage.expressions.squeeze_eyes);
     assert.ok(stage.motions.Ambient && stage.motions.Ambient.length === 1);
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+
+test('call fast path keeps the companion system prompt plus the latest 15 messages including call rules', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    host.activeCall = { id: 'c1', sessionId: 's1', status: 'active', startedAt: Date.now(), model: { provider: 'p', model: 'm' }, scope: { agent: {} }, searchAvailable: false };
+    const messages = [{ role: 'system', content: [{ type: 'text', text: 'generic system prompt that must be replaced' }] }, { role: 'user', content: [{ type: 'text', text: 'LIVE VOICE CALL — CALL RULES\nkeep character' }] }];
+    for (let i = 0; i < 30; i++) messages.push({ role: i % 2 === 0 ? 'assistant' : 'user', content: [{ type: 'text', text: 'history-' + i }] });
+    let captured = null;
+    host.ctx.llm = { stream: async function* (request) { captured = request; yield { type: 'text-delta', text: '你好呀，' }; yield { type: 'text-delta', text: '这次是测试。' }; yield { type: 'finish', reason: { kind: 'stop' } }; } };
+    const options = { sessionId: 's1', provider: 'p', model: 'm', reasoningEffort: 'off', messages, maxTokens: 256000 };
+    let output = '';
+    for await (const chunk of host.handleCallLlmStream(options, () => { throw new Error('original request should be replaced'); })) { if (chunk.type === 'text-delta') output += chunk.text; }
+    assert.equal(output, '你好呀，这次是测试。');
+    assert.ok(captured, 'slim request was dispatched');
+    assert.equal(captured.messages.length, 15, 'exactly the latest 15 non-system messages are kept');
+    assert.ok(captured.messages[0].content[0].text.includes('LIVE VOICE CALL — CALL RULES'), 'the call rules are kept even when older than 15 messages');
+    assert.equal(captured.messages[captured.messages.length - 1].content[0].text, 'history-29');
+    assert.ok(captured.system.includes('WHALE VOICE CALL — STABLE IDENTITY'));
+    assert.ok(!JSON.stringify(captured.messages).includes('generic system prompt'), 'generic system message is replaced by the companion prompt');
+    assert.equal(captured.maxTokens, 512);
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('streaming speech keeps punctuation on the fast first clause and groups the rest by sentence', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready; host.activeCall = { id: 'c1', status: 'active' };
+    const ttsTexts = [];
+    host.callSpeak = async ({ text }) => { ttsTexts.push(text); return { audioBase64: 'AA==', sampleRate: 24000, durationMs: 10, bytes: 1 }; };
+    const audio = [];
+    const stream = { emit: (event) => audio.push(event), callId: 'c1', pendingText: '', suppress: false, finished: false, closed: false, pieces: [], queue: [], active: 0, firstDone: false, textDone: false, ready: new Map(), nextIndex: 0, failure: null, waiters: [] };
+    host.appendTurnStreamText(stream, '你好呀，这回是来真的聊天，还是又接着测我？');
+    host.flushTurnStreamText(stream);
+    await host.waitTurnStreamAudio(stream);
+    assert.deepEqual(ttsTexts, ['你好呀，', '这回是来真的聊天，还是又接着测我？']);
+    assert.equal(audio.length, 2);
+    assert.equal(audio[0].type, 'audio'); assert.equal(audio[0].text, '你好呀，'); assert.equal(audio[1].text, '这回是来真的聊天，还是又接着测我？');
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });

@@ -150,7 +150,7 @@ window.__ModuleLoader__.load({
       return '本地语音模型部署没有完成，请检查网络连接和磁盘空间后重试。';
     }
     function cloneSettings(settings) { return JSON.parse(JSON.stringify(settings)); }
-    const VAD_CONFIG = Object.freeze({ silenceMs: 700, pollMs: 40, calibrateMs: 350, startGateMs: 320 });
+    const VAD_CONFIG = Object.freeze({ silenceMs: 400, pollMs: 30, calibrateMs: 350, startGateMs: 320 });
     function modelText(model) { return model && model.model ? model.model : '未知模型'; }
     function pcm16ToBase64(pcm) {
       const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength); let binary = ''; const chunk = 0x8000;
@@ -292,7 +292,7 @@ window.__ModuleLoader__.load({
         }
       }
       resetTurnState() {
-        this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
+        try { if (this.turnController) this.turnController.abort(); } catch {} this.turnController = null; this.processing = false; this.ended = false; this.error = ''; this.captions = []; this.memoryNotice = null; this.muted = false; this.lastMemorySeen = null; this.stage = null;
         this.clearSilenceTimers(); this.stopReveal(true); clearInterval(this.memoryTimer); this.memoryTimer = null; clearTimeout(this.noticeTimer); this.noticeTimer = null; this.stopMicWork(); this.stopPlayback();
         this.captionSeq = 0; this.lastUserSpeechAt = 0;
       }
@@ -457,24 +457,78 @@ window.__ModuleLoader__.load({
         const value = String(text || '').trim(); if (!value || !this.call || this.processing || this.ended || this.destroyed) return false;
         this.stopMicWork(); await this.runTurn(value); return true;
       }
-      async runTurn(text) {
-        this.processing = true; this.error = ''; this.noteUserSpeech();
+      async streamTurnedReply(text, signal) {
+        let response;
+        try {
+          response = await fetch(new URL("whale-voice-call/api/call.turn-stream", document.baseURI).toString(), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ callId: this.call.id, text }), signal });
+        } catch (error) { if (error && error.name === "AbortError") throw error; throw new Error("连接 DSH 主机失败：" + (error && error.message || error)); }
+        const contentType = response.headers && typeof response.headers.get === "function" ? String(response.headers.get("content-type") || "") : "";
+        if (!response.ok || !response.body || typeof response.body.getReader !== "function" || !/ndjson|event-stream/.test(contentType)) {
+          let body = null; try { body = await response.json(); } catch {}
+          if (body && body.ok === false && body.error) { const error = new Error(body.error.message || "操作失败"); error.code = body.error.code || "UNKNOWN"; throw error; }
+          const error = new Error("stream unavailable"); error.code = "STREAM_UNSUPPORTED"; throw error;
+        }
+        const ctx = this.ensurePlayCtx(); if (!ctx) throw new Error("当前环境不能播放音频。"); try { await ctx.resume(); } catch {}
+        this.stopPlayback();
+        const gen = ++this.playbackGen; this.playbackSources = []; this.playbackPromises = []; this.nextPlayAt = ctx.currentTime + 0.015; this.activeSources = 0; this.audioStartedAt = 0;
+        let entry = null; let finalValue = null; let streamError = null;
+        const reader = response.body.getReader(); const decoder = new TextDecoder(); let buffer = "";
+        const handleEvent = (event) => {
+          if (!event || typeof event !== "object") return;
+          if (event.type === "audio") {
+            if (gen !== this.playbackGen || this.ended || this.destroyed || !this.call) return;
+            const piece = String(event.text || "");
+            if (!entry) { entry = this.pushCaption("assistant", "", { animate: true, visibleChars: 0 }); this.reveal = { entryId: entry.id, text: "", cues: [], searchFrom: 0 }; this.phase = "speaking"; this.status = "正在说话…"; this.emit(); }
+            const info = this.enqueuePcm(ctx, event.audioBase64, event.sampleRate || 24000);
+            const start = entry.text.length; entry.text += piece; entry.visibleChars = Math.min(entry.visibleChars || 0, entry.text.length);
+            if (this.reveal && this.reveal.entryId === entry.id) { this.reveal.text = entry.text; this.reveal.cues.push({ start, end: entry.text.length, startAt: info.startAt, duration: Math.max(0.08, info.duration) }); this.reveal.searchFrom = entry.text.length; this.ensureRevealTimer(); }
+          } else if (event.type === "done") { finalValue = event.value || {}; }
+          else if (event.type === "error") { const info = event.error || {}; const error = new Error(info.message || "流式回合失败"); error.code = info.code || "UNKNOWN"; streamError = error; }
+        };
+        try {
+          while (true) {
+            const { value, done } = await reader.read(); if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            let index;
+            while ((index = buffer.indexOf("\n")) >= 0) { const line = buffer.slice(0, index).trim(); buffer = buffer.slice(index + 1); if (line) { try { handleEvent(JSON.parse(line)); } catch {} } }
+            if (streamError) throw streamError;
+          }
+          buffer += decoder.decode();
+          if (buffer.trim()) { try { handleEvent(JSON.parse(buffer.trim())); } catch {} }
+        } finally { try { if (reader.releaseLock) reader.releaseLock(); } catch {} }
+        if (streamError) throw streamError;
+        if (!finalValue) throw new Error("通话回复意外中断");
+        if (!entry && finalValue.assistantText) { entry = this.pushCaption("assistant", String(finalValue.assistantText), { animate: true, visibleChars: String(finalValue.assistantText).length }); }
+        else if (entry && this.reveal && this.reveal.entryId === entry.id) { this.reveal.text = entry.text; }
+        if (finalValue.stage) this.stage = Object.assign({}, finalValue.stage, { at: Date.now() });
+        const promises = this.playbackPromises.slice(); if (promises.length > 0) await Promise.all(promises);
+        if (gen === this.playbackGen) this.finishReveal();
+        this.emit();
+        return true;
+      }
+      async runTurn(text) {        this.processing = true; this.error = ''; this.noteUserSpeech();
         this.pushCaption('user', text, { animate: true });
         this.phase = 'thinking'; this.status = ''; this.emit();
         let assistantEntry = null;
         try {
           if (!this.call) throw new Error('通话已经结束，请重新拨打。');
-          const result = await api('call.turn', { callId: this.call.id, text });
+          const controller = typeof AbortController === 'function' ? new AbortController() : null; this.turnController = controller;
+          let streamed = false;
+          try { streamed = await this.streamTurnedReply(text, controller ? controller.signal : undefined); }
+          catch (error) { if (!error || error.code !== 'STREAM_UNSUPPORTED') throw error; }
+          if (streamed) return;
+          const result = await api('call.turn', { callId: this.call.id, text }, controller ? controller.signal : undefined);
           if (this.destroyed || this.ended || !this.call || !result) return;
           assistantEntry = this.pushCaption('assistant', result.assistantText || '', { animate: true, visibleChars: 0 });
           this.emit();
           await this.speakSegments(result.segments || [], result.callId, { entry: assistantEntry, stage: result.stage, text: result.assistantText || '' });
         } catch (error) {
-          if (!this.destroyed) {
+          try { this.stopPlayback(); } catch {}
+          if (!this.destroyed && !(error && error.name === 'AbortError')) {
             if (assistantEntry && assistantEntry.visibleChars === 0) assistantEntry.visibleChars = assistantEntry.text.length;
             this.error = error && error.message || String(error); this.emit();
           }
-        } finally { if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
+        } finally { this.turnController = null; if (!this.destroyed) { this.processing = false; if (!this.ended && this.call) await this.afterTurnReady(); } }
       }
       async afterTurnReady() {
         if (this.ended || !this.call || this.processing) return;
@@ -621,6 +675,7 @@ window.__ModuleLoader__.load({
       async end() {
         if (this.ended || !this.call || this.phase === 'ending') return;
         const callId = this.call.id; const midReply = this.isMidReplyActive();
+        try { if (this.turnController) this.turnController.abort(); } catch {}
         this.ended = true; this.phase = 'ending'; this.status = '正在挂断…'; this.clearSilenceTimers(); this.stopMicWork(); this.stopPlayback(); clearInterval(this.memoryTimer); this.memoryTimer = null; this.processing = false; this.emit();
         try {
           const result = await api('call.end', { callId, midReply });
@@ -1087,13 +1142,6 @@ window.__ModuleLoader__.load({
       for (let i = 0; i < steps; i++) { v += ((target - p) * stiffness - v * damping) * h; p += v * h; }
       return [p, v];
     }
-    const LIVE2D_GESTURE_POSES = {
-      chest_hand: { Movement2: 1, Param56: 1, Param57: 0, Param62: 0.034, Param59: 0.476, Param60: 0.86, Param61: 0.002 },
-      finger_up: { Movement1: 0, Movement3: 1, Param56: 1, Param57: 0, Param40: 1, Param36: 0, Param39: 0.322, Param41: 0.702, Param42: 0, Param43: 0 },
-      grass: { Movement1: 1, Movement3: 0, Param56: 1, Param57: 0, Param36: 0.04, Param39: 0.2, Param41: -0.732, Param42: 0, Param43: 0 },
-    };
-    const LIVE2D_GESTURE_DEFAULTS = { Movement1: 0, Movement2: 0, Movement3: 0, Param36: 0, Param39: 0, Param40: 0, Param41: 0, Param42: 0, Param43: 0, Param56: 1, Param57: 0, Param59: 0, Param60: 0, Param61: 0, Param62: 0 };
-    const LIVE2D_BODY_GESTURES = new Set(['nod', 'tilt', 'lean_in', 'soft_shake']);
     const MOOD_RECIPES = {
       neutral: { idle: 'idle', energy: 0.5, smile: 0.14, eyeSmile: 0.10, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.06 },
       shy: { idle: 'relax', energy: 0.35, smile: 0.20, eyeSmile: 0.16, blush: 0.62, fang: 0.10, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.08 },
@@ -1111,38 +1159,17 @@ window.__ModuleLoader__.load({
       const recipe = MOOD_RECIPES[moodName] || MOOD_RECIPES.neutral;
       return recipe.idle === 'relax' || Number(silentMs) >= 10000 ? 'relax' : 'idle';
     }
-    /** Pick one context-appropriate gesture for the whole reply; the avatar never cycles through a gesture carousel. */
-    function selectLive2DGesture(text, stage, moodName) {
-      const source = String(text || '').replace(/\s+/g, ''); const emotion = stage && stage.emotion || 'neutral';
-      if (source.length < 5) return 'none';
-      if (/谢谢|感谢|记得|在乎|陪你|心疼|抱抱|对不起|抱歉|别难过|辛苦|喜欢你|照顾|一直在/.test(source)) return 'chest_hand';
-      if (/才不告诉你|秘密|嘿嘿|逗你|才不是|休想|想得美/.test(source)) return /才不告诉你|秘密|嘿嘿/.test(source) ? 'grass' : 'finger_up';
-      if (emotion === 'playful') return /哼|才不|逗你/.test(source) ? 'finger_up' : 'tilt';
-      if (emotion === 'confused' || emotion === 'thinking' || /为什么|怎么回事|我想想|让我想想|嗯？|嗯\?/.test(source)) return 'tilt';
-      if (emotion === 'sad' || /别怕|过来|听我说|悄悄|难过|委屈/.test(source)) return 'lean_in';
-      if (emotion === 'angry' || /哼|不理你|讨厌/.test(source)) return 'soft_shake';
-      if (/当然|好呀|好的|知道|没问题|行吧|对呀|可以/.test(source)) return 'nod';
-      if (emotion === 'happy' || emotion === 'excited') return /[？?]/.test(source) ? 'tilt' : 'nod';
-      if (emotion === 'shy' || emotion === 'surprised') return 'tilt';
-      if (/[？?]/.test(source)) return /为什么|怎么|什么/.test(source) ? 'tilt' : 'lean_in';
-      if (/[!！]/.test(source)) return 'finger_up';
-      if (/啦|呀|嘛|呢|吧/.test(source)) return 'tilt';
-      if (source.length >= 12) return 'nod';
-      if (moodName === 'shy') return 'chest_hand';
-      return 'none';
-    }
     /**
      * The main conversation model may self-direct its avatar with the hidden stage comment.
-     * Valid values from the model win; missing or invalid values fall back to the local mood/gesture logic.
+     * Valid values from the model win; missing or invalid values fall back to the local mood logic.
+     * The avatar no longer performs hand or body gestures: only natural idle posture and micro-motion remain.
      */
     function resolveReplyDirection(stage, replyText, userText) {
       const fromModel = Boolean(stage && stage.source === 'model');
       const modelFace = fromModel && typeof stage.face === 'string' && Object.prototype.hasOwnProperty.call(MOOD_RECIPES, stage.face) ? stage.face : '';
       const moodName = modelFace || selectLive2DMood(replyText, userText, stage);
-      const isGesture = name => name === 'none' || Object.prototype.hasOwnProperty.call(LIVE2D_GESTURE_POSES, name) || LIVE2D_BODY_GESTURES.has(name);
-      const gestureName = fromModel && isGesture(stage.gesture) ? stage.gesture : selectLive2DGesture(replyText, stage, moodName);
       const idlePreference = fromModel && (stage.idle === 'idle' || stage.idle === 'relax') ? stage.idle : '';
-      return { moodName, gestureName, idlePreference, source: fromModel ? 'model' : 'infer' };
+      return { moodName, idlePreference, source: fromModel ? 'model' : 'infer' };
     }
     class Live2DDriver {
       constructor({ vendor, model, engine, stageAssets }) {
@@ -1153,22 +1180,20 @@ window.__ModuleLoader__.load({
         const idManager = vendor.CubismFramework && typeof vendor.CubismFramework.getIdManager === 'function' ? vendor.CubismFramework.getIdManager() : null;
         const getHandle = name => { if (!idManager || !this.present.has(name)) return null; try { return idManager.getId(name); } catch { return null; } };
         this.paramHandles = {}; for (const name of ['ParamMouthOpenY', 'ParamEyeLOpen', 'ParamEyeROpen', 'ParamBreath', 'ParamEyeBallX', 'ParamEyeBallY', 'ParamBodyAngleX', 'ParamBodyAngleY', 'ParamBodyAngleZ', 'ParamAngleX', 'ParamAngleY', 'ParamAngleZ', 'ParamBrowLY', 'ParamBrowRY', 'ParamMouthForm', 'EyeSmile', 'ShoulderY']) { const handle = getHandle(name); if (handle) this.paramHandles[name] = handle; }
-        this.gestureHandles = {}; for (const name of Object.keys(LIVE2D_GESTURE_DEFAULTS)) { const handle = getHandle(name); if (handle) this.gestureHandles[name] = handle; }
         this.keyHandles = {}; for (let i = 1; i <= 13; i++) { const handle = getHandle('key' + i); if (handle) this.keyHandles['key' + i] = handle; }
         this.blinkStart = 0; this.nextBlinkAt = performance.now() + 2400 + Math.random() * 3000; this.blinkOpen = 1; this.writeState = null;
-        this.speakEnergy = 0; this.lastSpeaking = false; this.mouthSmooth = 0; this.eyeSmoothX = 0; this.eyeSmoothY = 0;
+        this.speakEnergy = 0; this.lastSpeaking = false; this.mouthSmooth = 0; this.eyeSmoothX = 0; this.eyeSmoothY = 0; this.breathPhaseValue = 0;
         this.face = { smile: 0.14, eyeSmile: 0.10, blush: 0, fang: 0, tears: 0, sweat: 0, smug: 0, squeeze: 0, brow: 0.06, energy: 0.5 };
-        this.moodName = 'neutral'; this.idleMode = 'idle'; this.idleRelax = 0; this.lastActivityAt = performance.now();
+        this.moodName = 'neutral'; this.idleMode = 'idle'; this.idleRelax = 0; this.lastActivityAt = performance.now(); this.stageSeenAt = 0;
         this.idlePreference = '';
         // Smooth state blends, listening/thinking latches, speech tail and spring-damper motion state.
         this.listeningWeight = 0; this.thinkingWeight = 0; this.listeningLatched = false; this.thinkingLatched = false; this.listeningTilt = 0; this.nextListenNodAt = 0; this.listenNodStart = 0; this.thinkingSide = 1;
         this.speechTail = 0; this.tailStart = 0;
         this.followX = 0; this.followVX = 0; this.followY = 0; this.followVY = 0; this.followZ = 0; this.followVZ = 0;
-        this.gestureName = 'none'; this.gestureIsHand = false; this.gestureStartAt = 0; this.gestureWeight = 0; this.gestureProgress = 0; this.gestureActive = false; this.gestureClosing = false; this.gestureCloseStart = 0; this.gestureCloseFrom = 0; this.gestureDone = true;
         this.onBeforeModelUpdate = () => this.writeParameters();
         this.im.on('beforeModelUpdate', this.onBeforeModelUpdate);
       }
-      beginStage(_stage, _now) { /* Expressions stay neutral; liveliness is driven by smooth micro-motion and one chosen gesture. */ }
+      beginStage(_stage, _now) { /* Expressions stay neutral; liveliness is driven only by natural posture, breathing and smooth micro-motion. */ }
       startReply(now) {
         const reply = this.engine && this.engine.reveal && this.engine.reveal.text || '';
         const captions = this.engine && Array.isArray(this.engine.captions) ? this.engine.captions : []; let userText = '';
@@ -1176,16 +1201,14 @@ window.__ModuleLoader__.load({
         const stage = this.engine && this.engine.stage || null;
         const direction = resolveReplyDirection(stage, reply, userText);
         this.moodName = direction.moodName; this.idlePreference = direction.idlePreference;
-        this.gestureName = direction.gestureName;
-        this.gestureIsHand = Object.prototype.hasOwnProperty.call(LIVE2D_GESTURE_POSES, this.gestureName);
-        this.gestureActive = false; this.gestureClosing = false; this.gestureDone = this.gestureName === 'none' || !(this.gestureIsHand || LIVE2D_BODY_GESTURES.has(this.gestureName));
-        this.gestureWeight = 0; this.gestureProgress = 0; this.gestureStartAt = now + 420 + Math.random() * 180;
       }
       update(dtMs) {
         const dt = Math.max(0.001, Math.min(0.05, (Number(dtMs) || 16.7) / 1000)); const now = performance.now();
         const phase = this.engine && this.engine.phase; const audioAt = Number(this.engine && this.engine.audioStartedAt) || 0;
         const speaking = phase === 'speaking' && audioAt > 0 && now >= audioAt; const wasSpeaking = this.lastSpeaking;
         if (speaking && !wasSpeaking) this.startReply(now);
+        // A streamed reply delivers its model-directed stage after audio starts; apply it as soon as it arrives.
+        const lateStage = this.engine && this.engine.stage; if (lateStage && lateStage.at && lateStage.at !== this.stageSeenAt) { this.stageSeenAt = lateStage.at; const lateDirection = resolveReplyDirection(lateStage, '', ''); this.moodName = lateDirection.moodName; this.idlePreference = lateDirection.idlePreference; }
         if (speaking) this.speechTail = 0;
         else if (!wasSpeaking && this.speechTail > 0) {
           const tp = Math.max(0, Math.min(1, (now - this.tailStart) / 600));
@@ -1193,8 +1216,6 @@ window.__ModuleLoader__.load({
         }
         if (!speaking && wasSpeaking) {
           this.speechTail = 1; this.tailStart = now;
-          if (!this.gestureDone && (this.gestureActive || this.gestureWeight > 0)) { this.gestureActive = false; this.gestureClosing = true; this.gestureCloseStart = now; this.gestureCloseFrom = this.gestureWeight; }
-          else { this.gestureActive = false; this.gestureWeight = 0; this.gestureDone = true; }
         }
         this.lastSpeaking = speaking;
         const listening = !speaking && Boolean(this.engine && this.engine.autoActive && this.engine.speechHeard);
@@ -1227,19 +1248,6 @@ window.__ModuleLoader__.load({
         let listenNod = 0;
         if (this.listenNodStart) { const np = (now - this.listenNodStart) / 400; if (np >= 1) this.listenNodStart = 0; else listenNod = Math.sin(Math.PI * Math.max(0, np)); }
         this.speakEnergy += ((speaking ? 1 : 0) - this.speakEnergy) * (1 - Math.exp(-dt / (speaking ? 0.32 : 0.55)));
-        if (!this.gestureDone && this.gestureClosing) {
-          const p = Math.max(0, Math.min(1, (now - this.gestureCloseStart) / 550)); this.gestureWeight = this.gestureCloseFrom * (1 - smootherStep(p));
-          if (p >= 1) { this.gestureWeight = 0; this.gestureClosing = false; this.gestureDone = true; }
-        } else if (!this.gestureDone && speaking) {
-          if (!this.gestureActive && now >= this.gestureStartAt) { this.gestureActive = true; this.gestureStartAt = now; }
-          if (this.gestureActive) {
-            const t = (now - this.gestureStartAt) / 1000; const rise = 0.55, hold = 0.85, fall = 0.72; const total = rise + hold + fall;
-            if (t >= total) { this.gestureWeight = 0; this.gestureProgress = 1; this.gestureActive = false; this.gestureDone = true; }
-            else if (t < rise) { this.gestureWeight = smootherStep(t / rise); this.gestureProgress = t / total; }
-            else if (t < rise + hold) { this.gestureWeight = 1; this.gestureProgress = t / total; }
-            else { this.gestureWeight = 1 - smootherStep((t - rise - hold) / fall); this.gestureProgress = t / total; }
-          }
-        }
         if (!this.blinkStart && now >= this.nextBlinkAt) this.blinkStart = now;
         if (this.blinkStart) {
           const p = (now - this.blinkStart) / 250;
@@ -1248,7 +1256,7 @@ window.__ModuleLoader__.load({
         } else this.blinkOpen = 1;
         let mouth = 0; try { mouth = this.engine && typeof this.engine.readMouthOpen === 'function' ? this.engine.readMouthOpen(dt) : 0; } catch {}
         this.mouthSmooth += (mouth - this.mouthSmooth) * (1 - Math.exp(-dt / 0.16));
-        const t = now / 1000; const energy = (1 + 0.45 * this.speakEnergy) * (0.86 + 0.28 * this.face.energy); const mouthLift = this.mouthSmooth * this.speakEnergy; const w = this.gestureWeight; const p = this.gestureProgress;
+        const t = now / 1000; const energy = (1 + 0.45 * this.speakEnergy) * (0.86 + 0.28 * this.face.energy); const mouthLift = this.mouthSmooth * this.speakEnergy;
         // Mood drives facial micro-expression targets; all changes are low-pass filtered to avoid expression pops.
         const recipe = MOOD_RECIPES[this.moodName] || MOOD_RECIPES.neutral;
         const specialTarget = recipe.smug > 0.01 ? 'smug' : recipe.squeeze > 0.01 ? 'squeeze' : 'none';
@@ -1273,7 +1281,9 @@ window.__ModuleLoader__.load({
         const driftHeadY = smoothNoise(t / 4.8, 6.4) * 1.8;
         const driftHeadZ = smoothNoise(t / 3.9, 7.8) * 2.8 + smoothNoise(t / 1.9, 8.3) * 0.8;
         const breathPeriod = 3.8 + 0.6 * relax;
-        const breathPhase = t * 2 * Math.PI / breathPeriod + 0.18 * smoothNoise(t / 5.3, 11.2);
+        // Accumulate phase from dt so a tiny period change can never rewind the phase by t/period (which caused frame-rate tremors after long uptime).
+        this.breathPhaseValue = (this.breathPhaseValue + dt * 2 * Math.PI / breathPeriod) % (2 * Math.PI);
+        const breathPhase = this.breathPhaseValue + 0.18 * smoothNoise(t / 5.3, 11.2);
         const breath = 0.5 + 0.5 * Math.sin(breathPhase);
         const breathWave = Math.sin(breathPhase - 0.15 * 2 * Math.PI / breathPeriod);
         let sway = driftBodyX * amp;
@@ -1288,16 +1298,6 @@ window.__ModuleLoader__.load({
         if (lw > 0.001) { headZ += this.listeningTilt * lw; headY -= 0.6 * lw + 4.0 * listenNod * lw; bodyY -= 0.35 * lw; }
         if (tw > 0.001) { headY += 1.6 * tw + 0.35 * smoothNoise(t / 2.6, 61.7) * tw; headZ += 0.9 * smoothNoise(t / 3.1, 62.4) * tw; bodyY += 0.15 * tw; }
         headX = Math.max(-9, Math.min(9, headX)); headY = Math.max(-10, Math.min(10, headY)); headZ = Math.max(-9, Math.min(9, headZ));
-        if (w > 0) {
-          if (this.gestureIsHand) {
-            if (this.gestureName === 'chest_hand') { headZ -= 1.0 * w; headY += 0.5 * w; }
-            else if (this.gestureName === 'finger_up') { headZ += 1.2 * w; headX += 0.8 * w; }
-            else if (this.gestureName === 'grass') { headZ += 1.6 * w; headY -= 0.4 * w; }
-          } else if (this.gestureName === 'nod') { const bump = Math.pow(Math.sin(Math.PI * 2 * p), 2); headY -= 3.2 * bump * w; bodyY -= 0.4 * bump * w; }
-          else if (this.gestureName === 'tilt') { headZ += 5.5 * w; headX += 1.2 * w; }
-          else if (this.gestureName === 'lean_in') { bodyY -= 2.1 * w; headY += 0.8 * w; }
-          else if (this.gestureName === 'soft_shake') { headX += 2.6 * Math.sin(Math.PI * 4 * p) * w; }
-        }
         // Head leads and the torso follows through an underdamped spring; eyes counter the final head/torso pose.
         const followX = springUpdate(this.followX, this.followVX, headX * 0.20, 36, 10.8, dt);
         const followY = springUpdate(this.followY, this.followVY, headY * 0.15, 36, 10.8, dt);
@@ -1317,16 +1317,12 @@ window.__ModuleLoader__.load({
         const mouthForm = Math.max(-0.35, Math.min(0.62, this.face.smile + 0.06 * mouthLift));
         const eyeSmile = Math.max(0, Math.min(0.5, this.face.eyeSmile + 0.06 * mouthLift));
         const eyeKeys = { key1: 0, key2: this.face.tears, key3: 0, key4: 0, key5: eyeSpecial && eyeSpecial[0] === 'squeeze' ? eyeSpecial[1] : 0, key6: eyeSpecial && eyeSpecial[0] === 'smug' ? eyeSpecial[1] : 0, key7: this.face.blush, key8: 0, key9: this.face.fang, key10: 0, key11: 0, key12: 0, key13: this.face.sweat };
-        const pose = this.gestureIsHand && LIVE2D_GESTURE_POSES[this.gestureName] ? LIVE2D_GESTURE_POSES[this.gestureName] : null;
-        const gestureValues = {}; const gestureWeight = pose ? w : 0;
-        for (const [name, base] of Object.entries(LIVE2D_GESTURE_DEFAULTS)) { const target = pose && Object.prototype.hasOwnProperty.call(pose, name) ? pose[name] : base; gestureValues[name] = base + (target - base) * gestureWeight; }
-        this.writeState = { mouth, breath, shoulderY, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, eyeKeys, gestureValues, idleMode: this.idleMode, mood: this.moodName, listeningWeight: lw, thinkingWeight: tw, speechTail: this.speechTail };
+        this.writeState = { mouth, breath, shoulderY, eyeOpen: this.blinkOpen, eyeX: this.eyeSmoothX, eyeY: this.eyeSmoothY, sway, swayZ, bodyY, headX, headY, headZ, browL, browR, mouthForm, eyeSmile, eyeKeys, idleMode: this.idleMode, mood: this.moodName, listeningWeight: lw, thinkingWeight: tw, speechTail: this.speechTail };
       }
       writeParameters() {
         const state = this.writeState; if (!state) return; const cm = this.cm;
         const set = (name, value) => { const handle = this.paramHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } };
         set('ParamMouthOpenY', state.mouth); set('ParamEyeLOpen', state.eyeOpen); set('ParamEyeROpen', state.eyeOpen); set('ParamBreath', state.breath); set('ParamEyeBallX', state.eyeX); set('ParamEyeBallY', state.eyeY); set('ParamBrowLY', state.browL); set('ParamBrowRY', state.browR); set('ParamMouthForm', state.mouthForm); set('EyeSmile', state.eyeSmile);
-        for (const [name, value] of Object.entries(state.gestureValues || {})) { const handle = this.gestureHandles[name]; if (handle) { try { cm.setParameterValueById(handle, value); } catch {} } }
         for (const [id, handle] of Object.entries(this.keyHandles)) { try { cm.setParameterValueById(handle, (state.eyeKeys && state.eyeKeys[id]) || 0); } catch {} }
         try {
           const add = (name, value) => { const handle = this.paramHandles[name]; if (handle) cm.addParameterValueById(handle, value); };
@@ -2274,6 +2270,6 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, selectLive2DGesture, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

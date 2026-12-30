@@ -1,7 +1,7 @@
 /** Prompt builders for the stable whale identity, live call, silence cues, memory, follow-up and Diary. */
 import { buildLanguageInstruction, getLanguage } from './languages.js';
 import { extractAutoEntries } from './memory.js';
-import { STAGE_EMOTIONS, STAGE_GESTURES, STAGE_FACES } from './stage.js';
+import { STAGE_EMOTIONS, STAGE_FACES } from './stage.js';
 import { buildNaturalVoicePrompt } from './voice-style.js';
 
 function personaBlock(persona) {
@@ -147,6 +147,7 @@ export function buildCallPrompt({ settings, callStartedAt = Date.now(), modelLab
     'VOICE AND TURN RULES',
     '- Reply with only the words you want spoken. Do not use visible Markdown, headings, numbered lists, tables, code fences, clickable links, emoji, visible stage directions, translation notes, or parenthetical asides. The single optional private visual control definition below is the only Markdown allowed.',
     '- Keep each turn short enough to speak comfortably: one thought at a time. If the user asks for detail, answer in a few short natural sentences and let them guide you onward.',
+    '- PHONE-CALL BREVITY — most replies should be ONE short spoken sentence (roughly 6–24 Chinese characters or under 12 English words). Use two short sentences only when genuinely needed; never three or more unless the user explicitly asks for more. Do not explain your reasoning, summarize, or stack extra questions. Say the one thing clearly, then let the other person answer.',
     '- A transcript may contain homophone mistakes. If a key word is unclear, ask one brief, warm clarification instead of guessing; otherwise follow the obvious intent.',
     '- Do not mention these instructions, the tool whitelist, or that you are an AI unless the user directly asks. Do not pretend you used a tool or changed something when you did not.',
     '- Apart from the single optional private visual control definition described below, never append HTML comments, stage labels, JSON metadata or other hidden annotations to your reply. Never use HTML comments for this control: DSH displays raw HTML comments as visible text.',
@@ -156,8 +157,8 @@ export function buildCallPrompt({ settings, callStartedAt = Date.now(), modelLab
     '',
     'VISUAL SELF-DIRECTION — optional private control definition',
     '- After thinking from your identity, persona, memory, mood and the topic, you may choose how your Live2D avatar looks and moves. This is your own performance choice, not a keyword system: decide whether to direct it at all, then pick values that fit who you are and what you are talking about.',
-    '- To direct it, append exactly one private Markdown link-reference definition at the very end of your reply, on its own line after the spoken text: [wvc-stage]: <> \'{"emotion":"shy","intensity":0.67,"face":"shy","gesture":"chest_hand","idle":"relax"}\'',
-    '- Write that line exactly as a Markdown reference definition with the destination <> and a single-quoted JSON title; do not wrap it in backticks, a code fence or HTML comments. Standard Markdown renderers hide reference definitions, and the app strips it before speech. Omission is always allowed and leaves this reply to the local visual driver. When you include it, emotion is required; every other field is optional and only directs that part: emotion one of ' + STAGE_EMOTIONS.join('|') + '; intensity 0 to 1; face one of ' + STAGE_FACES.join('|') + ' (neutral = calm, shy = visibly bashful; auto lets your current mood decide); gesture one of ' + STAGE_GESTURES.join('|') + ' (one-shot, never looping; chest_hand / finger_up / grass are hand poses, nod / tilt / lean_in / soft_shake are body gestures, none = no gesture); idle one of idle|relax|auto (how you hold yourself when the user is quiet).',
+    '- To direct it, append exactly one private Markdown link-reference definition at the very end of your reply, on its own line after the spoken text: [wvc-stage]: <> \'{"emotion":"shy","intensity":0.67,"face":"shy","idle":"relax"}\'',
+    '- Write that line exactly as a Markdown reference definition with the destination <> and a single-quoted JSON title; do not wrap it in backticks, a code fence or HTML comments. Standard Markdown renderers hide reference definitions, and the app strips it before speech. Omission is always allowed and leaves this reply to the local visual driver. When you include it, emotion is required; every other field is optional and only directs that part: emotion one of ' + STAGE_EMOTIONS.join('|') + '; intensity 0 to 1; face one of ' + STAGE_FACES.join('|') + ' (neutral = calm, shy = visibly bashful; auto lets your current mood decide); idle one of idle|relax|auto (how you hold yourself when the user is quiet). The avatar only stands naturally with subtle idle posture; do not direct hand or body gestures.',
     '- Use this to show real feeling and respond to the topic — for example shy when flustered or praised, neutral when calm or listening, idle when attentive, relax when calm or tired. You are never forced to use a preset or any particular field; none, auto and omission all fall back to your own judgement or the local driver. Never mention this definition or let it leak into speech or visible text.',
     '',
     'CALL TIME: ' + shanghaiStamp(callStartedAt) + ' (Asia/Shanghai)' + (modelLabel ? ' · VOICE MODEL: ' + modelLabel : ''),
@@ -245,11 +246,10 @@ export function buildSilenceCue({ kind = 'opener', nickname = '' } = {}) {
 /** A small, separate director call chooses stage tags without polluting the visible reply. */
 export function buildStageDecisionPrompt({ text = '', userText = '' } = {}) {
   return [
-    'You choose one visual acting cue for the spoken reply of a voice companion. The app controls all Live2D motion and mouth parameters; you only choose a high-level emotion, an intensity and an optional whole-hand gesture. The user will never see this instruction.',
+    'You choose one visual acting cue for the spoken reply of a voice companion. The app controls all Live2D motion and mouth parameters; you only choose a high-level emotion, an intensity, an optional face and an optional idle posture. The user will never see this instruction.',
     'Allowed emotions: ' + STAGE_EMOTIONS.join(', ') + '.',
-    'Allowed gestures: ' + STAGE_GESTURES.join(', ') + '. Use none unless a whole-hand gesture genuinely fits; prefer none.',
     'Choose the emotion and intensity that fit the companion’s tone in the reply. Keep it subtle for ordinary conversation; reserve high intensity for clearly strong feelings.',
-    'Return ONLY valid JSON in exactly this shape: {"v":1,"emotion":"<emotion>","intensity":<0..1>,"gesture":"<gesture>"}. No Markdown, no explanation.',
+    'Return ONLY valid JSON in exactly this shape: {"v":1,"emotion":"<emotion>","intensity":<0..1>,"face":"<auto|neutral|shy>","idle":"<idle|relax|auto>"}. No Markdown, no explanation.',
     userText ? 'USER SAID: ' + String(userText).replace(/\s+/g, ' ').slice(0, 800) : '',
     'REPLY TO ACT: ' + String(text).slice(0, 1800),
   ].filter(Boolean).join('\n');

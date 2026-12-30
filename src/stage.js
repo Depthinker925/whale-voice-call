@@ -1,6 +1,5 @@
 /** Pure helpers for the hidden stage tags in call replies and silence decisions. */
 export const STAGE_EMOTIONS = Object.freeze(['neutral', 'happy', 'excited', 'shy', 'sad', 'angry', 'surprised', 'confused', 'thinking', 'playful']);
-export const STAGE_GESTURES = Object.freeze(['none', 'chest_hand', 'finger_up', 'grass', 'nod', 'tilt', 'lean_in', 'soft_shake']);
 export const STAGE_FACES = Object.freeze(['auto', 'neutral', 'shy']);
 // Legacy HTML comments are still parsed for compatibility, but DSH renders raw HTML comments as visible text.
 // The current protocol uses a Markdown link-reference definition, which standard renderers hide.
@@ -16,8 +15,6 @@ export function normalizeStage(value) {
   intensity = Math.max(0, Math.min(1, intensity));
   intensity = Math.round(intensity * 3) / 3;
   const out = { v: 1, emotion, intensity: Math.round(intensity * 100) / 100 };
-  const rawGesture = typeof value.gesture === 'string' ? value.gesture.trim().toLowerCase() : '';
-  if (STAGE_GESTURES.includes(rawGesture)) out.gesture = rawGesture;
   const rawFace = typeof value.face === 'string' ? value.face.trim().toLowerCase() : '';
   if (STAGE_FACES.includes(rawFace) && rawFace !== 'auto') out.face = rawFace;
   const rawIdle = typeof value.idle === 'string' ? value.idle.trim().toLowerCase() : '';
@@ -52,7 +49,7 @@ function countMatches(text, re) { const found = text.match(re); return found ? f
 /** Local, conservative fallback when the model omits or breaks its hidden stage tag. */
 export function inferStage(text) {
   const source = String(text ?? '').replace(/\s+/g, ' ').trim();
-  if (!source) return { v: 1, emotion: 'neutral', intensity: 0.33, gesture: 'none' };
+  if (!source) return { v: 1, emotion: 'neutral', intensity: 0.33 };
   const exclamations = countMatches(source, /[!！]/g); const questions = countMatches(source, /[?？]/g);
   const patterns = [
     ['shy', /害羞|脸红|不好意思|羞死|别看我|都怪你/],
@@ -71,7 +68,7 @@ export function inferStage(text) {
   if (emotion === 'neutral' && questions >= 2) emotion = 'confused';
   const strong = exclamations >= 2 || /太|超|好想|真的好|特别/.test(source);
   const intensity = emotion === 'neutral' ? 0.33 : (strong ? 0.67 : 0.33);
-  return { v: 1, emotion, intensity, gesture: 'none' };
+  return { v: 1, emotion, intensity };
 }
 
 /** Parse the small silence decision reply as strict JSON. Anything unclear means stay quiet. */
