@@ -51,6 +51,8 @@ window.__ModuleLoader__.load({
     function assetUrl(path) { return new URL('whale-voice-call/api/' + path, document.baseURI).toString(); }
     function hangupSoundUrl(name) { return assetUrl('hangup-sound?name=' + encodeURIComponent(name === 'glass' ? 'glass' : 'wood')); }
     let progressFramesPromise = null;
+    let progressAtlasPromise = null;
+    let progressAtlasReady = null;
     function decodeProgressFrame(text, y0) {
       const rows = []; if (!text) return rows;
       for (const rowText of String(text).split('/')) {
@@ -64,6 +66,31 @@ window.__ModuleLoader__.load({
     function loadProgressFrames() {
       if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=2'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
       return progressFramesPromise;
+    }
+    /** Bake the 96 traced frames once into two 400x130 transparent atlases; 180fps playback becomes two small GPU blits per tick. */
+    function prepareProgressAtlas() {
+      if (progressAtlasPromise) return progressAtlasPromise;
+      progressAtlasPromise = loadProgressFrames().then(data => new Promise(resolve => {
+        if (!data || !Array.isArray(data.frames) || !data.frames.length || typeof document === 'undefined') { resolve(null); return; }
+        const cellW = 400, cellH = 130, cols = 4, rows = 12, perAtlas = 48, total = Math.min(96, data.frames.length), y0 = Number(data.y0) || 170, levels = Number(data.levels) || 15;
+        const targets = [];
+        for (let i = 0; i < 2; i++) { const canvas = document.createElement('canvas'); canvas.width = cols * cellW; canvas.height = rows * cellH; const ctx = canvas.getContext('2d'); if (!ctx) { resolve(null); return; } targets.push({ canvas, ctx }); }
+        const atlas = { cellW, cellH, cols, rows, perAtlas, total, y0, levels, atlases: targets.map(item => item.canvas) };
+        let index = 0;
+        const paint = (limit) => {
+          const end = Math.min(total, index + limit);
+          for (; index < end; index++) {
+            const rowsData = decodeProgressFrame(data.frames[index], y0);
+            const which = index < perAtlas ? 0 : 1; const local = index % perAtlas; const col = local % cols; const row = Math.floor(local / cols); const ctx = targets[which].ctx;
+            ctx.save(); ctx.beginPath(); ctx.rect(col * cellW, row * cellH, cellW, cellH); ctx.clip(); ctx.translate(col * cellW, row * cellH); ctx.scale(0.5, 0.5); ctx.fillStyle = '#ffffff';
+            for (const [rowY, runs] of rowsData) for (const run of runs) { ctx.globalAlpha = run[2] / levels; ctx.fillRect(run[0], rowY - y0, run[1], 1); }
+            ctx.restore();
+          }
+          if (index < total) setTimeout(() => paint(2), 0); else { progressAtlasReady = atlas; resolve(atlas); }
+        };
+        paint(2);
+      })).catch(error => { progressAtlasPromise = null; try { console.warn('[whale-voice-call] progress atlas unavailable', error && error.message || error); } catch {} return null; });
+      return progressAtlasPromise;
     }
     /** Progress is driven only by real generated units (LLM characters + synthesized PCM bytes), never by a timer. */
     function generationProgress(llmChars, ttsBytes, ttsExpectedBytes) {
@@ -1019,33 +1046,42 @@ window.__ModuleLoader__.load({
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
 function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
 
-    // The reference progress bar is traced frame by frame into transparent vector runs and
-    // drawn directly onto a 400x130 canvas (30fps, no atlas, no bitmap, no CSS filter).
-    // Progress comes from the host's real streamed LLM character count and TTS byte count.
-    function WaitingProgress({ stage, callId }) {
+    // The reference progress bar is traced frame by frame into transparent vector runs and baked
+    // into two small atlases. Playback uses requestAnimationFrame (display refresh rate, up to
+    // 180Hz) and cross-fades adjacent frames, so progress is continuous; at most one source frame
+    // per tick is crossed, so no frame is ever skipped. Real counts drive the live target, while
+    // the final walk to frame 95 runs as its own visual finish after audio is already playing.
+    function WaitingProgress({ active, callId, onFinished }) {
       const canvasRef = useRef(null);
+      const activeRef = useRef(active === true); activeRef.current = active === true;
+      const onFinishedRef = useRef(onFinished); onFinishedRef.current = onFinished;
       useEffect(() => {
-        loadProgressFrames();
+        prepareProgressAtlas();
         const canvas = canvasRef.current; if (!canvas || typeof canvas.getContext !== 'function') return undefined;
         const context = canvas.getContext('2d'); if (!context) return undefined;
         canvas.width = 400; canvas.height = 130;
         const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
-        let data = null; let frame = -1; let stopped = false; let reading = false; let pollTimer = 0; let shown = 0; let last = 0; let displayFrame = 0;
+        let atlas = progressAtlasReady; let stopped = false; let reading = false; let pollTimer = 0; let fallbackFinishTimer = 0; let raf = 0; let last = 0;
+        let displayFrame = 0; let finishStarted = false; let finishSpeed = 90; let done = false;
         let counts = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0 };
-        loadProgressFrames().then(result => { if (!stopped && result) data = result; });
+        prepareProgressAtlas().then(result => { if (!stopped && result) atlas = result; });
         const readProgress = () => {
           if (stopped || reading || !callId) return;
           reading = true;
           api('call.progress', { callId }).then(value => { if (!stopped && value) counts = { llmChars: Math.max(0, Number(value.llmChars) || 0), ttsBytes: Math.max(0, Number(value.ttsBytes) || 0), ttsExpectedBytes: Math.max(0, Number(value.ttsExpectedBytes) || 0) }; }).catch(() => {}).finally(() => { reading = false; if (!stopped) pollTimer = setTimeout(readProgress, 120); });
         };
-        const paintFrame = index => {
-          if (!data || index === frame) return;
-          frame = index;
+        const paintAtlas = frameValue => {
+          if (!atlas) return;
+          const maxIndex = atlas.total - 1; const value = clamp(frameValue, 0, maxIndex);
+          const low = Math.floor(value); const high = Math.min(maxIndex, low + 1); const frac = value - low;
           context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130);
-          context.setTransform(0.5, 0, 0, 0.5, 0, 0); context.fillStyle = '#ffffff';
-          const rows = decodeProgressFrame(data.frames[index], data.y0); const levels = Number(data.levels) || 15;
-          for (let r = 0; r < rows.length; r++) { const rowY = rows[r][0] - data.y0; const runs = rows[r][1]; for (let j = 0; j < runs.length; j++) { const run = runs[j]; context.globalAlpha = run[2] / levels; context.fillRect(run[0], rowY, run[1], 1); } }
-          context.globalAlpha = 1; context.setTransform(1, 0, 0, 1, 0, 0);
+          const draw = (index, alpha) => {
+            if (alpha <= 0.001) return;
+            const which = index < atlas.perAtlas ? 0 : 1; const local = index % atlas.perAtlas; const col = local % atlas.cols; const row = Math.floor(local / atlas.cols);
+            context.globalAlpha = alpha;
+            context.drawImage(atlas.atlases[which], col * atlas.cellW, row * atlas.cellH, atlas.cellW, atlas.cellH, 0, 0, atlas.cellW, atlas.cellH);
+          };
+          draw(low, 1 - frac); if (high !== low) draw(high, frac); context.globalAlpha = 1;
         };
         const paintFallback = progress => {
           context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, 400, 130); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
@@ -1053,23 +1089,51 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
           if (front < 352) { context.strokeStyle = '#ffffff'; context.lineWidth = 8; context.lineCap = 'round'; context.beginPath(); context.moveTo(front + 4, 65); context.lineTo(356, 65); context.stroke(); }
           context.globalAlpha = 1;
         };
-        const tick = () => {
-          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-          const dt = last ? Math.min(0.1, Math.max(0.001, (now - last) / 1000)) : 0.03; last = now;
-          const target = generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes);
-          if (data) {
-            const targetFrame = clamp((target - 0.04) / 0.92, 0, 1) * (data.frames.length - 1);
-            displayFrame = advanceProgressFrame(displayFrame, targetFrame, 1);
-            paintFrame(clamp(Math.floor(displayFrame), 0, data.frames.length - 1));
+        const finish = () => {
+          if (done) return; done = true; stopped = true; clearTimeout(pollTimer); clearTimeout(fallbackFinishTimer); if (raf) cancelAnimationFrame(raf);
+          if (onFinishedRef.current) onFinishedRef.current();
+        };
+        const tick = (now) => {
+          if (stopped) return;
+          const dt = last ? Math.min(0.1, Math.max(0.001, (now - last) / 1000)) : 0.016; last = now;
+          const activeNow = activeRef.current === true;
+          if (atlas) {
+            clearTimeout(fallbackFinishTimer); fallbackFinishTimer = 0;
+            const maxIndex = atlas.total - 1; let targetFrame;
+            if (activeNow) {
+              const live = Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes));
+              targetFrame = clamp((live - 0.04) / 0.92, 0, 1) * maxIndex; finishStarted = false;
+            } else {
+              targetFrame = maxIndex;
+              if (!finishStarted) { finishStarted = true; const remaining = Math.max(0, maxIndex - displayFrame); finishSpeed = remaining > 0 ? Math.max(90, remaining / 0.4) : 90; }
+            }
+            const maxStep = Math.min(1, (activeNow ? 90 : finishSpeed) * dt);
+            displayFrame = advanceProgressFrame(displayFrame, targetFrame, maxStep);
+            paintAtlas(displayFrame);
+            if (!activeNow && displayFrame >= maxIndex - 0.0001) { finish(); return; }
           } else {
-            shown += (target - shown) * (1 - Math.exp(-dt / 0.12)); paintFallback(shown);
+            const target = activeNow ? Math.min(0.85, generationProgress(counts.llmChars, counts.ttsBytes, counts.ttsExpectedBytes)) : 1;
+            paintFallback(target);
+            if (!activeNow) { if (!fallbackFinishTimer) fallbackFinishTimer = setTimeout(finish, 500); }
+            else if (fallbackFinishTimer) { clearTimeout(fallbackFinishTimer); fallbackFinishTimer = 0; }
           }
+          raf = requestAnimationFrame(tick);
         };
         pollTimer = setTimeout(readProgress, 120);
-        const timer = setInterval(tick, 33);
-        return () => { stopped = true; clearTimeout(pollTimer); clearInterval(timer); };
+        raf = requestAnimationFrame(tick);
+        return () => { stopped = true; clearTimeout(pollTimer); clearTimeout(fallbackFinishTimer); if (raf) cancelAnimationFrame(raf); };
       }, [callId]);
-      return h('canvas', { ref: canvasRef, className: 'wvc-call-progress-canvas', width: 400, height: 130, role: 'img', 'aria-label': stage === 'speaking' ? '语音合成进度' : '模型生成进度' });
+      return h('canvas', { ref: canvasRef, className: 'wvc-call-progress-canvas', width: 400, height: 130, role: 'img', 'aria-label': active ? '等待回应进度' : '回应进度收尾' });
+    }
+
+    function CallProgress({ active, callId }) {
+      const [visible, setVisible] = useState(active === true);
+      useEffect(() => { if (active) setVisible(true); }, [active]);
+      if (!active && !visible) return null;
+      return h('div', { className: 'wvc-call-waiting', role: 'status', 'aria-label': '等待回应' },
+        h('div', { className: 'wvc-call-waiting-glow', 'aria-hidden': true }),
+        h(WaitingProgress, { active: active === true, callId, onFinished: () => setVisible(false) })
+      );
     }
 
     const COMPOSER_CALL_CSS = [
@@ -1600,7 +1664,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       useEffect(() => {
         if (!ui.open) return undefined;
         let cancelled = false;
-        loadProgressFrames();
+        prepareProgressAtlas();
         autoStartedRef.current = false; leavingRef.current = false; closedRef.current = false; pinnedRef.current = true;
         setBoot(null); setSnap(EMPTY_SNAPSHOT); setHasEngine(false); setLoadError(''); setDialogError(''); setBusyAction(false); setLeaving(false); setNowTick(Date.now());
         api('bootstrap', { includeSessions: false }).then(value => { if (!cancelled) setBoot(value); }).catch(error => { if (!cancelled) setLoadError(error && error.message || String(error)); });
@@ -1684,7 +1748,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
         const centerLabel = '说话';
         return h('div', { className: 'wvc-call-controls' },
-          snapshot.waiting ? h('div', { className: 'wvc-call-waiting', role: 'status', 'aria-label': '等待回应' }, h('div', { className: 'wvc-call-waiting-glow', 'aria-hidden': true }), h(WaitingProgress, { stage: snapshot.phase === 'speaking' ? 'speaking' : 'thinking', callId: call && call.id })) : null,
+          h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id }),
           h('div', { className: 'wvc-controls-row' },
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
             h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, disabled: speaking || busyPhase, 'aria-label': '说话', title: '说话' }, MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
