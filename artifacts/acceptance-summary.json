@@ -402,5 +402,26 @@
       "previous": "35db8af",
       "feature": "1e51cdc"
     }
+  },
+  "round13": {
+    "recordedAt": "2026-12-30T02:42:50.228Z",
+    "tests": {
+      "passed": 57,
+      "total": 57
+    },
+    "checks": [
+      "确认 DSH 前端 MarkdownText 会把原始 HTML 节点当文本渲染（case \"html\" 且 omitHtml=false），所以旧协议 <!--wvc-stage ...--> 会出现在会话回复中；语音与通话转写仍已被宿主剥离",
+      "通话提示词改用标准 Markdown 链接引用定义：[wvc-stage]: <> '{\"emotion\":\"shy\",\"intensity\":0.67,\"face\":\"shy\",\"gesture\":\"chest_hand\",\"idle\":\"relax\"}'；DSH 渲染器对 definition 节点返回 null，标准 Markdown 也隐藏引用定义；提示词明确禁止 HTML 注释、代码块包裹",
+      "stage.js 同时解析新引用定义与旧 HTML 注释，并从朗读/转写文本中剥离；新格式优先。旧历史消息中已发送的 HTML 注释无法撤回，新回复使用不可见格式",
+      "pure 测试断言提示词不再含 <!--wvc-stage 而含 [wvc-stage]: <>；新增引用定义解析用例；Host 改用新格式回复测试；57 项自动测试全部通过"
+    ],
+    "limitations": [
+      "已经存在于会话历史中的旧 HTML 注释仍会显示，无法在不篡改历史消息的情况下撤回",
+      "需用户再发起一轮通话确认新回复的舞台定义在真实 DSH 界面中不可见"
+    ],
+    "git": {
+      "previous": "6278261",
+      "feature": "8162f6a"
+    }
   }
 }

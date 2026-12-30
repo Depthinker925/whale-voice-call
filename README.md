@@ -65,6 +65,21 @@
 | ![几何大胆](artifacts/style-samples/sample-geometric.png) | ![Outrun](artifacts/style-samples/sample-outrun.png) | ![macOS 毛玻璃](artifacts/style-samples/sample-macos.png) |
 
 
+## 第十一轮：隐藏舞台控制文本不再显示（2026-12-30）
+
+### 1. 现象
+
+- 用户反馈模型回复时直接显示了 `<!--wvc-stage {"emotion":"shy",...}-->`。该注释虽已从语音与通话转写中剥离，但仍留在主会话的 assistant 文本里；检查 DSH 前端 `MarkdownText` 源码确认：`case "html"` 在 `omitHtml=false` 时直接返回原文本，因此 HTML 注释会显示出来。
+
+### 2. 修复
+
+- 通话提示词改为要求模型在回复末尾单独一行写入**标准 Markdown 链接引用定义**：`[wvc-stage]: <> '{"emotion":"shy","intensity":0.67,"face":"shy","gesture":"chest_hand","idle":"relax"}'`。DSH 的 Markdown 渲染器对 `definition` 节点返回 `null`（已核对前端源码 `case "definition": return null`），标准 Markdown 同样不会显示引用定义；宿主仍会在 TTS 前剥离该行。
+- 提示词明确禁止用 HTML 注释承载舞台控制（DSH 会显示成文本），并要求不放入代码块或行内代码；可选性、字段含义与旧协议完全一致。
+- `stage.js` 同时解析并剥离新旧两种格式：新格式（引用定义）优先，旧 HTML 注释继续兼容；任何格式都不会进入朗读文本或通话转写。
+- 已经发出的历史消息中旧 HTML 注释无法撤回；新回复使用不可见格式。
+- 测试已更新：断言提示词不再包含 `<!--wvc-stage` 而包含 `[wvc-stage]: <>`；新增引用定义解析断言；Host 测试改用新格式模型回复。57 项全部通过。
+
+
 ## 第十轮：说话时头部抖动根因修复（2026-12-30）
 
 ### 1. 现象与复现
@@ -133,10 +148,10 @@
 
 ### 3. 把表情与动作交给主模型自主选择
 
-- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（`auto` 或 `neutral` / `shy`）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏控制注释 `<!--wvc-stage {...} -->`；不要求每轮必用，也没有关键词到表情的硬绑定。
+- 通话规则新增 `VISUAL SELF-DIRECTION`：明确提供可选表情（`auto` 或 `neutral` / `shy`）、一次性手势列表与 `idle/relax/auto`，由主模型结合人设、记忆、当前心情和话题自行决定是否在回复末尾附上隐藏舞台控制（第八轮使用 HTML 注释；因 DSH 会显示 HTML 注释，第十一轮改为更隐蔽的 Markdown 引用定义，详见第十一轮）；不要求每轮必用，也没有关键词到表情的硬绑定。
 - 提示词修复了此前“禁止一切 HTML 注释”与舞台控制规则相互冲突的两句话；并注明注释会在朗读前剥离，不会出现在字幕与通话转写中。
 - 宿主在 `finalizeSpokenReply` 用 `parseStageMarker` 剥离并校验；有效值标记 `source: 'model'`，未提供或字段无效时 `source: 'infer'` 回落本地心情/手势选择。客户端 `resolveReplyDirection` 让模型给出的 `face / gesture / idle` 优先；`auto`、`none` 与无效值分别按约定回落，不会把角色锁死。
-- 真实通话日志（表情精简前）确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`；通话转写只保留口语正文，`wvc-stage` 注释被正确剥离。现在可选 `face` 仅剩 `auto / neutral / shy`，旧值会被解析器忽略并回落本地。
+- 真实通话日志（表情精简前）确认主模型两次自主选择：开场 `warm + tilt + relax`，回应动作话题时 `playful + nod + relax`；通话转写只保留口语正文，舞台控制文本被正确剥离。现在可选 `face` 仅剩 `auto / neutral / shy`，旧值会被解析器忽略并回落本地。
 - 真实界面截图（精简前）：[开场：warm / tilt / relax](artifacts/ui-call-motion-opener-round8.webp)、[回应（旧版 playful）：nod / relax](artifacts/ui-call-motion-reply-round8.webp)。
 
 ### 4. 关于下载的 Blender / ActorCore 与 GitHub Live2D 动作包
@@ -418,15 +433,16 @@ pnpm test
 
 最近验证（2026-12-30，DSH 0.4.0-rc.1）：
 
-- **自动测试 57 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、7 种语境动作、VAD 700ms、有机动作/缓动、表情与 idle 选择、模型自导 `face/gesture/idle` 的注释解析/宿主剥离/禁用表情忽略/优先级回退、二阶弹簧阻尼、Live2DDriver 的倾听/思考/语毕缓冲状态测试，以及口型音量不得驱动头身的高频回归测试。
+- **自动测试 57 项全通过**：在第四轮 48 项基础上，新增原始 PCM 自动录音、静音裁切、整句 TTS 缓冲回归、7 种语境动作、VAD 700ms、有机动作/缓动、表情与 idle 选择、模型自导 `face/gesture/idle` 的解析/宿主剥离/禁用表情忽略/优先级回退、二阶弹簧阻尼、Live2DDriver 的倾听/思考/语毕缓冲状态测试、口型音量不得驱动头身的高频回归测试，以及不可见 Markdown 引用定义协议的提示词/解析/宿主测试。
 - **本轮文案**：中文 `locale/zh.json` 与英文 `package.json` 介绍已按用户指定互换为最终文案；默认人设 GLM 描述加入“又称嘎啦嘛”并统一标点。
+- **隐藏舞台控制**：确认 DSH 渲染器会把原始 HTML 注释按文本显示；提示词改用 Markdown 引用定义，解析器兼容旧 HTML 注释并都从朗读文本剥除；57 项测试通过。已发出的历史消息中的旧 HTML 注释无法撤回。
 - **自然动画与颤抖根因修复**：初版仅调整重音弹簧未解决。后在真实 Cubism 引擎中逐帧记录全部 509 个参数，定位到回话时口型音量直接驱动 `headY`/`bodyY`；已完全切断口型与重音到头部/身体的链路（口型仅驱动面部），保留慢速头身跟随与呼吸/倾听/思考/手势/语毕缓冲。强音节包络下说话段 `ParamAngleY` 最大帧间二阶变化由 0.119 降到 0.001，新增回归测试通过；最终主观观感需用户真实通话复核。
-- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`（旧版；现在这些表情均已禁用，并补充断言确认旧值不再被接受或由本地配方生成）；通话转写只包含口语正文，`wvc-stage` 注释未泄漏。
+- **模型自导动作实测**：真实通话中模型开场自主选择 `warm / tilt / relax`，追问动作时选择 `playful / nod / relax`（旧版；现在这些表情均已禁用，并补充断言确认旧值不再被接受或由本地配方生成）；通话转写只包含口语正文。**第十一轮修复后，舞台控制改用 DSH 渲染器不显示的 Markdown 引用定义，避免出现在聊天消息中。**
 - **表情逐项审查**：后台渲染 `neutral / warm / happy / excited / shy / tender / sad / pout / curious / surprised` 共 10 张 900×900 截图（`artifacts/face-review/`，含总览图与 `index.html` 画廊）；用户亲自查看后确认只保留 **neutral + shy**，其余 8 种与 playful 全部移除。
 - **GitHub 动作包**：`live2d-master.zip` 中 579 个 `motion3.json` 无一与大肥鱼参数完全匹配（最佳 50%，典型 26%–33%），且许可证无法确认；不导入第三方动作。
 - **Blender 文件**：两个 ActorCore 包已解压检查，确认为 3D Character Creator 人形 FBX，无法直接绑定 Live2D 模型；已通过提问工具请用户提供模型专用 `.motion3.json` / `.exp3.json`。临时解压目录已清理。
 - **真实设置页与历史验证**：标题、版本对齐、链接按钮、记忆恢复默认、去 AI 味提示与内嵌 Live2D 模型均沿用第七轮验收结果；手机端 Live2D 保持开启。
-- **回退点**：第十轮根因修复提交为 `1e51cdc`，上一稳定提交为 `35db8af`；第九轮功能为 `fbb6920`，第八轮主功能为 `f9269fa`，表情修正为 `6edf6d7`、`a8bdc47`。
+- **回退点**：第十一轮隐藏文本修复提交为 `8162f6a`，上一稳定提交为 `6278261`；第十轮根因修复为 `1e51cdc`，第九轮功能为 `fbb6920`，第八轮主功能为 `f9269fa`，表情修正为 `6edf6d7`、`a8bdc47`。
 
 ## 许可
 
