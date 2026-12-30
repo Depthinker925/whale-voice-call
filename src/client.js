@@ -104,7 +104,7 @@ window.__ModuleLoader__.load({
       const from = Number.isFinite(current) ? current : 0; const to = Number.isFinite(target) ? target : from;
       return to > from ? Math.min(to, from + Math.max(0, Number(maxStep) || 0)) : from;
     }
-    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 9 });
+    const PROGRESS_CREEP = Object.freeze({ cap: 0.78, tauSeconds: 4.5 });
     /** Slow asymptotic creep used only while waiting, so the bar never looks frozen when generation stalls. */
     function progressCreepRatio(elapsedSeconds) {
       const elapsed = Math.max(0, Number(elapsedSeconds) || 0);
@@ -1012,6 +1012,7 @@ window.__ModuleLoader__.load({
       ".wvc-stage-loading{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:rgba(6,12,24,.4)}",
       ".wvc-stage-loading .wvc-spinner{width:16px;height:16px;border-width:1.5px}",
       ".wvc-stage-debug{position:absolute;left:50%;top:8%;transform:translateX(-50%);z-index:5;padding:5px 10px;border-radius:9px;background:rgba(0,0,0,.62);color:#fff;font-size:11px;line-height:1.4;white-space:nowrap;pointer-events:none}",
+      ".wvc-call-captions-wrap{position:relative;z-index:4;flex:0 0 auto}",
       ".wvc-call-captions{position:relative;z-index:4;flex:0 0 auto;height:clamp(88px,21vh,156px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:8px 2px 4px;padding:6px 2px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%)}",
       ".wvc-call-captions::-webkit-scrollbar{display:none}",
       ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto}",
@@ -1785,9 +1786,11 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         return h('div', { className: 'wvc-stage' }, h(Live2DStage, { engine: engineRef.current, settings: boot && boot.settings, live2dInfo: boot && boot.live2d }));
       }
       function renderCaptions() {
-        if (hideCaptions) return null;
-        return h('div', { className: 'wvc-call-captions', ref: captionsRef, onScroll: handleScroll, role: 'log', 'aria-label': '通话文字' },
-          visibleCaptions.map(entry => h('div', { key: entry.id, className: 'wvc-call-bubble wvc-call-bubble--' + entry.role + (entry.animate ? ' wvc-call-bubble--enter' : '') }, entry.shown))
+        return h('div', { className: 'wvc-call-captions-wrap' },
+          h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id }),
+          hideCaptions ? null : h('div', { className: 'wvc-call-captions', ref: captionsRef, onScroll: handleScroll, role: 'log', 'aria-label': '通话文字' },
+            visibleCaptions.map(entry => h('div', { key: entry.id, className: 'wvc-call-bubble wvc-call-bubble--' + entry.role + (entry.animate ? ' wvc-call-bubble--enter' : '') }, entry.shown))
+          )
         );
       }
       function renderControls() {
@@ -1798,7 +1801,6 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
         const centerLabel = '说话';
         return h('div', { className: 'wvc-call-controls' },
-          h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id }),
           h('div', { className: 'wvc-controls-row' },
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
             h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, disabled: speaking || busyPhase, 'aria-label': '说话', title: '说话' }, MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),

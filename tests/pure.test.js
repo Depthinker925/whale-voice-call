@@ -383,6 +383,8 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
   assert.ok(source.includes("phoneAccessReady ? h('button'") && source.includes("'手机访问'"), 'settings shows the phone access indicator beside synthesis status');
   assert.ok(source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'green phone access badge exposes the local HTTPS call portal');
+  assert.ok(source.includes("className: 'wvc-call-captions-wrap'") && source.includes("h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id })"), 'waiting progress is anchored above the top of the call captions');
+  assert.ok(source.indexOf("className: 'wvc-call-captions-wrap'") < source.indexOf("h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id })"), 'progress mounts within the captions wrapper');
   assert.ok(source.includes('.wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}') && source.includes('wvc-badge--action wvc-badge--quiet') && source.includes('wvc-badge--bad wvc-badge--action wvc-badge--quiet'), 'phone access badge uses the same text color and weight as static synthesis badge');
 });
 
