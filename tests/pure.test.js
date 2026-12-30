@@ -252,11 +252,12 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!prompt.includes('在海边灯塔工作'));
   assert.ok(!prompt.includes('用户喜欢雨声'));
   assert.match(prompt, /VISUAL SELF-DIRECTION/);
-  assert.ok(prompt.includes('<!--wvc-stage'), 'the call prompt offers the optional private visual control comment to the model');
+  assert.ok(prompt.includes('[wvc-stage]: <>'), 'the call prompt offers the hidden visual control definition to the model');
+  assert.ok(!prompt.includes('<!--wvc-stage'), 'visible HTML comments are no longer requested');
   assert.match(prompt, /Omission is always allowed/);
   assert.match(prompt, /face one of auto\|neutral\|shy/);
-  assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control comment');
-  assert.match(prompt, /Do not use Markdown, headings, numbered lists/);
+  assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control definition');
+  assert.match(prompt, /Do not use visible Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
   const noSearch = buildCallPrompt({ settings: { ...settings, allowSearch: false } });
   assert.match(noSearch, /Do not call any tool/);
@@ -299,6 +300,9 @@ test('hidden stage tags parse and strip safely; local fallback stays conservativ
   const parsed = parseStageMarker('你好呀。\n<!--wvc-stage {"v":1,"emotion":"shy","intensity":0.7,"gesture":"chest_hand"}-->');
   assert.equal(parsed.text, '你好呀。');
   assert.deepEqual(parsed.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'chest_hand' });
+  const linked = parseStageMarker("好呀。\n\n[wvc-stage]: <> '{\"emotion\":\"shy\",\"intensity\":0.6,\"face\":\"shy\",\"gesture\":\"nod\",\"idle\":\"relax\"}'");
+  assert.equal(linked.text, '好呀。');
+  assert.deepEqual(linked.stage, { v: 1, emotion: 'shy', intensity: 0.67, gesture: 'nod', face: 'shy', idle: 'relax' });
   const directed = parseStageMarker('好呀。\n<!--wvc-stage {"emotion":"happy","intensity":0.6,"face":"shy","gesture":"nod","idle":"relax"}-->');
   assert.equal(directed.text, '好呀。');
   assert.deepEqual(directed.stage, { v: 1, emotion: 'happy', intensity: 0.67, gesture: 'nod', face: 'shy', idle: 'relax' });

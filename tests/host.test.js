@@ -146,7 +146,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
     const turn = await host.callTurn({ callId: call.id, text: '你还记得我吗？' });
     assert.equal(turn.assistantText, '当然记得，你喜欢下雨天。'); assert.deepEqual(turn.segments, ['当然记得，你喜欢下雨天。']); assert.ok(emitted.includes('done'));
-    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(injected[1].content[0].text.includes('<!--wvc-stage')); assert.ok(turn.stage && turn.stage.emotion);
+    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(injected[1].content[0].text.includes('[wvc-stage]: <>')); assert.ok(turn.stage && turn.stage.emotion);
     await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond, 'stable call rules are not re-injected when only memory changes'); await call.memoryJob;
     const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
     const ended = await host.endCall({ callId: call.id, midReply: true }); assert.equal(ended.ended, true); assert.equal(ended.midReply, true); assert.equal(host.activeCall, null);
@@ -161,7 +161,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
 test('silence nudges use a clean decision step and store only spoken assistant messages', async () => {
   const dir = await makeDir();
   const listeners = new Set(); const emitter = { on(name, fn) { if (name !== 'session/event') return () => {}; listeners.add(fn); return () => listeners.delete(fn); }, emit(name, ...args) { for (const fn of [...listeners]) fn(...args); } };
-  const session = { id: 's-nudge', seq: 0 }; let turnCounter = 0; let decisionRaw = '{"speak":false}'; let llmCalls = 0; const injected = []; const followups = []; const rawReply = '在呀，怎么啦？\n<!--wvc-stage {"emotion":"happy","intensity":0.8,"face":"shy","gesture":"nod","idle":"relax"}-->';
+  const session = { id: 's-nudge', seq: 0 }; let turnCounter = 0; let decisionRaw = '{"speak":false}'; let llmCalls = 0; const injected = []; const followups = []; const rawReply = "在呀，怎么啦？\n\n[wvc-stage]: <> '{\"emotion\":\"happy\",\"intensity\":0.8,\"face\":\"shy\",\"gesture\":\"nod\",\"idle\":\"relax\"}'";
   const agent = {
     id: 's-nudge', status: 'idle', session,
     model: { current: () => ({ provider: 'p', model: 'm' }) },

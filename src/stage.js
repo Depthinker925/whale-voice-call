@@ -2,7 +2,10 @@
 export const STAGE_EMOTIONS = Object.freeze(['neutral', 'happy', 'excited', 'shy', 'sad', 'angry', 'surprised', 'confused', 'thinking', 'playful']);
 export const STAGE_GESTURES = Object.freeze(['none', 'chest_hand', 'finger_up', 'grass', 'nod', 'tilt', 'lean_in', 'soft_shake']);
 export const STAGE_FACES = Object.freeze(['auto', 'neutral', 'shy']);
+// Legacy HTML comments are still parsed for compatibility, but DSH renders raw HTML comments as visible text.
+// The current protocol uses a Markdown link-reference definition, which standard renderers hide.
 const MARKER_RE = /<!--\s*wvc-stage\s*(\{[\s\S]{0,500}?\})\s*-->/g;
+const LINK_MARKER_RE = /^[ \t]{0,3}\[wvc-stage\]:[^\n]*(?:\n|$)/gm;
 
 export function normalizeStage(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -25,7 +28,7 @@ export function normalizeStage(value) {
 export function stageMarker(value) {
   const stage = normalizeStage(value);
   if (!stage) return '';
-  return '<!--wvc-stage ' + JSON.stringify(stage) + '-->';
+  return "[wvc-stage]: <> '" + JSON.stringify(stage) + "'";
 }
 
 /** Remove every hidden stage tag and return the first valid stage tag that is present. */
@@ -35,7 +38,12 @@ export function parseStageMarker(raw) {
   while ((match = MARKER_RE.exec(source))) {
     try { const parsed = normalizeStage(JSON.parse(match[1])); if (parsed) stage = parsed; } catch {}
   }
-  const text = source.replace(MARKER_RE, ' ').replace(/```[a-zA-Z]*\s*\n?|```/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const linkLines = source.match(LINK_MARKER_RE) || [];
+  for (const line of linkLines) {
+    const brace = line.match(/\{[\s\S]*\}/); if (!brace) continue;
+    try { const parsed = normalizeStage(JSON.parse(brace[0])); if (parsed) stage = parsed; } catch {}
+  }
+  const text = source.replace(MARKER_RE, ' ').replace(LINK_MARKER_RE, ' ').replace(/```[a-zA-Z]*\s*\n?|```/g, ' ').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
   return { text, stage };
 }
 
