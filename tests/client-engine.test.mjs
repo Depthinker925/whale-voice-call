@@ -339,6 +339,19 @@ test('Live2D driver blends listening and thinking states with breathing and spri
   } finally { driver.destroy(); }
 });
 
+test('progress is driven by real generated characters/bytes and accelerates (slow then fast)', () => {
+  const { mod } = makeHarness(); const progress = mod.__test.generationProgress;
+  assert.equal(typeof progress, 'function');
+  assert.equal(progress(0, 0), 0);
+  assert.equal(progress(-10, -1), 0);
+  const llmSteps = [0, 10, 20, 30, 40].map(value => progress(value, 0));
+  for (let i = 1; i < llmSteps.length; i++) assert.ok(llmSteps[i] > llmSteps[i - 1], 'more generated characters raise progress');
+  assert.ok((llmSteps[1] - llmSteps[0]) < (llmSteps[4] - llmSteps[3]), 'the bar starts slow and speeds up as real output accumulates');
+  assert.ok(progress(40, 0) > 0.41 && progress(40, 0) < 0.43);
+  assert.ok(progress(40, 96000) <= 0.98);
+  assert.ok(progress(10, 24000) > 0 && progress(10, 24000) < progress(40, 96000));
+});
+
 test('waiting progress stays on from sending until the complete reply audio is ready', async () => {
   const snapshots = []; const { mod } = makeHarness({ turnDelayMs: 60, speakDelayMs: 80 });
   const engine = new mod.__test.VoiceCallEngine({ preferredMode: 'auto', onSnapshot: value => snapshots.push(value) });

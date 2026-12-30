@@ -51,24 +51,62 @@ window.__ModuleLoader__.load({
     function assetUrl(path) { return new URL('whale-voice-call/api/' + path, document.baseURI).toString(); }
     function hangupSoundUrl(name) { return assetUrl('hangup-sound?name=' + encodeURIComponent(name === 'glass' ? 'glass' : 'wood')); }
     let progressFramesPromise = null;
-    function decodeProgressFrames(data) {
-      const y0 = Number(data && data.y0) || 170; const levels = Number(data && data.levels) || 15;
-      const frames = (Array.isArray(data && data.frames) ? data.frames : []).map(text => {
-        const rows = []; if (!text) return rows;
-        for (const rowText of String(text).split('/')) {
-          const cut = rowText.indexOf(':'); if (cut <= 0) continue;
-          const y = y0 + parseInt(rowText.slice(0, cut), 16); const runs = []; const rest = rowText.slice(cut + 1); if (!rest) continue;
-          for (const item of rest.split(',')) { const parts = item.split('.'); if (parts.length < 3) continue; runs.push([parseInt(parts[0], 16), parseInt(parts[1], 16), parseInt(parts[2], 16)]); }
-          if (runs.length) rows.push([y, runs]);
-        }
-        return rows;
-      });
-      return { y0, levels, frames };
+    let progressAtlasPromise = null;
+    let progressAtlasReady = null;
+    function decodeProgressFrame(text, y0) {
+      const rows = []; if (!text) return rows;
+      for (const rowText of String(text).split('/')) {
+        const cut = rowText.indexOf(':'); if (cut <= 0) continue;
+        const y = y0 + parseInt(rowText.slice(0, cut), 16); const runs = []; const rest = rowText.slice(cut + 1); if (!rest) continue;
+        for (const item of rest.split(',')) { const parts = item.split('.'); if (parts.length < 3) continue; runs.push([parseInt(parts[0], 16), parseInt(parts[1], 16), parseInt(parts[2], 16)]); }
+        if (runs.length) rows.push([y, runs]);
+      }
+      return rows;
     }
     function loadProgressFrames() {
-      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=1'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).then(decodeProgressFrames).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
+      if (!progressFramesPromise) progressFramesPromise = fetch(assetUrl('progress-frames.json?v=1'), { credentials: 'same-origin' }).then(response => { if (!response.ok) throw new Error('HTTP ' + response.status); return response.json(); }).catch(error => { progressFramesPromise = null; try { console.warn('[whale-voice-call] progress frames unavailable', error && error.message || error); } catch {} return null; });
       return progressFramesPromise;
     }
+    /** Progress is driven only by real generated units (LLM characters + synthesized PCM bytes), never by a timer. */
+    function generationProgress(llmChars, ttsBytes) {
+      const llm = Math.pow(Math.max(0, Math.min(1, (Number(llmChars) || 0) / 40)), 1.6);
+      const tts = Math.pow(Math.max(0, Math.min(1, (Number(ttsBytes) || 0) / 96000)), 1.6);
+      return Math.max(0, Math.min(0.98, 0.42 * llm + 0.56 * tts));
+    }
+    /** Bake the 96 vector frames once into two small transparent atlases (400x130 cells); playback is one drawImage per frame. */
+    function prepareProgressAtlas() {
+      if (progressAtlasPromise) return progressAtlasPromise;
+      progressAtlasPromise = loadProgressFrames().then(data => new Promise(resolve => {
+        if (!data || !Array.isArray(data.frames) || !data.frames.length || typeof document === 'undefined') { resolve(null); return; }
+        const cellW = 400, cellH = 130, cols = 4, rows = 12, perAtlas = 48, total = Math.min(96, data.frames.length), y0 = Number(data.y0) || 170, levels = Number(data.levels) || 15;
+        const targets = [];
+        for (let i = 0; i < 2; i++) { const canvas = document.createElement('canvas'); canvas.width = cols * cellW; canvas.height = rows * cellH; const ctx = canvas.getContext('2d'); if (!ctx) { resolve(null); return; } targets.push({ canvas, ctx }); }
+        const atlas = { cellW, cellH, cols, rows, perAtlas, total, y0, levels, atlases: targets.map(item => item.canvas) };
+        const lineTop = (292 - y0) * 0.5, lineCenter = lineTop + 4;
+        const roundEnd = (ctx, capX, centerX) => {
+          const pixels = ctx.getImageData(capX, lineTop, 4, 8).data; let filled = 0; for (let i = 3; i < pixels.length; i += 4) if (pixels[i] > 127) filled++;
+          if (filled < 20) return;
+          ctx.save(); ctx.beginPath(); ctx.rect(capX, lineTop, 4, 8); ctx.clip(); ctx.globalCompositeOperation = 'destination-in';
+          ctx.beginPath(); ctx.arc(centerX, lineCenter, 4, 0, Math.PI * 2); ctx.fillStyle = '#000'; ctx.fill(); ctx.restore();
+        };
+        let index = 0;
+        const paint = (limit) => {
+          const end = Math.min(total, index + limit);
+          for (; index < end; index++) {
+            const rowsData = decodeProgressFrame(data.frames[index], y0);
+            const which = index < perAtlas ? 0 : 1; const local = index % perAtlas; const col = local % cols; const row = Math.floor(local / cols); const ctx = targets[which].ctx;
+            ctx.save(); ctx.beginPath(); ctx.rect(col * cellW, row * cellH, cellW, cellH); ctx.clip(); ctx.translate(col * cellW, row * cellH); ctx.scale(0.5, 0.5); ctx.fillStyle = '#ffffff';
+            for (const [rowY, runs] of rowsData) for (const run of runs) { ctx.globalAlpha = run[2] / levels; ctx.fillRect(run[0], rowY - y0, run[1], 1); }
+            ctx.restore();
+            roundEnd(ctx, 40, 44); roundEnd(ctx, 356, 356);
+          }
+          if (index < total) setTimeout(() => paint(1), 0); else { progressAtlasReady = atlas; resolve(atlas); }
+        };
+        paint(1);
+      })).catch(error => { progressAtlasPromise = null; try { console.warn('[whale-voice-call] progress atlas unavailable', error && error.message || error); } catch {} return null; });
+      return progressAtlasPromise;
+    }
+
     const HANGUP_SOUND_OPTIONS = [
       { id: 'wood', label: '暖木轻扣（默认）', description: '两下温暖的木质轻扣，干脆低调。' },
       { id: 'glass', label: '玻璃风铃', description: '玻璃风铃下行散开，清透轻亮。' },
@@ -937,8 +975,10 @@ window.__ModuleLoader__.load({
       ".wvc-call-top{position:relative;z-index:3;flex:0 0 auto;display:flex;align-items:center;justify-content:center;height:26px;margin-bottom:2px}",
       ".wvc-call-top .wvc-timer{margin:0;font-size:25px;line-height:1;font-weight:300;letter-spacing:.06em;color:rgba(248,251,255,.92);text-shadow:0 2px 18px rgba(0,0,0,.6)}",
       ".wvc-call-spacer{flex:1 1 auto;min-height:0}",
-      ".wvc-call-waiting{position:relative;width:min(100%,420px);aspect-ratio:800/260;margin:0 auto 8px;overflow:hidden;flex:0 0 auto;pointer-events:none;background:transparent}",
-      ".wvc-call-progress-canvas{position:absolute;left:0;top:-65.38%;display:block;width:100%;height:auto;max-width:none;background:transparent}",
+      ".wvc-call-waiting{position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);width:min(calc(100vw - 32px),420px);aspect-ratio:800/260;display:flex;align-items:center;justify-content:center;pointer-events:none;z-index:4}",
+      ".wvc-call-waiting-glow{position:absolute;left:-14%;right:-14%;top:-22%;bottom:-22%;background:radial-gradient(62% 90% at 50% 50%,rgba(112,154,255,.32) 0%,rgba(73,109,215,.16) 42%,rgba(20,35,75,0) 74%);opacity:.65;animation:wvc-wait-glow 2.4s ease-in-out infinite alternate;pointer-events:none}",
+      ".wvc-call-progress-canvas{position:relative;z-index:1;display:block;width:100%;height:100%;background:transparent}",
+      "@keyframes wvc-wait-glow{0%{opacity:.3}100%{opacity:.8}}",
       ".wvc-stage{position:absolute;inset:0;z-index:0;min-height:0;border-radius:0;overflow:hidden;background:radial-gradient(120% 64% at 50% 16%,#2c4e8f 0%,#172744 38%,#080d17 74%,#04060b 100%)}",
       ".wvc-live2d-stage{position:absolute;inset:0;width:100%;height:100%;overflow:hidden}",
       ".wvc-stage-fallback{position:absolute;left:50%;top:1.2%;width:54%;max-width:none;height:auto;transform:translateX(-50%);object-fit:contain;z-index:1;pointer-events:none;user-select:none;-webkit-user-drag:none;opacity:0;transition:opacity .65s ease;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 56%,rgba(0,0,0,.55) 80%,transparent 100%)}",
@@ -951,7 +991,7 @@ window.__ModuleLoader__.load({
       ".wvc-stage-loading{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);z-index:3;display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:rgba(6,12,24,.4)}",
       ".wvc-stage-loading .wvc-spinner{width:16px;height:16px;border-width:1.5px}",
       ".wvc-stage-debug{position:absolute;left:50%;top:8%;transform:translateX(-50%);z-index:5;padding:5px 10px;border-radius:9px;background:rgba(0,0,0,.62);color:#fff;font-size:11px;line-height:1.4;white-space:nowrap;pointer-events:none}",
-      ".wvc-call-captions{position:relative;z-index:3;flex:0 0 auto;height:clamp(88px,21vh,156px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:8px 2px 4px;padding:6px 2px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%)}",
+      ".wvc-call-captions{position:relative;z-index:4;flex:0 0 auto;height:clamp(88px,21vh,156px);overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;margin:8px 2px 4px;padding:6px 2px;display:flex;flex-direction:column;gap:8px;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0,#000 86%,transparent 100%)}",
       ".wvc-call-captions::-webkit-scrollbar{display:none}",
       ".wvc-call-bubble{max-width:88%;padding:8px 12px;border-radius:15px;font-size:13.5px;line-height:1.6;word-break:break-word;flex:0 0 auto}",
       ".wvc-call-bubble--user{align-self:flex-end;background:linear-gradient(135deg,rgba(75,134,255,.97),rgba(39,93,214,.97));color:#fff;border-bottom-right-radius:5px}",
@@ -1001,45 +1041,50 @@ window.__ModuleLoader__.load({
     function CloseIcon(size) { return iconBase(size, [h('path', { key: 'a', d: 'M6 6l12 12M18 6 6 18' })]); }
 function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden': true }); }
 
-    // The reference progress bar is traced frame by frame into transparent vector runs (white
-    // with alpha). No bitmap is shipped or displayed: the Canvas redraws the measured shapes
-    // and maps real call-stage progress onto the original 96 progress frames (no background).
-    function WaitingProgress({ stage }) {
-      const canvasRef = useRef(null); const stageRef = useRef(stage); stageRef.current = stage; const framesRef = useRef(null);
+    // The reference progress bar is traced frame by frame into transparent vector runs and baked
+    // into code-generated atlases. Each tick only composites one 400x130 cell (30fps); progress
+    // comes from the host's real streamed LLM character count and synthesized TTS byte count.
+    function WaitingProgress({ stage, callId }) {
+      const canvasRef = useRef(null);
       useEffect(() => {
-        let cancelled = false;
-        loadProgressFrames().then(frames => { if (!cancelled && frames) framesRef.current = frames; });
-        return () => { cancelled = true; };
-      }, []);
-      useEffect(() => {
+        prepareProgressAtlas();
         const canvas = canvasRef.current; if (!canvas || typeof canvas.getContext !== 'function') return undefined;
         const context = canvas.getContext('2d'); if (!context) return undefined;
-        const dpr = Math.max(1, Math.min(2, Number(window.devicePixelRatio) || 1));
-        canvas.width = 800 * dpr; canvas.height = 600 * dpr;
+        canvas.width = 400; canvas.height = 130;
         const clamp = (value, a, b) => Math.max(a, Math.min(b, value));
-        let progress = 0; let last = 0; let raf = 0; let drawnFrame = -1;
-        const draw = (dt) => {
-          const target = stageRef.current === 'speaking' ? 0.92 : 0.45;
-          progress += (target - progress) * (1 - Math.exp(-dt / 0.9));
-          const mapped = clamp((progress - 0.12) / 0.88, 0, 1);
-          const data = framesRef.current; context.setTransform(dpr, 0, 0, dpr, 0, 0);
-          if (data && data.frames.length) {
-            const index = Math.min(data.frames.length - 1, Math.round(mapped * (data.frames.length - 1)));
-            if (index === drawnFrame) return;
-            drawnFrame = index; context.clearRect(0, 0, 800, 600); context.fillStyle = '#ffffff';
-            const rows = data.frames[index];
-            for (let r = 0; r < rows.length; r++) { const y = rows[r][0]; const runs = rows[r][1]; for (let j = 0; j < runs.length; j++) { const run = runs[j]; context.globalAlpha = run[2] / data.levels; context.fillRect(run[0], y, run[1], 1); } }
-            context.globalAlpha = 1; return;
-          }
-          // Until the frame data finishes loading (or if it is unavailable), draw the same white scanline.
-          drawnFrame = -1; context.clearRect(0, 0, 800, 600); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
-          context.fillRect(80 + mapped * 640, 292, (1 - mapped) * 640, 16); context.globalAlpha = 1;
+        let atlas = progressAtlasReady; let frame = -1; let stopped = false; let reading = false; let pollTimer = 0;
+        let counts = { llmChars: 0, ttsBytes: 0 }; let shown = 0; let last = 0;
+        prepareProgressAtlas().then(result => { if (result && !stopped) atlas = result; });
+        const readProgress = () => {
+          if (stopped || reading || !callId) return;
+          reading = true;
+          api('call.progress', { callId }).then(value => { if (!stopped && value) counts = { llmChars: Math.max(0, Number(value.llmChars) || 0), ttsBytes: Math.max(0, Number(value.ttsBytes) || 0) }; }).catch(() => {}).finally(() => { reading = false; if (!stopped) pollTimer = setTimeout(readProgress, 120); });
         };
-        const tick = (now) => { const dt = Math.min(0.05, Math.max(0.001, (now - (last || now)) / 1000)); last = now; draw(dt); raf = requestAnimationFrame(tick); };
-        raf = requestAnimationFrame(tick);
-        return () => { if (raf) cancelAnimationFrame(raf); };
-      }, []);
-      return h('canvas', { ref: canvasRef, className: 'wvc-call-progress-canvas', width: 800, height: 600, role: 'img', 'aria-label': '等待回应进度' });
+        const targetProgress = () => generationProgress(counts.llmChars, counts.ttsBytes);
+        const paintAtlas = index => {
+          if (!atlas || index === frame) return;
+          frame = index; context.clearRect(0, 0, 400, 130);
+          const which = index < atlas.perAtlas ? 0 : 1; const local = index % atlas.perAtlas; const col = local % atlas.cols; const row = Math.floor(local / atlas.cols);
+          context.drawImage(atlas.atlases[which], col * atlas.cellW, row * atlas.cellH, atlas.cellW, atlas.cellH, 0, 0, atlas.cellW, atlas.cellH);
+        };
+        const paintFallback = progress => {
+          context.clearRect(0, 0, 400, 130); context.fillStyle = '#ffffff'; context.globalAlpha = 0.95;
+          const erode = clamp((progress - 0.04) / 0.92, 0, 1); const front = 40 + erode * 320;
+          if (front < 352) { context.strokeStyle = '#ffffff'; context.lineWidth = 8; context.lineCap = 'round'; context.beginPath(); context.moveTo(front + 4, 65); context.lineTo(356, 65); context.stroke(); }
+          context.globalAlpha = 1;
+        };
+        const tick = () => {
+          const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          const dt = last ? Math.min(0.1, Math.max(0.001, (now - last) / 1000)) : 0.03; last = now;
+          shown += (targetProgress() - shown) * (1 - Math.exp(-dt / 0.07));
+          if (atlas) { const index = clamp(Math.round(clamp((shown - 0.04) / 0.92, 0, 1) * (atlas.total - 1)), 0, atlas.total - 1); paintAtlas(index); }
+          else paintFallback(shown);
+        };
+        pollTimer = setTimeout(readProgress, 120);
+        const timer = setInterval(tick, 33);
+        return () => { stopped = true; clearTimeout(pollTimer); clearInterval(timer); };
+      }, [callId]);
+      return h('canvas', { ref: canvasRef, className: 'wvc-call-progress-canvas', width: 400, height: 130, role: 'img', 'aria-label': stage === 'speaking' ? '语音合成进度' : '模型生成进度' });
     }
 
     const COMPOSER_CALL_CSS = [
@@ -1570,7 +1615,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       useEffect(() => {
         if (!ui.open) return undefined;
         let cancelled = false;
-        loadProgressFrames();
+        prepareProgressAtlas();
         autoStartedRef.current = false; leavingRef.current = false; closedRef.current = false; pinnedRef.current = true;
         setBoot(null); setSnap(EMPTY_SNAPSHOT); setHasEngine(false); setLoadError(''); setDialogError(''); setBusyAction(false); setLeaving(false); setNowTick(Date.now());
         api('bootstrap', { includeSessions: false }).then(value => { if (!cancelled) setBoot(value); }).catch(error => { if (!cancelled) setLoadError(error && error.message || String(error)); });
@@ -1654,7 +1699,7 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
         const modeIcon = snapshot.lanFallback || snapshot.preferredMode === 'tap' ? MicIcon(22) : WaveIcon(22);
         const centerLabel = '说话';
         return h('div', { className: 'wvc-call-controls' },
-          snapshot.waiting ? h('div', { className: 'wvc-call-waiting', role: 'status', 'aria-label': '等待回应' }, h(WaitingProgress, { stage: snapshot.phase === 'speaking' ? 'speaking' : 'thinking' })) : null,
+          snapshot.waiting ? h('div', { className: 'wvc-call-waiting', role: 'status', 'aria-label': '等待回应' }, h('div', { className: 'wvc-call-waiting-glow', 'aria-hidden': true }), h(WaitingProgress, { stage: snapshot.phase === 'speaking' ? 'speaking' : 'thinking', callId: call && call.id })) : null,
           h('div', { className: 'wvc-controls-row' },
             h('div', { className: 'wvc-control-slot' }, h('button', { type: 'button', className: 'wvc-hang-btn', onClick: handleHangup, disabled: leaving, 'aria-label': '挂断电话', title: '挂断' }, HangupIcon(28)), h('span', { className: 'wvc-control-label' }, '挂断')),
             h('div', { className: 'wvc-control-slot wvc-control-slot--center' }, h('button', { type: 'button', className: 'wvc-primary', onClick: handlePrimary, disabled: speaking || busyPhase, 'aria-label': '说话', title: '说话' }, MicIcon(30)), h('span', { className: 'wvc-control-label' }, centerLabel)),
@@ -2272,6 +2317,6 @@ function Spinner() { return h('span', { className: 'wvc-spinner', 'aria-hidden':
       ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'whale-voice-call-composer-call', order: 50, label: () => '语音通话' }, createComposerCallAction(sessions)));
     }
 
-    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
+    return { inject: ['slots', 'sessions'], apply, __test: { VoiceCallEngine, generationProgress, Live2DDriver, blobToPcm16, pcm16ToBase64, floatChunksToPcm16, sliceFloatChunks, pcmBytesToInt16, smoothNoise, smootherStep, springUpdate, VAD_CONFIG, selectLive2DMood, chooseIdleMode, resolveReplyDirection, MOOD_RECIPES, formatRefreshTime, deploymentProgress, deploymentFailureReason, deploymentStepLabel, formatBytes, computeNotificationMutes } };
   },
 });

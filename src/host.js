@@ -416,7 +416,19 @@ export class VoiceCallHost {
     const slim = Object.assign({}, options, { messages: slimMessages });
     if (!this._callContextRequests) this._callContextRequests = new WeakSet();
     this._callContextRequests.add(slim);
-    return this.ctx.llm.stream(slim);
+    const stream = this.ctx.llm.stream(slim); const self = this;
+    return (async function* () {
+      for await (const chunk of stream) {
+        if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string' && chunk.text.length) {
+          const active = self.activeCall;
+          if (active && active.id === call.id) {
+            if (!active.generation) active.generation = { llmChars: 0, ttsBytes: 0, updatedAt: Date.now() };
+            active.generation.llmChars += chunk.text.length; active.generation.updatedAt = Date.now();
+          }
+        }
+        yield chunk;
+      }
+    })();
   }
   recordDialogue(sessionId, role, text, at, model) {
     const clean = String(text ?? '').trim(); if (!clean) return null;
@@ -1040,7 +1052,7 @@ export class VoiceCallHost {
     const sel = (typeof agent.model?.current === 'function' ? agent.model.current() : null) || modelFromProjection(info.model) || modelFromProjection(fallback);
     if (!sel) throw new AppError('NO_MODEL', '所选会话没有可用的模型，请先在会话里选择一个模型。');
     const now = Date.now();
-    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null };
+    const call = { id: newId('call'), sessionId: requested, sessionTitle: info.title, model: { provider: sel.provider, model: sel.model }, startedAt: now, lastActivityAt: now, lastUserSpeechAt: now, endedAt: null, durationMs: 0, status: 'active', transcript: [], lastMemoryUpdate: null, pendingTurn: null, nudging: false, endedMidReply: false, memoryJob: null, memoryPending: false, scope: null, searchAvailable: false, lastInjectedPromptHash: null, generation: { llmChars: 0, ttsBytes: 0, updatedAt: now } };
     this.activeCall = call;
     try { await this.refreshMemoryCache(); await this.applyCallScope(call, agent); } catch (error) { this.activeCall = null; this.disposeCallScope(call); if (error instanceof AppError) throw error; throw new AppError('CALL_SETUP_FAILED', '通话安全策略初始化失败：' + (error.message || String(error))); }
     this.notifyCallEvent(agent, buildCallStartedNotice({ at: now }), 'Whale Voice Call connected', { event: 'call-connected' });
@@ -1083,6 +1095,7 @@ export class VoiceCallHost {
     const now = Date.now();
     call.lastUserSpeechAt = now;
     if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
+    call.generation = { llmChars: 0, ttsBytes: 0, updatedAt: now };
     await this.refreshMemoryCache();
     let agent; try { agent = await this.ensureAgent(call); } catch (error) { if (error instanceof AppError) throw error; throw new AppError('SESSION_RECONNECT_FAILED', '通话中的会话连接断开了：' + (error.message || String(error))); }
     if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
@@ -1140,14 +1153,21 @@ export class VoiceCallHost {
     await this.ready; const call = this.requireActive(payload.callId);
     const text = String(payload.text ?? '').trim(); if (!text) throw new AppError('EMPTY_SPEECH', '没有可朗读的文字。'); if (text.length > 5000) throw new AppError('SPEECH_TOO_LONG', '这一段文字太长，无法合成。');
     const voice = VOICES.some(item => item.id === this.state.settings.voice) ? this.state.settings.voice : 'stella';
+    const generation = call.generation || (call.generation = { llmChars: 0, ttsBytes: 0, updatedAt: Date.now() });
+    generation.ttsBytes = 0; generation.updatedAt = Date.now();
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(new Error('tts timeout')), 120000); if (timeout.unref) timeout.unref();
     try {
       const spec = this.ctx.textToSpeech.resolve({ text, voice }); const chunks = [];
-      for await (const chunk of this.ctx.textToSpeech.synthesize(spec, controller.signal)) chunks.push(Buffer.from(chunk));
+      for await (const chunk of this.ctx.textToSpeech.synthesize(spec, controller.signal)) { const bytes = Buffer.from(chunk); chunks.push(bytes); generation.ttsBytes += bytes.length; generation.updatedAt = Date.now(); }
       const pcm = Buffer.concat(chunks); if (pcm.length === 0) throw new Error('合成服务没有返回音频'); if (pcm.length % 2 !== 0) throw new Error('合成音频长度不是 16 位 PCM 的整数倍');
       return { audioBase64: pcm.toString('base64'), sampleRate: spec.provider.info.audio.sampleRate, durationMs: pcmBytesToMs(pcm.length, spec.provider.info.audio.sampleRate), bytes: pcm.length, voice: spec.voice, provider: spec.provider.info.id };
     } catch (error) { const code = error && error.code ? String(error.code).toUpperCase().replace(/-/g, '_') : 'FAILED'; throw new AppError('TTS_' + code, '云端合成没有成功：' + (error.message || String(error))); }
     finally { clearTimeout(timeout); }
+  }
+
+  async callProgress(payload = {}) {
+    await this.ready; const call = this.requireActive(payload.callId); const generation = call.generation || {};
+    return { llmChars: Math.max(0, Number(generation.llmChars) || 0), ttsBytes: Math.max(0, Number(generation.ttsBytes) || 0), updatedAt: Number(generation.updatedAt) || 0 };
   }
 
   async endCall(payload = {}) {
@@ -1395,6 +1415,7 @@ export class VoiceCallHost {
       case 'call.turn': return this.callTurn(payload);
       case 'call.nudge': return this.callNudge(payload);
       case 'call.speak': return this.callSpeak(payload);
+      case 'call.progress': return this.callProgress(payload);
       case 'call.end': return this.endCall(payload);
       case 'cards.generate': return this.cardsGenerate(payload);
       case 'cards.list': return this.cardsList();

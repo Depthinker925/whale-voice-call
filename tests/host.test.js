@@ -149,6 +149,8 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(injected[1].content[0].text.includes('[wvc-stage]: <>')); assert.ok(turn.stage && turn.stage.emotion);
     await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond, 'stable call rules are not re-injected when only memory changes'); await call.memoryJob;
     const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
+    assert.equal(call.generation.ttsBytes, 6, 'actual synthesized PCM bytes are recorded');
+    const progress = await host.callProgress({ callId: call.id }); assert.equal(progress.ttsBytes, 6); assert.equal(progress.llmChars, 0);
     const ended = await host.endCall({ callId: call.id, midReply: true }); assert.equal(ended.ended, true); assert.equal(ended.midReply, true); assert.equal(host.activeCall, null);
     assert.equal(guardDisposed, true); assert.equal(stateFlags.restricted, false);
     assert.equal(ended.call.transcript.length, 4); assert.equal(host.state.calls[call.id].status, 'ended');
@@ -659,6 +661,7 @@ test('call LLM requests keep the original system prompt and latest 20 non-system
     const options = { sessionId: 's1', system: 'ORIGINAL SYSTEM PROMPT', maxTokens: 4321, messages };
     const chunks = []; for await (const chunk of host.handleCallLlmStream(options, () => { nextCalls++; return 'passthrough'; })) chunks.push(chunk);
     assert.equal(nextCalls, 0); assert.equal(captured.length, 1);
+    assert.equal(host.activeCall.generation.llmChars, 2, 'actual streamed LLM characters are counted');
     const slim = captured[0]; assert.equal(slim.system, 'ORIGINAL SYSTEM PROMPT'); assert.equal(slim.maxTokens, 4321);
     assert.deepEqual(slim.messages.filter(item => item.role === 'system').map(item => item.content[0].text), ['ORIGINAL SYSTEM ONE', 'ORIGINAL SYSTEM TWO']);
     const nonSystem = slim.messages.filter(item => item.role !== 'system'); assert.equal(nonSystem.length, 20);
