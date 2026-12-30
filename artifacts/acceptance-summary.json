@@ -356,5 +356,28 @@
       "feature": "a8bdc47",
       "description": "7396427"
     }
+  },
+  "round11": {
+    "recordedAt": "2026-12-30T02:05:05.093Z",
+    "tests": {
+      "passed": 56,
+      "total": 56
+    },
+    "checks": [
+      "locale/zh.json meta.description 改为“专为 DeepSeek Harness 打造的电话式实时语音聊天，集成角色设定、记忆功能及对话日记卡片”；package.json description 改为“Whale Voice Call: phone-style realtime voice chat for DeepSeek Harness with persona, memory and daily cards”",
+      "src/default-persona.js 的 GLM 描述更新为：GLM又称\"嘎啦嘛\", 是黑长直狐娘, 狐耳狐尾配白尖, 黑白层叠长裙; 沉静, 稳重, 知性, 文学少女, 学术气质, 条理清晰, 克制内敛, 爱睡觉",
+      "Live2D 自然动画：0.35s 状态权重混合、0.6s 语毕缓冲、倾听固定倾斜 ±2.4°–4° 与 2–4s/0.4s 微点头、思考眼动上移/抬头/低频微晃、3.8s 呼吸（relax 4.4s）与 ShoulderY 0.15s 相位耦合、眼球低频扫视、头身弹簧跟随、真实音量 EMA/重音与语毕衰减",
+      "修复新引入的头部剧烈颤抖：重音阈值过低、冷却过短且欠阻尼弹簧速度持续叠加；改为高阈值+mouth>0.18 才触发、封顶单次速度冲量、420–680ms 冷却、k=80/c=12.5、位移限幅 ±1.2、降低头部与身体跟随幅度并加安全限幅；控制器模拟说话段最大帧间头部变化约 0.2°/帧",
+      "56 项自动测试全部通过（新增 Live2DDriver 倾听/思考/语毕缓冲状态测试与弹簧阻尼测试）；插件已重载，页面已刷新"
+    ],
+    "limitations": [
+      "自然动画与颤抖修复后的最终观感仍需用户在真实通话中确认；如仍有异常需继续检查模型物理交互",
+      "当前为 C2 平滑值噪声（Perlin 类）而非严格一维 Perlin；头发二级运动由模型自带 physics3.json 承担，不另建第三级弹簧",
+      "Did not modify locale/en.json long description; per user only zh.json and package.json were targeted"
+    ],
+    "git": {
+      "previous": "e957aa4",
+      "feature": "fbb6920"
+    }
   }
 }
