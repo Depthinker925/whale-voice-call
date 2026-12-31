@@ -1,0 +1,117 @@
+
+---
+## Whale Voice Call
+
+Transforme o DeepSeek Harness em um telefone que dá para ligar de verdade: o SenseVoice local entende o que você diz, a síntese em nuvem da DeepSeek faz a garota falar em voz alta, a garota-baleia fica na tela conversando com você, com suporte a persona e memória personalizáveis e a geração de cartões de diário da chamada.
+
+[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
+
+[Registro de alterações](CHANGELOG.pt.md)
+
+---
+## Funcionalidades do plugin
+
+- **Conversa por voz estilo telefone**: viva-voz automático ou toque para falar, reconhecimento local em tempo real, reprodução do áudio sintetizado em nuvem, exibição da conversa que pode ser ligada ou desligada livremente, com cronômetro da chamada e som de desligamento
+- **Persona e memória**: persona padrão “Dafeiyu” integrada, edição de persona, opção de linguagem coloquial, memória automática e restauração com um clique
+- **Palco Live2D**: modelo Live2D do Dafeiyu integrado; respiração, escuta, movimento da boca ao falar e expressões mudam conforme a chamada
+- **Cartões de diário da chamada**: todos os dias às 22:00, um cartão é gerado com base em conversas reais, com seis estilos disponíveis e suporte a download da imagem
+- **Detalhes de companhia**: continuação autônoma em texto após desligar, abertura proativa 5 segundos após atender, julgamento privado durante o silêncio e silenciamento opcional das notificações de sessão de plugins do DSH
+- **Expressão sem cara de IA**: restrições de estilo coloquial e prompts de persona integrados; por padrão, responde com 1–2 frases curtas e coloquiais; durante a chamada, a memória completa da persona e a conversa completa são mantidas para estabilizar o cache e reduzir custos, e os registros brutos de desenho são preservados integralmente
+- **Acesso pelo celular**: detecta o **dsh-pocket** local e oferece um endereço HTTPS local de acesso direto em Windows / Linux / macOS; páginas HTTPS podem chamar diretamente o microfone do celular, sem mais chamar a câmera; o endereço HTTP da rede local encaminha para o endereço HTTPS seguro, e também é possível recorrer ao arquivo de gravação do sistema
+---
+## Interface real
+
+| Interface da chamada: Live2D da garota-baleia               |
+| --------------------------------------------- |
+| ![Interface da chamada](artifacts/ui-call-live2d-round4.webp) |
+
+| Corporativo minimalista                                      | Cianotipia    |   Geométrico ousado  | Vidro fosco | Retrô-futurista | Estética VHS |
+| ------------------------------------------ | --- | --- | --- | --- | ---|
+| ![Corporativo minimalista](artifacts/style-samples/corporate.png) | ![Cianotipia](artifacts/style-samples/cyanotype.png)    |  ![Geométrico ousado](artifacts/style-samples/geometric.png)   | ![macOS Vidro fosco](artifacts/style-samples/macos.png) | ![Outrun Retrô-futurista](artifacts/style-samples/outrun.png) | ![Estética VHS](artifacts/style-samples/vhs.png) |
+
+---
+## Guia de uso e funcionamento
+
+> Nota: recomenda-se conectar à rede da China continental para melhorar a velocidade da `síntese em nuvem da DeepSeek`
+### Iniciar uma chamada
+- **Sessões com a predefinição Whale Voice Call** exibem uma entrada de telefone no seletor de modelo
+- O computador local e as páginas HTTPS usam o microfone da web por padrão; durante a chamada é possível alternar entre os 2 modos abaixo
+	1. **Viva-voz automático**: conversa em tempo real; a fala é enviada após uma pausa de cerca de 700ms
+	2. **Toque para falar**: toque para começar a gravar; toque de novo para encerrar e enviar a fala
+- O texto da chamada, o cronômetro e o personagem Live2D são exibidos em sincronia; é possível ativar “Ocultar o conteúdo da fala durante a chamada” nas configurações para aumentar a imersão
+### Como a chamada funciona
+1. O navegador captura PCM mono de 16 kHz e entrega ao `sensevoice-local` local para reconhecimento; a fala é gravada como mensagem comum do usuário na sessão selecionada, e a resposta da IA usa o modelo da sessão e é salva como mensagem comum da assistente
+2. A resposta é limpa e transformada em texto puro adequado para leitura em voz alta, sintetizada por inteiro pela `nuvem da DeepSeek` e reproduzida; as legendas aparecem palavra por palavra acompanhando o tempo do áudio; se a síntese falhar ou você estiver offline, um aviso é exibido e o texto é mantido
+- As sessões do Whale Voice Call mantêm o pensamento sempre desligado (`off`), para reduzir a espera e o custo
+- **Janela de contexto**: no início da chamada, o prompt de sistema completo de persona/memória daquela chamada é fixado, e a conversa completa é mantida durante a chamada; somente quando passa de cerca de 200 mensagens é feito um corte único, evitando o corte deslizante a cada rodada que invalida o cache; prompts de sistema antigos são substituídos pelo prompt completo mais recente
+- **Barra de progresso de espera**: aparece 0,5 segundo após o envio da mensagem e é movida pela quantidade real de caracteres gerados pelo LLM e de bytes de TTS; em esperas longas continua avançando devagar, sem parar; quando o áudio fica pronto, reproduz a animação de conclusão completa, independente do modelo e do áudio, sem atrasar a resposta
+- **Iniciativa e silêncio**: na versão atual, se você não falar por 5 segundos após atender, ela abre a conversa por iniciativa própria; a partir da última vez que o usuário falou, chamadas privadas em 30/60/120 segundos decidem se deve falar
+- **Continuação após desligar**: depois de desligar, a IA pode decidir por conta própria se envia uma mensagem curta de texto na sua sessão para continuar a conversa
+### Persona, memória e linguagem coloquial
+- **Persona padrão**: organizada a partir de criações da comunidade de uma personagem de IA; pode ser reescrita livremente na página “Persona”
+- **Opção de linguagem coloquial**: ativada por padrão; quando desativada, a expressão fica mais próxima de um assistente de IA comum
+- **Memória automática**: por padrão, é salva em `%USERPROFILE%\.dsh\whale-voice-call\memory.md`, mas é possível usar qualquer arquivo local `.md / .markdown / .txt`; armazena em camadas a memória central, os detalhes do dia `[YYYY-MM-DD HH:MM:SS]`, uma frase por dia `[YYYY-MM-DD]` e uma frase por mês `[YYYY-MM]`; faz a compactação automática no fim do dia / fim do mês, e os detalhes brutos do dia são arquivados em `memory-archive\` no mesmo diretório; a área de memória escrita à mão nunca é alterada automaticamente
+### Dafeiyu Live2D
+- Arte original e divisão de camadas: @[神宫凉子](https://space.bilibili.com/13737731)
+- Modelagem Live2D: @[霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
+### Cartões diários
+- Todos os dias às **22:00**, um cartão artístico é gerado para cada sessão com registro de conversa real no dia; a geração pode ser desativada nas configurações ou disparada manualmente; se o DSH estiver offline, o cartão é gerado na próxima inicialização
+- Oferece seis estilos: *Corporativo minimalista, Cianotipia, Estética VHS, Geométrico ousado, Outrun Retrô-futurista, macOS Vidro fosco*
+- A biblioteca de cartões oferece `carrossel`, `pré-visualização`, `baixar PNG / SVG` e `excluir`
+### Silenciamento de notificações
+- Com “Interceptar os avisos pop-up de outros plugins” ativado, as sessões do Whale Voice Call ficam temporariamente silenciadas nos plugins de notificação do DSH
+- Plugins compatíveis atualmente: `dsh-notify-me`
+
+---
+## Instalação
+
+```bash
+dsh plugin --profile web add whale-voice-call
+```
+
+- **Versão do DSH**: requer `>=0.2.3-alpha.3`; adaptado às diferenças de interface do 0.2.3 ao 0.4.x, e testado com carregamento real em DSH 0.2.3-alpha.3, 0.2.3-alpha.4, 0.3.0-rc.5 e 0.4.1-alpha.1; versões anteriores não têm o serviço de síntese de voz e não podem usar a funcionalidade de chamada completa
+
+Este projeto autoriza o [DSH Plugin](https://dsh-plugin.org/) a listar este repositório e exibir as informações do plugin nesse site
+
+---
+## Acesso pelo celular
+Plugin compatível: `dsh-pocket`
+- **Sinal vermelho**: `dsh-pocket` não detectado neste computador; clicar no selo chama o gerenciamento de plugins do DSH para instalar a versão mais recente do `dsh-pocket`; se a instalação automática não estiver disponível, abre a página da versão mais recente no GitHub para download manual
+- **Sinal verde**: `dsh-pocket` instalado neste computador; o selo mostra `Acesso pelo celular - clique para copiar o link` e, ao clicar, copia o link de acesso correspondente; o botão `ⓘ` ao lado abre as instruções de acesso pelo celular
+	- Prioriza a cópia do endereço HTTPS local, por padrão `https://<IP da rede local>:3443` (quando a porta está ocupada, avança automaticamente a partir de 3443); esse endereço encaminha o tráfego do celular para o `dsh-pocket` local
+	- O serviço de rede local do `dsh-pocket` usa a porta **3081** por padrão (outra `proxyPort` pode ser configurada no dsh-pocket); não use HTTP 3081 diretamente como endereço para abrir o microfone: o navegador do celular precisa abrir o link HTTPS copiado
+	- O certificado HTTPS local é gerado automaticamente pelo plugin com Node.js no Windows, Linux e macOS; depois de abrir o endereço HTTPS e permitir o aviso do certificado local, o microfone do celular pode ser chamado diretamente, e a página se adapta ao layout centralizado do celular
+	- Se o endereço HTTPS ainda não estiver pronto ou a cópia falhar, passa a copiar o link da página da web na rede local do dsh-pocket ou abre a janela de instruções; ao acessar pelo endereço HTTP, iniciar uma chamada avisa para usar o endereço HTTPS seguro, não abre a câmera, e o arquivo de gravação do sistema também pode ser usado
+
+> No celular, o Live2D vem ativado por padrão; antes do carregamento são verificados o WebGL2 e as especificações das texturas; quando não atendidos, volta para a ilustração estática
+---
+## Custos, privacidade e dados
+- **Referência de custo**: **uma chamada de 30 minutos custa cerca de ¥1,31** (cerca de ¥0,68 com o desconto por tempo limitado, sem os custos extras como busca; o valor real segue a fatura oficial da DeepSeek)
+- **Síntese em nuvem**: o texto da resposta é enviado à síntese em nuvem da DeepSeek e cobrado por caractere faturável; o custo final segue a fatura oficial da DeepSeek
+- **Chamadas extras ao modelo**: extração de memória após cada resposta, organização e resumo da memória no fim de cada dia/mês, reescrita de idioma quando necessário em cada rodada, decisão de continuação por texto após cada desligamento e Diary na geração diária dos cartões *(todas essas chamadas desativam o pensamento explicitamente)*
+- **Dados locais** *(por padrão em `%USERPROFILE%\.dsh\whale-voice-call\`)*
+	- `state.json`: configurações, resumos de chamadas, conversas em texto, metadados dos cartões, registros de exclusão etc.
+	- `memory.md`: arquivo de memória padrão (caminho configurável; contém memória central, detalhes do dia e resumos diários/mensais)
+	- `memory-archive\`: detalhes brutos da memória automática arquivados por data (não entram no contexto do modelo)
+	- `cards\`: PNG / SVG dos cartões gerados
+	- `live2d-cache\`: cache de texturas do Live2D
+	- `phone-access-https.crt / phone-access-https.key / phone-access-https.json`: certificado autoassinado, chave privada e metadados do endereço HTTPS local (o cache antigo `phone-access-https.pfx` continua compatível)
+---
+## Licença e agradecimentos
+- **Apache License 2.0**:
+	- Texto completo em [LICENSE](LICENSE)
+	- A parte do código-fonte do plugin desenvolvida por Depthinker é protegida por esta licença
+- **Partes não cobertas pela Apache-2.0**
+	- O modelo do Dafeiyu em `assets/live2d/dafeiyu/` *(incluído no repositório com permissão do autor)*
+	- Os runtimes de terceiros em `vendor/` e os dois textos originais das habilidades MIT em `docs/humanizer/`
+	- O Live2D Cubism Core não é distribuído com o repositório; veja [NOTICE.md](NOTICE.md) para detalhes
+	- As restrições de “tirar o cara de IA” se inspiram no Humanizer-zh e no Humanizer 5.0.2 (MIT); os textos originais e as licenças estão em `docs/humanizer/`
+- **Agradecimentos especiais**
+	- A cada amigo que baixou, usou ou deu sugestões: D
+	- Arte original e divisão de camadas do Live2D do Dafeiyu: [神宫凉子](https://space.bilibili.com/13737731)
+	- Modelagem Live2D do Dafeiyu: [霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
+	- O próprio Dafeiyu: [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
+---
+## Autor do plugin
+- **Página no Bilibili**: [Depthinker](https://space.bilibili.com/3546624609486931)
+- **Página no GitHub**: [Depthinker925](https://github.com/Depthinker925)

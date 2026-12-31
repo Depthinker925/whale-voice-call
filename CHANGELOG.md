@@ -1,4 +1,16 @@
+[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+
 # 更新日志
+
+## 0.1.4 — 2026-12-31
+
+### 新增与优化
+
+- 费用参考：根据「生活-AI搭档」会话实测更新，30 分钟通话约 1.31 元（限时折扣约 0.68 元，不含搜索等额外费用，实际以 DeepSeek 官方账单为准）。
+- 版本显示：设置页与导航的版本号直接读取插件实际版本，首次显示即正确，无需刷新；插件更新后自动刷新。
+- 更新弹窗：更新时显示进度弹窗，成功与失败均有明确提示；失败时提示「请手动下载」并提供下载入口；正确识别 DSH 返回的失败与回滚结果。
+- 多语言：插件界面与 README、NOTICE、CHANGELOG 支持 DSH 的全部语言（简体中文、English、日本語、Español、Français、Deutsch、Русский、Português (Brasil)）；README 提供语言选择与更新日志链接，其他语言版本省略仅保留在简体中文中的尾声与底部致谢。
+- README：费用表述更新；真实界面风格表头改为「毛玻璃」「复古未来」。
 
 ## 0.1.3 — 2026-12-30
 

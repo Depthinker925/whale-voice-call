@@ -1,0 +1,60 @@
+[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+
+# Registro de cambios
+
+## 0.1.4 — 2026-12-31
+
+### Novedades y mejoras
+
+- Referencia de coste: actualizada con mediciones reales de una sesión «Life-AI Companion»; una llamada de 30 minutos cuesta unos 1.31 yuanes (con el descuento por tiempo limitado, unos 0.68 yuanes; sin incluir gastos adicionales como las búsquedas; el importe real se rige por la factura oficial de DeepSeek).
+- Visualización de la versión: el número de versión de la página de ajustes y de la navegación lee directamente la versión real del plugin, por lo que es correcto desde la primera vez que se muestra, sin necesidad de recargar; se actualiza automáticamente tras actualizar el plugin.
+- Ventana emergente de actualización: durante la actualización se muestra una ventana de progreso, con avisos claros tanto en caso de éxito como de error; si falla, muestra «Descarga manualmente» y ofrece un acceso para descargar; se reconocen correctamente los resultados de error y reversión que devuelve DSH.
+- Multilingüe: la interfaz del plugin y README, NOTICE y CHANGELOG admiten todos los idiomas de DSH (简体中文, English, 日本語, Español, Français, Deutsch, Русский, Português (Brasil)); el README ofrece selección de idioma y enlace al registro de cambios, y las demás versiones de idioma omiten el epílogo y los agradecimientos finales que se conservan solo en chino simplificado.
+- README: actualizada la redacción del coste; los encabezados de los estilos de la interfaz real pasan a «Cristal esmerilado» y «Retro Futuro».
+
+## 0.1.3 — 2026-12-30
+
+### Novedades y mejoras
+
+- Acceso desde el móvil: la insignia en verde pasa a «Acceso desde el móvil: haz clic para copiar el enlace»; al hacer clic se copia la entrada HTTPS local y, si la entrada aún no está lista, se copia como alternativa el enlace de red local de dsh-pocket; se mantiene el acceso a la ventana de instrucciones.
+- Acceso desde el móvil: el README indica que el servicio de red local de dsh-pocket usa por defecto el puerto 3081, y que la entrada HTTPS local del plugin usa por defecto el puerto 3443 (se avanza automáticamente si está ocupado) y reenvía al dsh-pocket del equipo.
+- Multiplataforma: el certificado HTTPS local ahora se genera automáticamente con Node.js puro (RSA 2048, SHA-256, IP SAN); Windows, Linux y macOS comparten la misma implementación, con compatibilidad con la caché PFX anterior; se optimiza la selección de interfaces de red en Linux/macOS para evitar interfaces virtuales.
+- Compatibilidad con DSH: `engines.dsh` se relaja a `>=0.2.3-alpha.3`, compatible con el campo de ruta del espacio de trabajo de versiones anteriores; carga probada en DSH 0.2.3-alpha.3, 0.2.3-alpha.4, 0.3.0-rc.5 y 0.4.1-alpha.1.
+- README actualizado con las notas de puertos de acceso desde el móvil, multiplataforma y compatibilidad con DSH, y se actualiza «Unas palabras de Dafeiyu».
+
+## 0.1.2 — 2026-12-30
+
+### Correcciones y mejoras
+
+- Memoria por capas: memoria central, detalle del día (con precisión al segundo), resumen diario de una frase, resumen mensual de una frase y archivo del detalle original; organización automática al final del día y del mes, con posibilidad de completarla sin conexión.
+- Coste de la llamada: durante la llamada se congela el prompt del sistema, se deduplican los prompts de sistema completos sustituidos y el recorte deslizante de 50 mensajes pasa a un recorte único cuando se superan 200, corrigiendo la invalidación de la caché causada por las actualizaciones de memoria; con un acierto normal de caché, una llamada de 30 minutos cuesta unos 1–2 yuanes (incluida la síntesis de voz).
+- Quitar el sabor a IA: por defecto se limita a 1–2 frases cortas coloquiales, evitando una tercera frase innecesaria, los resúmenes y las preguntas de seguimiento automáticas, y manteniendo la prioridad de la persona.
+- Barra de progreso de espera: conserva la velocidad uniforme y la curva inicial del primer segundo, y en el tramo final sigue avanzando despacio, de modo que las esperas largas ya no se detienen.
+- Acceso desde el móvil: se elimina el atributo `capture` de la cámara, la entrada HTTP por red local guía a la entrada segura HTTPS y la página HTTPS usa directamente el micrófono del móvil; verificado en un dispositivo HarmonyOS real.
+- Botón de hablar: los estados inactivo, grabando, escuchando, reconociendo/pensando, la IA hablando y silenciado tienen iconos, colores, animaciones y textos claramente distintos.
+- Recuperación de respuestas: la reproducción de audio añade un tiempo máximo de respaldo y un cierre forzado, y el micrófono añade comprobaciones de vida de la pista y recuperación del contexto, corrigiendo el problema de largos periodos sin poder hablar después de que la IA termine de hablar.
+
+## 0.1.1 — 2026-12-30
+
+### Correcciones
+
+- Corregido el problema por el que las seis tarjetas de estilo de la sección «Interfaz real» del README no se mostraban: en las rutas de las imágenes, la barra invertida `\` se cambia a barra normal `/`.
+
+### Cambios
+
+- Número de versión actualizado a `0.1.1`, y la marca de versión al final del README actualizada en consecuencia.
+- Se añade este archivo de registro de cambios.
+
+## 0.1.0 — 2026-12-30
+
+Primera versión pública.
+
+- Conversación de voz en tiempo real tipo llamada telefónica: reconocimiento con SenseVoice en el equipo, síntesis en la nube de DeepSeek, subtítulos que aparecen carácter a carácter con el audio, con soporte para manos libres automático y pulsar para hablar.
+- Escenario Live2D de la chica ballena, persona y memoria personalizables y tarjetas diarias de diario de llamada (seis estilos, con descarga PNG / SVG).
+- El contexto de la llamada conserva los 50 mensajes no de sistema más recientes; la barra de progreso de espera usa una animación de interpolación de movimiento de 384 fotogramas.
+- Acceso desde el móvil: detecta dsh-pocket en el equipo y ofrece una entrada HTTPS local; admite el uso del grabador del sistema como alternativa.
+- Silenciar notificaciones: compatible con dsh-notify-me.
+
+---
+
+- **El contenido anterior fue redactado por DeepSeek-V4.1-Flash-1214**

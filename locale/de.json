@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Whale Voice Call",
+    "description": "Verwandelt eine gewählte DeepSeek-Harness-Sitzung in einen Telefonanruf: SenseVoice versteht dich lokal, und die DeepSeek-Cloud-Sprachsynthese spricht die Antworten, während beide Seiten in der Sitzung bleiben. Fügt das Preset Whale Voice Call hinzu: eine auf Gesellschaft ausgerichtete Persona mit einem Schalter für menschenähnliche kurze Sätze, eine wiederherstellbare Persona, ein bearbeitbares Gedächtnis, ein optionales, von der KI entschiedenes Text-Follow-up nach jedem Auflegen sowie tägliche Kunstkarten um 22:00 Uhr Ortszeit des Rechners für Tage mit echtem Gespräch. Karten umfassen nur Whale-Voice-Call-Anrufe und Text-Chat; feste Beschriftungen sind auf Englisch, und Diary folgt der Ausgabesprache (bei Automatik: Vereinfachtes Chinesisch). Enthalten sind sechs originelle Stile mit Beispielvorschauen, SVG-/PNG-Download und das Löschen von Karten. Erfordert Dienste für Sprachein- und -ausgabe sowie ein angemeldetes DeepSeek-Konto; die Synthese wird pro Zeichen abgerechnet."
+  }
+}

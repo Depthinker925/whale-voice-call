@@ -1,0 +1,60 @@
+[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+
+# Changelog
+
+## 0.1.4 — 2026-12-31
+
+### Added and Improved
+
+- Cost reference: updated based on actual measurements from a "Life-AI Companion" session; a 30-minute call costs about ¥1.31 (about ¥0.68 with the limited-time discount, excluding extra costs such as search; the actual amount is subject to the official DeepSeek bill).
+- Version display: the version numbers on the settings page and in the navigation read the plugin's actual version directly, so they are correct on first display without a refresh; they refresh automatically after the plugin is updated.
+- Update dialog: a progress dialog is shown during updates, with clear notices for both success and failure; on failure it shows "Please download manually" and provides a manual download entry; failure and rollback results returned by DSH are recognized correctly.
+- Multilingual support: the plugin interface and README, NOTICE, and CHANGELOG support all DSH languages (简体中文, English, 日本語, Español, Français, Deutsch, Русский, Português (Brasil)); README provides language selection and a changelog link, and other language versions omit the epilogue and bottom acknowledgments that are kept only in Simplified Chinese.
+- README: updated the cost wording; the real-interface style table headers changed to "Frosted Glass" and "Retro Future".
+
+## 0.1.3 — 2026-12-30
+
+### Added and Improved
+
+- Mobile access: the green-light badge changed to "Mobile Access - Click to Copy Link"; clicking it copies the local HTTPS entry, and if the entry is not ready it falls back to copying the dsh-pocket LAN link; the instructions dialog entry is retained.
+- Mobile access: README notes that the dsh-pocket LAN service uses port 3081 by default, and the plugin's local HTTPS entry uses port 3443 by default (incrementing automatically when occupied) and forwards to the local dsh-pocket.
+- Cross-platform: the local HTTPS certificate is now generated automatically in pure Node.js (RSA 2048, SHA-256, IP SAN); Windows, Linux, and macOS share the same implementation, compatible with the old PFX cache; Linux/macOS network interface selection is optimized to avoid virtual interfaces.
+- DSH compatibility: `engines.dsh` is relaxed to `>=0.2.3-alpha.3`, compatible with the legacy workspace path field; verified to load on DSH 0.2.3-alpha.3, 0.2.3-alpha.4, 0.3.0-rc.5, and 0.4.1-alpha.1.
+- README updated in sync with the mobile access port, cross-platform, and DSH compatibility notes, and "A Word from Dafeiyu" was updated.
+
+## 0.1.2 — 2026-12-30
+
+### Fixed and Improved
+
+- Layered memory: core memory, the day's details (accurate to the second), a one-line daily summary, a one-line monthly summary, and raw-detail archiving; automatic organization at the end of each day/month, with support for catch-up when offline.
+- Call cost: the system prompt is frozen during a call, superseded full system prompts are deduplicated, and the 50-message sliding trim is changed to a one-time trim once the count exceeds 200, fixing cache invalidation caused by memory updates; with normal cache hits, a 30-minute call costs about ¥1–2 (including speech synthesis).
+- De-AI-flavor: responses are condensed by default to 1–2 colloquial short sentences, avoiding an unnecessary third sentence, summaries, and automatic follow-up questions, while keeping the persona first.
+- Waiting progress bar: keeps the constant speed and initial curve of the first second, and continues advancing slowly in the tail so that long waits no longer stall.
+- Mobile access: removed the camera capture attribute, the HTTP LAN entry guides to the secure HTTPS entry, and the HTTPS page calls the phone microphone directly; verified on a real HarmonyOS device.
+- Talk button: idle, recording, listening, recognizing/thinking, AI speaking, and muted states have clearly distinct icons, colors, animations, and labels.
+- Reply recovery: audio playback adds a duration fallback and forced completion, the microphone adds track-liveness checks and context recovery, fixing long periods after the AI finishes speaking during which you cannot talk.
+
+## 0.1.1 — 2026-12-30
+
+### Fixed
+
+- Fixed the issue where the six style cards in the README "Real Interface" card display area could not be shown: backslashes `\` in image paths are changed to forward slashes `/`.
+
+### Changed
+
+- Version number bumped to `0.1.1`, and the version marker at the end of README updated in sync.
+- Added this changelog file.
+
+## 0.1.0 — 2026-12-30
+
+First public release.
+
+- Phone-style real-time voice conversation: on-device SenseVoice recognition, DeepSeek cloud synthesis, subtitles revealing word by word with the audio, with auto hands-free and tap-to-talk support.
+- Whale girl Live2D stage, customizable persona and memory, and daily call diary cards (six styles, with PNG / SVG download).
+- The call context keeps the most recent 50 non-system messages; the waiting progress bar uses a 384-frame motion-interpolated animation.
+- Mobile access: detects on-device dsh-pocket and provides a local HTTPS entry; supports fallback to the system recorder.
+- Notification muting: supports dsh-notify-me.
+
+---
+
+- **The above content was written by DeepSeek-V4.1-Flash-1214**

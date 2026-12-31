@@ -47,7 +47,7 @@ function makeHarness(options = {}) {
   const fakeReact = { createElement() {}, Fragment: 'Fragment', useState() {}, useEffect() {}, useRef() {}, useMemo() {}, useCallback() {}, useSyncExternalStore() {} };
   const fakeReactDOM = { createPortal(value) { return value; } };
   const mod = loaded.factory((id) => id === 'react' ? fakeReact : fakeReactDOM);
-  return { mod, calls, callInfo, getGetUserMediaCount: () => getUserMediaCount, getLastTap: () => lastTap };
+  return { mod, calls, callInfo, sandbox, getGetUserMediaCount: () => getUserMediaCount, getLastTap: () => lastTap };
 }
 
 test('LAN HTTP fallback: no getUserMedia, recorder upload reaches STT, reply plays, end works', async () => {
@@ -376,6 +376,45 @@ test('displayed progress advances at most one source frame per tick and never sk
   assert.equal(step(frame, 20, 1), 60, 'progress never rewinds');
   assert.equal(step(frame, 60, 1), 60, 'no motion without new real progress');
 });
+test('plugin registers all DSH locale dictionaries and switches UI copy without reload', () => {
+  const { mod, sandbox } = makeHarness();
+  sandbox.window.__wvcReasoningLockUi = true;
+  const dicts = {}; let active = 'zh';
+  const locale = {
+    register(ns, all) { dicts[ns] = all; return () => { delete dicts[ns]; }; },
+    bind(ns) { return (key, params) => { let value = dicts[ns] && dicts[ns][active] && dicts[ns][active][key] !== undefined ? dicts[ns][active][key] : key; if (params) value = value.replace(/\{(\w+)\}/g, (match, name) => Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match); return value; }; },
+    getSnapshot() { return { active, revision: 1 }; },
+    subscribe() { return () => {}; },
+  };
+  const ctx = {
+    locale,
+    sessions: { list: { subscribe() { return () => {}; }, getSnapshot() { return { byId: {} }; } } },
+    effect(fn) { const dispose = fn(); return typeof dispose === 'function' ? dispose : () => {}; },
+    slots: { inject(name, fn) { return fn(); }, register() { return () => {}; } },
+  };
+  mod.apply(ctx);
+  const namespace = mod.__test.LOCALE_NS;
+  assert.deepEqual(Object.keys(dicts[namespace]).sort(), ['de', 'en', 'es', 'fr', 'ja', 'pt', 'ru', 'zh']);
+  const sourceKey = '鲸语来电';
+  assert.equal(mod.__test.tr(sourceKey), '鲸语来电');
+  active = 'en'; assert.equal(mod.__test.tr(sourceKey), 'Whale Voice Call');
+  active = 'ja'; assert.notEqual(mod.__test.tr(sourceKey), sourceKey);
+  active = 'en';
+  assert.equal(mod.__test.tr('例如 C:\\Users\\你\\Documents\\记忆.md'), 'e.g. C:\\Users\\you\\Documents\\memory.md');
+  assert.match(mod.__test.tr('Live2D 建模：霓虹猫_NeonNeko\n模型发布：神宫凉子免费配布模型。\n模型经作者许可随插件开源仓库附带。'), /^Live2D modeling:/);
+  active = 'pt'; assert.equal(mod.__test.tr('已用时 {seconds} 秒', { seconds: 3 }), dicts[namespace].pt['已用时 {seconds} 秒'].replace('{seconds}', '3'));
+  for (const language of Object.keys(dicts[namespace])) assert.equal(Object.keys(dicts[namespace][language]).length, 386, 'complete dictionary for ' + language);
+});
+
+test('client version comparison understands stable and prerelease versions', () => {
+  const { mod } = makeHarness();
+  assert.equal(mod.__test.compareClientVersions('0.1.4', '0.1.3'), 1);
+  assert.equal(mod.__test.compareClientVersions('0.1.4', '0.1.4'), 0);
+  assert.equal(mod.__test.compareClientVersions('0.1.3', '0.1.4'), -1);
+  assert.equal(mod.__test.compareClientVersions('0.4.0', '0.4.0-rc.1'), 1);
+  assert.equal(mod.__test.compareClientVersions('0.4.0-alpha.1', '0.4.0-alpha.2'), -1);
+});
+
 test('phone access link prefers HTTPS and falls back to the dsh-pocket LAN URL', () => {
   const { mod } = makeHarness();
   assert.equal(mod.__test.phoneAccessLink(null), '');

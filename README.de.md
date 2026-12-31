@@ -1,0 +1,117 @@
+
+---
+## Whale Voice Call
+
+Verwandelt DeepSeek Harness in ein Telefon, das sich anrufen lässt: Lokales SenseVoice versteht deine Worte, die DeepSeek-Cloud-Synthese lässt TA hörbar sprechen, das Wal-Mädchen steht auf dem Bildschirm und spricht mit dir – mit anpassbarer Persona, Gedächtnis und generierten Anruftagebuch-Karten
+
+[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
+
+[Änderungsprotokoll](CHANGELOG.de.md)
+
+---
+## Plugin-Funktionen
+
+- **Telefonische Sprachunterhaltung**: automatisches Freisprechen oder Tippen zum Sprechen, lokale Echtzeiterkennung, Wiedergabe cloud-synthetisierter Audiodaten, frei ein- und ausblendbare Gesprächsanzeige, inklusive Anrufdauer und Auflege-Ton
+- **Persona und Gedächtnis**: integrierte Standard-Persona „大肥鱼“, Persona-Bearbeitung, Schalter für umgangssprachlichen Stil, automatisches Gedächtnis und Wiederherstellung mit einem Klick
+- **Live2D-Bühne**: eingebettetes Live2D-Modell von 大肥鱼; Atmen, Zuhören, Mundformen beim Sprechen und Mimik ändern sich mit dem Anruf
+- **Anruftagebuch-Karten**: täglich um 22:00 Uhr wird anhand echter Gespräche eine Karte erstellt, sechs Stile zur Auswahl, Bilder können heruntergeladen werden
+- **Begleitende Details**: eigenständige Textfortsetzung nach dem Auflegen, proaktiver Gesprächsbeginn 5 Sekunden nach dem Verbinden, private Einschätzung bei Stille, optionales Stummschalten der Sitzungsbenachrichtigungen von DSH-Plugins
+- **Weniger nach KI klingende Ausdrucksweise**: integrierte Stilvorgaben für Umgangssprache und Persona-Prompts; standardmäßig antwortet TA mit 1–2 kurzen umgangssprachlichen Sätzen; während des Anrufs bleiben das vollständige Persona-Gedächtnis und das gesamte Gespräch erhalten, um den Cache zu stabilisieren und die Kosten zu senken, und die ursprünglichen Zeichen-Logs werden vollständig gespeichert
+- **Handy-Zugriff**: erkennt das lokale **dsh-pocket** und bietet unter Windows / Linux / macOS einen lokalen HTTPS-Direktzugang; HTTPS-Seiten können das Mikrofon des Handys direkt nutzen und verwenden nicht mehr die Kamera; der HTTP-LAN-Eingang leitet zum sicheren HTTPS-Eingang weiter, und es kann auch auf Systemaufnahmedateien zurückgegriffen werden
+---
+## Echte Oberfläche
+
+| Anrufoberfläche: Wal-Mädchen Live2D                               |
+| --------------------------------------------- |
+| ![Anrufoberfläche](artifacts/ui-call-live2d-round4.webp) |
+
+| Schlichter Business-Stil | Cyanotypie-Atlas | Kühn geometrisch | Milchglas | Retrofuturismus | VHS-Ästhetik |
+| --- | --- | --- | --- | --- | --- |
+| ![Schlichter Business-Stil](artifacts/style-samples/corporate.png) | ![Cyanotypie-Atlas](artifacts/style-samples/cyanotype.png) | ![Kühn geometrisch](artifacts/style-samples/geometric.png) | ![macOS-Milchglas](artifacts/style-samples/macos.png) | ![Outrun-Retrofuturismus](artifacts/style-samples/outrun.png) | ![VHS-Ästhetik](artifacts/style-samples/vhs.png) |
+
+---
+## Anleitung und Funktionsweise
+
+> Hinweis: Es wird empfohlen, eine Verbindung zum chinesischen Festlandnetz zu verwenden, um die Geschwindigkeit der `DeepSeek-Cloud-Synthese` zu erhöhen
+### Einen Anruf starten
+- **Sitzungen mit dem Preset Whale Voice Call** zeigen in der Modellauswahl einen Telefon-Eingang an
+- Der Rechner selbst und HTTPS-Seiten verwenden standardmäßig das Web-Mikrofon; während des Anrufs kann zwischen den folgenden 2 Modi gewechselt werden
+	1. **Automatisches Freisprechen**: Echtzeit-Gespräch; nach einer Pause von etwa 700 ms wird die Äußerung übermittelt
+	2. **Zum Sprechen tippen**: zum Starten der Aufnahme tippen, erneut tippen zum Beenden und Übermitteln der Äußerung
+- Anruftext, Dauer und die Live2D-Figur werden synchron angezeigt; in den Einstellungen kann „Gesprächsinhalte während des Anrufs ausblenden“ aktiviert werden, um das Eintauchen zu erhöhen
+### So funktioniert der Anruf
+1. Der Browser nimmt 16-kHz-Mono-PCM auf und übergibt es zur Erkennung an das lokale `sensevoice-local`; Sprache wird als normale Benutzernachricht in die gewählte Sitzung geschrieben, die Antwort der KI verwendet das Sitzungsmodell und wird als normale Assistentennachricht gespeichert
+2. Die Antwort wird zu reinem, zum Vorlesen geeignetem Text bereinigt, von der `DeepSeek-Cloud` als Ganzes synthetisiert und abgespielt; Untertitel erscheinen Zeichen für Zeichen passend zum Audiotiming; schlägt die Synthese fehl oder bist du offline, erscheint ein Hinweis und der Text bleibt erhalten
+- Sitzungen von Whale Voice Call haben das Denken fest deaktiviert (`off`), um Wartezeit und Kosten zu senken
+- **Kontextfenster**: Zu Beginn des Anrufs wird der vollständige Persona-/Gedächtnis-Systemprompt für diesen Anruf eingefroren, und während des Anrufs bleibt das vollständige Gespräch erhalten; erst bei mehr als etwa 200 Nachrichten wird einmalig gekürzt, um zu vermeiden, dass gleitendes Kürzen pro Runde den Cache ungültig macht; ältere Systemprompts werden durch den neuesten vollständigen Prompt ersetzt
+- **Fortschrittsbalken für Wartezeiten**: erscheint 0,5 Sekunden nach dem Senden einer Nachricht und wird von der tatsächlichen Anzahl generierter LLM-Zeichen und TTS-Bytes gesteuert; bei langen Wartezeiten läuft er weiter langsam voran und bleibt nicht stehen; sobald das Audio bereit ist, spielt er die vollständige Abschlussanimation ab, unabhängig vom Modell und vom Audio, ohne die Antwort zu verzögern
+- **Initiative und Stille**: In der aktuellen Version beginnt TA nach dem Verbinden proaktiv ein Gespräch, wenn 5 Sekunden lang nicht gesprochen wurde; ab dem letzten Sprechen des Benutzers entscheidet ein privater Aufruf bei 30/60/120 Sekunden, ob TA spricht
+- **Fortsetzung nach dem Auflegen**: Nach dem Auflegen kann die KI selbst entscheiden, ob sie eine kurze Textnachricht in deiner Sitzung sendet, um das Gespräch fortzusetzen
+### Persona, Gedächtnis und Umgangssprache
+- **Standard-Persona**: aus von der Community erstellten KI-Mädchen-Designs zusammengestellt; kann auf der Seite „Persona“ frei umgeschrieben werden
+- **Schalter für Umgangssprache**: standardmäßig eingeschaltet; ausgeschaltet ähneln Antworten eher einem gewöhnlichen KI-Assistenten
+- **Automatisches Gedächtnis**: wird standardmäßig unter `%USERPROFILE%\.dsh\whale-voice-call\memory.md` gespeichert; stattdessen kann jede lokale `.md / .markdown / .txt`-Datei verwendet werden; die Speicherung erfolgt in Schichten: Kern-Gedächtnis, Tagesdetails `[YYYY-MM-DD HH:MM:SS]`, ein Satz pro Tag `[YYYY-MM-DD]` und ein Satz pro Monat `[YYYY-MM]`; am Tagesende/Monatsende wird automatisch verdichtet, die Rohdetails des Tages werden im selben Verzeichnis nach `memory-archive\` archiviert; handgeschriebene Gedächtnisbereiche werden nie automatisch überschrieben
+### 大肥鱼 Live2D
+- Originalzeichnung und Zerlegung: @[神宫凉子](https://space.bilibili.com/13737731)
+- Live2D-Modellierung: @[霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
+### Tägliche Karten
+- Täglich um **22:00** wird für jede Sitzung mit echten Gesprächsaufzeichnungen an diesem Tag eine Kunstkarte erstellt; die Erstellung kann in den Einstellungen deaktiviert oder manuell ausgelöst werden; ist DSH nicht online, wird sie beim nächsten Start nachgeholt
+- Sechs Stile: *Schlichter Business-Stil, Cyanotypie-Atlas, VHS-Ästhetik, Kühn geometrisch, Outrun-Retrofuturismus, macOS-Milchglas*
+- Die Kartensammlung unterstützt `Karussell`, `Vorschau`, `PNG / SVG herunterladen` und `Löschen`
+### Benachrichtigungen stummschalten
+- Wenn „Popup-Hinweise anderer Plugins abfangen“ aktiviert ist, werden Sitzungen von Whale Voice Call in DSH-Benachrichtigungs-Plugins vorübergehend stummgeschaltet
+- Derzeit unterstützte Plugins: `dsh-notify-me`
+
+---
+## Installation
+
+```bash
+dsh plugin --profile web add whale-voice-call
+```
+
+- **DSH-Version**: erfordert `>=0.2.3-alpha.3`; an Schnittstellenunterschiede von 0.2.3 bis 0.4.x angepasst und im Test erfolgreich geladen auf DSH 0.2.3-alpha.3, 0.2.3-alpha.4, 0.3.0-rc.5 und 0.4.1-alpha.1; ältere Versionen verfügen über keinen Sprachsynthesedienst und können die vollständige Anruffunktion nicht nutzen
+
+Dieses Projekt erlaubt [DSH Plugin](https://dsh-plugin.org/), dieses Repository aufzunehmen und die Plugin-Informationen auf dieser Seite anzuzeigen
+
+---
+## Handy-Zugriff
+Unterstütztes Plugin: `dsh-pocket`
+- **Rote Lampe**: `dsh-pocket` wurde auf diesem Rechner nicht erkannt; ein Klick auf das Badge ruft die DSH-Plugin-Verwaltung auf, um die neueste Version von `dsh-pocket` zu installieren; ist die automatische Installation nicht verfügbar, wird die neueste GitHub-Release-Seite für den manuellen Download geöffnet
+- **Grüne Lampe**: `dsh-pocket` ist auf diesem Rechner installiert; das Badge zeigt `Handy-Zugriff – zum Kopieren des Links klicken`, ein Klick kopiert den zugehörigen Zugangslink; die danebenliegende Schaltfläche `ⓘ` öffnet die Anleitung für den Handy-Zugriff
+	- Bevorzugt wird der lokale HTTPS-Eingang kopiert, standardmäßig `https://<LAN-IP>:3443` (ist der Port belegt, wird ab 3443 automatisch hochgezählt); dieser Eingang leitet den Datenverkehr des Handys an das lokale `dsh-pocket` weiter
+	- Der LAN-Dienst von `dsh-pocket` verwendet standardmäßig den Port **3081** (in dsh-pocket kann ein anderer `proxyPort` eingestellt werden); verwende HTTP 3081 nicht direkt als Adresse für das Mikrofon – der Browser des Handys muss den kopierten HTTPS-Link öffnen
+	- Das lokale HTTPS-Zertifikat wird vom Plugin unter Windows, Linux und macOS automatisch mit Node.js erzeugt; nachdem die HTTPS-Adresse geöffnet und der Hinweis zum lokalen Zertifikat zugelassen wurde, kann direkt das Mikrofon des Handys verwendet werden, und die Seite passt sich an ein zentriertes Handy-Layout an
+	- Ist der HTTPS-Eingang noch nicht bereit oder schlägt das Kopieren fehl, wird stattdessen der LAN-Weblink von dsh-pocket kopiert oder der Anleitungsdialog geöffnet; beim Zugriff über den HTTP-Eingang weist das Öffnen eines Anrufs auf den sicheren HTTPS-Eingang hin, die Kamera wird nicht geöffnet, und es kann auch eine Systemaufnahmedatei verwendet werden
+
+> Live2D ist auf dem Handy standardmäßig aktiviert; vor dem Laden werden WebGL2 und die Texturgrößen geprüft; werden sie nicht erfüllt, wird auf ein statisches Porträt zurückgegriffen
+---
+## Kosten, Datenschutz und Daten
+- **Kostenreferenz**: **30 Minuten Anruf kosten etwa 1.31 Yuan** (mit zeitlich begrenztem Rabatt etwa 0.68 Yuan, ohne zusätzliche Kosten wie Suche; maßgeblich ist die offizielle Abrechnung von DeepSeek)
+- **Cloud-Synthese**: Antworttexte werden an die DeepSeek-Cloud-Synthese übermittelt und nach abgerechneten Zeichen berechnet; die endgültigen Kosten richten sich nach der offiziellen Abrechnung von DeepSeek
+- **Zusätzliche Modellaufrufe**: die Gedächtnisextraktion nach jeder Antwortrunde, die Gedächtnisorganisation und Zusammenfassungen am Ende jedes Tages/Monats, das Sprach-Rewriting jeder Runde bei Bedarf, die Entscheidung über die Textfortsetzung nach jedem Auflegen sowie das Diary bei der täglichen Kartenerstellung *(bei allen diesen Aufrufen wird das Denken explizit deaktiviert)*
+- **Lokale Daten** *(standardmäßig unter `%USERPROFILE%\.dsh\whale-voice-call\`)*
+	- `state.json`: Einstellungen, Anrufzusammenfassungen, Textgespräche, Karten-Metadaten, Löschprotokolle usw.
+	- `memory.md`: standardmäßige Gedächtnisdatei (Pfad änderbar; enthält Kern-Gedächtnis, Tagesdetails, Tages-/Monatszusammenfassungen)
+	- `memory-archive\`: nach Datum archivierte Rohdetails des automatischen Gedächtnisses (gelangen nicht in den Modellkontext)
+	- `cards\`: erzeugte Karten als PNG / SVG
+	- `live2d-cache\`: Live2D-Textur-Cache
+	- `phone-access-https.crt / phone-access-https.key / phone-access-https.json`: selbstsigniertes Zertifikat, privater Schlüssel und Metadaten des lokalen HTTPS-Eingangs (der alte `phone-access-https.pfx`-Cache wird weiterhin unterstützt)
+---
+## Lizenz und Danksagungen
+- **Apache License 2.0**:
+	- Vollständiger Text in [LICENSE](LICENSE)
+	- Der von Depthinker entwickelte Plugin-Quellcode unterliegt teilweise dieser Lizenz
+- **Nicht unter Apache-2.0 fallende Teile**
+	- Das Modell 大肥鱼 in `assets/live2d/dafeiyu/` *(mit Genehmigung der Autorin dem Repository beigefügt)*
+	- Die Drittanbieter-Laufzeitumgebungen in `vendor/` sowie die beiden originalen MIT-Skill-Texte in `docs/humanizer/`
+	- Live2D Cubism Core wird nicht mit dem Repository verteilt; Einzelheiten siehe [NOTICE.md](NOTICE.md)
+	- Die Einschränkungen gegen KI-Klang orientieren sich an Humanizer-zh und Humanizer 5.0.2 (MIT); Originaltexte und Lizenzen siehe `docs/humanizer/`
+- **Besonderer Dank**
+	- Allen Freundinnen und Freunden, die heruntergeladen, genutzt oder Feedback gegeben haben: D
+	- 大肥鱼-Live2D-Originalzeichnung und Zerlegung: [神宫凉子](https://space.bilibili.com/13737731)
+	- 大肥鱼-Live2D-Modellierung: [霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
+	- 大肥鱼 selbst: [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
+---
+## Plugin-Autor
+- **Bilibili-Seite**: [Depthinker](https://space.bilibili.com/3546624609486931)
+- **GitHub-Seite**: [Depthinker925](https://github.com/Depthinker925)

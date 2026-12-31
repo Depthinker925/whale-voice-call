@@ -625,8 +625,17 @@ test('update check and DSH update apply are wired through pluginManager', async 
     const packageVersion = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8')).version;
     const checked = await host.dispatch('update.check', {});
     assert.equal(checked.current, packageVersion); assert.equal(checked.latest, '0.2.0'); assert.equal(checked.updateAvailable, true); assert.equal(checked.updatable, true);
+    const current = await host.dispatch('update.current', {});
+    assert.equal(current.version, packageVersion);
     const applied = await host.dispatch('update.apply', { version: '0.2.0' });
     assert.equal(applied.updated, true); assert.equal(updates.length, 1); assert.equal(updates[0].version, '0.2.0');
+    assert.match(updates[0].options.requestId, /^[0-9a-f-]{36}$/);
+    pluginManager.updateBundle = async () => ({ from: packageVersion, to: '0.2.0', step: 'install', result: { application: 'failed', error: { code: 'operation-error', diagnostic: 'registry exploded' } }, restore: { application: 'applied' } });
+    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_FAILED' && /registry exploded/.test(error.message) && /请手动下载/.test(error.message) && /已恢复旧版本/.test(error.message));
+    pluginManager.updateBundle = async () => ({ from: packageVersion, to: '0.2.0', step: 'remove', result: { application: 'failed', error: { message: 'remove failed' } } });
+    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_FAILED' && /remove failed/.test(error.message));
+    pluginManager.updateBundle = async () => { throw new Error('network down'); };
+    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_FAILED' && /network down/.test(error.message));
     pluginManager.listVersions = async () => ({ status: 'refused', problem: 'not-updatable', reason: '本地安装' });
     const local = await host.dispatch('update.check', {});
     assert.equal(local.updatable, false); assert.match(local.reason, /本地|插件市场|非/);

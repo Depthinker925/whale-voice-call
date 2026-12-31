@@ -197,6 +197,39 @@ test('cards cover calls and text dialogues, exclude blank calls and use six orig
   assert.ok(wrapSvgText('今天天气很好，我们聊了很久。', 10).every(line => line.length <= 11));
 });
 
+test('version display and update dialog use the live plugin version and explicit failure guidance', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src', 'client.js'), 'utf8');
+  assert.ok(source.includes("api('update.current')") && !source.includes("current: '0.1.0'") && !source.includes("|| '0.1.0'"), 'settings version comes from the live plugin version rather than a hardcoded fallback');
+  assert.ok(source.includes('wvc-update-overlay') && source.includes("showUpdateOverlay({ phase: 'running'") && source.includes("showUpdateOverlay({ phase: 'success'") && source.includes("showUpdateOverlay({ phase: 'failure'"), 'update opens a persistent progress overlay and reports success and failure');
+  assert.ok(source.includes("tr('请手动下载最新版本')") && source.includes("tr('手动下载')"), 'failed updates additionally tell the user to download manually');
+});
+
+test('all DSH locales, translated docs and language selectors are present', () => {
+  const root = process.cwd();
+  const locales = ['en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'];
+  for (const lang of ['zh', ...locales]) {
+    const meta = JSON.parse(fs.readFileSync(path.join(root, 'locale', lang + '.json'), 'utf8'));
+    assert.ok(meta.meta && meta.meta.title && meta.meta.description, 'locale metadata for ' + lang);
+  }
+  const mainReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  for (const lang of locales) {
+    assert.ok(mainReadme.includes('README.' + lang + '.md'), 'main README links ' + lang);
+    const readme = fs.readFileSync(path.join(root, 'README.' + lang + '.md'), 'utf8');
+    assert.ok(readme.includes('CHANGELOG.' + lang + '.md'), 'localized README links changelog for ' + lang);
+    assert.ok(!readme.includes('大肥鱼的话') && !readme.includes('感谢你读到这里'), 'localized README omits Chinese-only closing copy: ' + lang);
+    assert.ok(readme.includes('space.bilibili.com/3546624609486931') && readme.includes('github.com/Depthinker925'), 'localized README keeps the author links: ' + lang);
+    for (const kind of ['NOTICE', 'CHANGELOG']) {
+      const doc = fs.readFileSync(path.join(root, kind + '.' + lang + '.md'), 'utf8');
+      assert.ok(doc.split('\n')[0].includes(kind + '.' + lang + '.md'), kind + ' language selector for ' + lang);
+    }
+  }
+  const notice = fs.readFileSync(path.join(root, 'NOTICE.md'), 'utf8');
+  const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(notice.startsWith('[简体中文](NOTICE.md)'), 'NOTICE opens with its language selector');
+  assert.ok(changelog.startsWith('[简体中文](CHANGELOG.md)'), 'CHANGELOG opens with its language selector');
+  assert.ok(changelog.includes('## 0.1.4'), '0.1.4 changelog entry exists');
+});
+
 test('DSH compatibility floor and phone access documentation stay in sync', () => {
   const root = path.join(process.cwd());
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -448,7 +481,7 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes("type: 'file', accept: 'audio/*'") && !source.includes("capture: ''") && !source.includes("capture: 'microphone'") && !source.includes("setAttribute('capture'"), 'never open the camera app; the fallback picker selects audio files only');
   assert.ok(source.includes("getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 }, video: false })"), 'direct microphone access explicitly disables video');
   assert.ok(source.includes('手机开麦需要安全页面') && source.includes('打开 HTTPS 安全入口'), 'insecure HTTP calls are gated to the HTTPS entry instead of opening the camera');
-  assert.ok(source.includes("className: 'wvc-primary wvc-primary--' + primaryState") && source.includes("primaryState = 'recording'") && source.includes("centerLabel = '正在听 · 点按结束'") && source.includes("centerLabel = 'AI 说话中'"), 'talk button exposes distinct idle, recording, busy and speaking states');
+  assert.ok(source.includes("className: 'wvc-primary wvc-primary--' + primaryState") && source.includes("primaryState = 'recording'") && source.includes("tr('正在听 · 点按结束')") && source.includes("tr('AI 说话中')"), 'talk button exposes distinct idle, recording, busy and speaking states');
   assert.ok(source.includes('.wvc-call-controls .wvc-primary--recording{') && source.includes('.wvc-call-controls .wvc-primary--busy,.wvc-call-controls .wvc-primary--speaking{') && source.includes('.wvc-control-label--recording{'), 'talk button states are visually distinct');
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
   assert.ok(source.includes("'手机访问-点击复制链接'") && source.includes('copyPhoneAccessLink'), 'green phone access badge offers one-click link copy beside synthesis status');

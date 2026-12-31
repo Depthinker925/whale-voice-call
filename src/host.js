@@ -1554,10 +1554,20 @@ export class VoiceCallHost {
     const version = target || latest;
     const current = await this.currentVersion();
     if (!parseSemver(version) || compareSemver(version, current) <= 0) throw new AppError('UP_TO_DATE', '当前已经是最新版本。');
+    const requestId = randomUUID();
     try {
-      const result = await pm.updateBundle('whale-voice-call', version, { registry: info.registry || undefined });
+      const result = await pm.updateBundle('whale-voice-call', version, { registry: info.registry || undefined, requestId });
+      const change = result && result.result;
+      const failed = result && Object.prototype.hasOwnProperty.call(result, 'step')
+        ? result.step !== 'install' || !change || change.application === 'failed' || change.application === 'cancelled'
+        : Boolean(change && (change.application === 'failed' || change.application === 'cancelled'));
+      if (failed) {
+        const detail = change && change.error && (change.error.message || change.error.diagnostic) || (result && result.step ? '停在步骤 ' + result.step : '没有拿到更新结果');
+        const restored = result && result.restore && result.restore.application !== 'failed' && result.restore.application !== 'cancelled' ? '（已恢复旧版本）' : '';
+        throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + detail + restored + '。请手动下载最新版本。');
+      }
       return { updated: true, version, result };
-    } catch (error) { throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + (error && error.message || String(error))); }
+    } catch (error) { if (error instanceof AppError) throw error; throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + (error && error.message || String(error))); }
   }
   async bootstrap(payload = {}) {
     await this.ready;
@@ -1716,6 +1726,7 @@ export class VoiceCallHost {
     switch (action) {
       case 'bootstrap': return this.bootstrap(payload);
       case 'state': return this.stateSnapshot(payload);
+      case 'update.current': return { version: await this.currentVersion() };
       case 'sessions.list': return this.sessions();
       case 'workspaces.list': return this.workspacesList();
       case 'sessions.createWhale': return this.createWhaleSession(payload);
