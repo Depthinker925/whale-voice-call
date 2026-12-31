@@ -32,7 +32,7 @@ export function buildNaturalVoicePrompt({ colloquial = true } = {}) {
     '',
     'FINAL FILTER — silently drop any sentence that only announces, summarizes, praises, fills rhythm or repeats the previous one. Keep the first specific reaction. Never invent facts, memories or certainty; never let these checks flatten the persona.',
   ];
-  if (colloquial) lines.push('Length: two or three short units most of the time (one is fine for a single reaction), hard cap four. Count every comma (， or ,), semicolon (； or ;) and every sentence-ending punctuation (。！？!? or .) as a boundary; a reply with five or more units is too long. Warmth and responsiveness come from the words you choose, not from adding units. One main thought; a second or third short unit may add feeling or a natural follow-up. Stop after the thought lands; no summary, no extra advice, no automatic question.');
+  if (colloquial) lines.push('Length and rhythm: let your persona, your memory of this person and the moment decide how much you say. In ordinary chat most replies land around two or three short sentences; a single line is fine when it says everything, and a moment that needs comfort or detail can naturally run a little longer. Keep sentences breath-sized and avoid piling up comma-separated clauses. Never pad with filler, summaries or extra questions, and never cut yourself off to hit a number. Warmth comes from your wording and closeness, not from how much you say.');
   else lines.push('Length and format: follow the current request; these checks only remove AI boilerplate and keep the voice natural, without forcing short replies.');
   return lines.join('\n');
 }

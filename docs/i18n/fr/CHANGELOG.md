@@ -2,6 +2,16 @@
 
 # Journal des modifications
 
+## 0.1.9 — 2026-12-31
+
+### Corrections et ajustements
+
+- Longueur des réponses : suppression de la coupure brutale de la 0.1.8 et de la limite mécanique « segments comptés aux virgules, 4 segments au maximum » ; rétablissement de la distinction entre les deux modes de l’option « Parler comme un humain, avec des phrases courtes et familières » : une fois activée, une conversation ordinaire prend naturellement la forme de deux ou trois phrases courtes, et la quantité de paroles est laissée à l’appréciation de la persona, de la mémoire et du contexte, l’IA pouvant naturellement en dire davantage lorsque c’est nécessaire ; une fois désactivée, elle répond dans le style d’un assistant ordinaire, sans être forcée à la brièveté ; les exemples de dialogue adoptent une longueur naturelle et un exemple de scène de réconfort est ajouté.
+- Contrôle de la scène : les réponses ne comportent plus de marqueurs cachés tels que `[wvc-stage]` ; suppression des instructions d’auto-mise en scène du modèle, remplacées par une inférence locale des émotions ; ajout d’un filtrage en flux des marqueurs à l’ancien format, afin d’éviter que l’historique des anciennes sessions n’incite le modèle à renvoyer ces marqueurs, qui apparaîtraient alors dans la réponse ; le texte lu à voix haute continue de nettoyer les anciens marqueurs par compatibilité.
+- Correction du problème de la 0.1.8 où la suppression de la ligne vide précédant le marqueur faisait apparaître `[wvc-stage]` comme texte de la réponse.
+- En-tête des réglages : la couleur du texte du badge « Optimisation du chat » correspond désormais à « Synthèse DeepSeek prête ».
+- Version portée à `0.1.9`.
+
 ## 0.1.8 — 2026-12-31
 
 ### Corrections et améliorations

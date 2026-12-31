@@ -174,7 +174,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     assert.match(guardFn({ name: 'write', arguments: { file_path: path.join(dir, 'note.txt') } }), /read-only file access/);
     const turn = await host.callTurn({ callId: call.id, text: '你还记得我吗？' });
     assert.equal(turn.assistantText, '当然记得，你喜欢下雨天。'); assert.deepEqual(turn.segments, ['当然记得，你喜欢下雨天。']); assert.ok(emitted.includes('done'));
-    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('FILE READING — WORKSPACE ONLY')); assert.ok(injected[1].content[0].text.includes(dir)); assert.ok(injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(injected[1].content[0].text.includes('[wvc-stage]: <>')); assert.ok(turn.stage && turn.stage.emotion);
+    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('FILE READING — WORKSPACE ONLY')); assert.ok(injected[1].content[0].text.includes(dir)); assert.ok(!injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(!injected[1].content[0].text.includes('[wvc-stage]')); assert.match(injected[1].content[0].text, /two or three short sentences/); assert.ok(turn.stage && turn.stage.emotion);
     await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond, 'stable call rules are not re-injected when only memory changes'); await call.memoryJob;
     const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
     assert.equal(call.generation.ttsBytes, 6, 'actual synthesized PCM bytes are recorded');
@@ -401,9 +401,11 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.ok(full.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
     assert.match(full, /PRIORITY ORDER/);
     assert.match(full, /像人类一样说口语化的短句/);
-    assert.match(full, /short replies of two or three units most of the time/);
-    assert.match(full, /HARD LIMIT: 4 units/);
-    assert.match(full, /every comma/);
+    assert.match(full, /two or three short sentences/);
+    assert.match(full, /Let your persona, your memory of this person and the moment decide how much you say/);
+    assert.match(full, /Do not force a count or cut a real thought short/);
+    assert.ok(!/HARD LIMIT|hard cap|never more than four|HOW TO COUNT LENGTH/.test(full), 'no hard length cap remains in the companion prompt');
+    assert.ok(!full.includes('[wvc-stage]') && !full.includes('VISUAL SELF-DIRECTION'), 'the model is no longer asked to emit stage control tags');
     assert.match(full, /read-only read and list_dir tools/);
     assert.match(full, /THIS IS A COMPANION CHAT, NOT A TASK-EXECUTION SESSION/);
     assert.match(full, /depthinker-deliberation/);
@@ -452,7 +454,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
     await host.saveSettings({ persona: { colloquial: false } });
     assert.match(sections['whale-voice-call:companion'].text(), /is OFF/);
-    assert.ok(!sections['whale-voice-call:companion'].text().includes('HARD LIMIT: 4 units'));
+    assert.ok(!sections['whale-voice-call:companion'].text().includes('Let your persona, your memory of this person and the moment decide how much you say'), 'short-reply pacing guidance is only part of colloquial mode');
     assert.equal(host.state.settings.persona.prompt, '编号 07 的鲸鱼娘', 'toggling keeps the custom persona');
     await host.saveSettings({ persona: { colloquial: true } });
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
@@ -880,42 +882,47 @@ test('call system prompt stays frozen while memory updates, then returns to live
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('whale replies stay within four comma-counted units in speech and streams', async () => {
+test('spoken replies stay complete and legacy stage markers are stripped from streams', async () => {
   const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
   try {
     await host.ready;
-    const marker = "[wvc-stage]: <> '{\"emotion\":\"shy\",\"intensity\":0.5}'";
-    const raw = '第一，第二，第三，第四，第五，第六。\n\n' + marker;
-    const reply = await host.finalizeSpokenReply({ model: { provider: 'p', model: 'm' } }, raw);
-    assert.equal(reply.speech, '第一，第二，第三，第四。');
-    assert.equal(reply.stage.emotion, 'shy', 'the hidden stage marker survives the spoken cap');
-    const fullText = '第一，第二，第三，第四，第五，第六。\n\n' + marker;
+    const marker = "[wvc-stage]: <> '{\"emotion\":\"happy\",\"intensity\":0.6,\"face\":\"auto\",\"idle\":\"relax\"}'";
+    const longSpoken = '第一，第二，第三，第四，第五，第六。';
+    const reply = await host.finalizeSpokenReply({ model: { provider: 'p', model: 'm' } }, longSpoken + '\n' + marker);
+    assert.equal(reply.speech, longSpoken, 'long spoken replies are never truncated; only the legacy marker is stripped');
+    assert.equal(reply.stage.source, 'model'); assert.equal(reply.stage.emotion, 'happy');
+    const plain = await host.finalizeSpokenReply({ model: { provider: 'p', model: 'm' } }, longSpoken);
+    assert.equal(plain.speech, longSpoken, 'plain long replies are preserved verbatim'); assert.equal(plain.stage.source, 'infer');
+    const fullText = longSpoken + '\n' + marker;
     const chunks = [
       { type: 'text-delta', index: 0, text: '第一，第二，' },
-      { type: 'text-delta', index: 0, text: '第三，第四，第五，第六。' },
-      { type: 'text-delta', index: 0, text: '\n\n[wvc-stage]: <> \'{\"emotion\":\"shy\",' },
-      { type: 'text-delta', index: 0, text: '"intensity":0.5}\'' },
+      { type: 'text-delta', index: 0, text: '第三，第四，第五，第六。\n[' },
+      { type: 'text-delta', index: 0, text: 'wvc-sta' },
+      { type: 'text-delta', index: 0, text: 'ge]: <> \'{\"emotion\":\"happy\",' },
+      { type: 'text-delta', index: 0, text: '"intensity":0.6}\'' },
       { type: 'block-end', index: 0, block: { type: 'text', text: fullText } },
       { type: 'block-end', index: 1, block: { type: 'tool-call', id: 'c1', name: 'list_dir', arguments: '{}' } },
       { type: 'finish', reason: { kind: 'stop' } },
     ];
     const source = (async function* () { for (const chunk of chunks) yield chunk; })();
-    const out = []; for await (const chunk of host.limitReplyStream(source)) out.push(chunk);
-    const expected = '第一，第二，第三，第四。\n' + marker;
-    assert.equal(out.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), expected);
+    const out = []; for await (const chunk of host.filterStageMarkerStream(source)) out.push(chunk);
+    const expected = longSpoken + '\n';
+    const streamed = out.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('');
+    assert.equal(streamed, expected, 'the marker is stripped across chunks without leaking a prefix');
+    assert.ok(!streamed.includes('wvc-stage'));
     const textEnd = out.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'text');
-    assert.equal(textEnd.block.text, expected, 'the final text block matches the streamed text');
+    assert.equal(textEnd.block.text, expected, 'the persisted text block matches the streamed text');
     assert.ok(out.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call' && chunk.block.name === 'list_dir'), 'tool-call blocks pass through untouched');
     assert.ok(out.some(chunk => chunk.type === 'finish'));
     const sentinel = { passthrough: true };
-    assert.equal(host.handleReplyLimitStream({ messages: [{ role: 'user', content: '普通对话' }] }, () => sentinel), sentinel, 'non-whale requests are untouched');
-    assert.equal(host.handleReplyLimitStream({ purpose: 'compaction', system: 'WHALE VOICE CALL — STABLE IDENTITY', messages: [{ role: 'user', content: [{ type: 'text', text: 'Create a handoff summary' }] }] }, () => sentinel), sentinel, 'auxiliary compaction requests are never truncated');
-    const wrapped = host.handleReplyLimitStream({ messages: [{ role: 'system', content: [{ type: 'text', text: 'WHALE VOICE CALL — STABLE IDENTITY' }] }] }, () => (async function* () { yield { type: 'text-delta', index: 0, text: '一，二，三，四，五。' }; yield { type: 'finish', reason: { kind: 'stop' } }; })());
+    assert.equal(host.handleStageMarkerStream({ messages: [{ role: 'user', content: '普通对话' }] }, () => sentinel), sentinel, 'non-whale requests are untouched');
+    assert.equal(host.handleStageMarkerStream({ purpose: 'compaction', system: 'WHALE VOICE CALL — STABLE IDENTITY', messages: [{ role: 'user', content: [{ type: 'text', text: 'Create a handoff summary' }] }] }, () => sentinel), sentinel, 'auxiliary requests such as compaction are untouched');
+    const wrapped = host.handleStageMarkerStream({ messages: [{ role: 'system', content: [{ type: 'text', text: 'WHALE VOICE CALL — STABLE IDENTITY' }] }] }, () => (async function* () { yield { type: 'text-delta', index: 0, text: '你好。\n<!-- wvc-stage {"emotion":"shy"} -->\n再见' }; yield { type: 'finish', reason: { kind: 'stop' } }; })());
     const got = []; for await (const chunk of wrapped) got.push(chunk);
-    assert.equal(got.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '一，二，三，四。');
-    const systemOnly = host.handleReplyLimitStream({ system: 'WHALE VOICE CALL — STABLE IDENTITY', messages: [] }, () => (async function* () { yield { type: 'text-delta', index: 0, text: '甲，乙，丙，丁，戊。' }; yield { type: 'finish', reason: { kind: 'stop' } }; })());
+    assert.equal(got.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '你好。\n\n再见', 'legacy HTML stage comments are stripped too');
+    const systemOnly = host.handleStageMarkerStream({ system: 'WHALE VOICE CALL — STABLE IDENTITY', messages: [] }, () => (async function* () { yield { type: 'text-delta', index: 0, text: '甲，乙，丙，丁，戊。' }; yield { type: 'finish', reason: { kind: 'stop' } }; })());
     const sysGot = []; for await (const chunk of systemOnly) sysGot.push(chunk);
-    assert.equal(sysGot.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '甲，乙，丙，丁。', 'identity in the system field also enables the limit');
+    assert.equal(sysGot.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '甲，乙，丙，丁，戊。', 'normal long text is not shortened');
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

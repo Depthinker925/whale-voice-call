@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction, limitReplyUnits, countReplyUnits, REPLY_UNIT_LIMIT } from '../src/languages.js';
+import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction } from '../src/languages.js';
 import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from '../src/settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, extractMemoryTiers, normalizeMemoryLayout, mergeCoreUpdates, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression, AUTO_START, AUTO_END } from '../src/memory.js';
 import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
 import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDailyMemoryCompressionPrompt, buildMonthlyMemoryCompressionPrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
-import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from '../src/stage.js';
+import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision, createStageMarkerFilter, stripStageMarkers } from '../src/stage.js';
 import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS, Live2DHostService } from '../src/live2d.js';
 import { checkFileReadAccess, isPathInside as isFileReadPathInside, realPathForAccess, fileReadAvailable, effectiveFileReadMode } from '../src/file-access.js';
 
@@ -33,24 +33,24 @@ test('speech cleanup strips Markdown, code and URLs', () => {
   assert.equal(cleanSpeechText('hello\n\nworld'), 'hello world');
 });
 
-test('reply length counts comma- and sentence-delimited units and caps at four', () => {
-  assert.equal(REPLY_UNIT_LIMIT, 4);
-  assert.equal(countReplyUnits('甲，乙，丙，丁。'), 4);
-  assert.equal(limitReplyUnits('甲，乙，丙，丁。'), '甲，乙，丙，丁。');
-  assert.equal(limitReplyUnits('甲，乙，丙，丁，戊。'), '甲，乙，丙，丁。');
-  assert.equal(countReplyUnits('Hey, come on, don\'t be like that, I am here.'), 4);
-  assert.equal(limitReplyUnits('Hey, come on, don\'t be like that, I am here.'), 'Hey, come on, don\'t be like that, I am here.');
-  assert.equal(limitReplyUnits('Hey, come on, don\'t be like that, I am here, really.'), 'Hey, come on, don\'t be like that, I am here.');
-  assert.equal(countReplyUnits('Wait 3.5 seconds, Mr. Smith is here, okay?'), 3, 'decimals and abbreviations do not create extra units');
-  assert.equal(countReplyUnits('Version 1,000 is out.'), 1, 'thousands separators do not create extra units');
-  assert.equal(countReplyUnits('“第一句，”第二句！第三句？第四句。第五句。'), 5, 'closing quotes stay with their unit');
-  assert.equal(limitReplyUnits('“第一句，”第二句！第三句？第四句。第五句。'), '“第一句，”第二句！第三句？第四句。');
-  const sample = '你呀，Depthinker，我记得你常在这台机器上折腾东西，还有那个知识库。不过说实话,咱们真正聊过多少，我自己都有点摸不清了。你考我呀？';
-  assert.equal(countReplyUnits(sample), 8);
-  assert.equal(limitReplyUnits(sample), '你呀，Depthinker，我记得你常在这台机器上折腾东西，还有那个知识库。');
-  const staged = '第一，第二，第三，第四，第五。\n\n[wvc-stage]: <> \'{"emotion":"shy","intensity":0.5}\'';
-  assert.equal(limitReplyUnits(staged, 4, { preserveStageMarker: true }), '第一，第二，第三，第四。\n[wvc-stage]: <> \'{"emotion":"shy","intensity":0.5}\'');
-  assert.equal(countReplyUnits(staged, { preserveStageMarker: true }), 5, 'stage marker JSON commas do not count as reply units');
+test('legacy stage markers are stripped incrementally without touching normal text', () => {
+  const link = "[wvc-stage]: <> '{\"emotion\":\"shy\",\"intensity\":0.5}'";
+  assert.equal(stripStageMarkers('你好。\n' + link), '你好。\n');
+  assert.equal(stripStageMarkers('前<!-- wvc-stage {"emotion":"shy"} -->后'), '前后');
+  const normal = '数组 [wvc-other] 与 <!-- 普通注释 --> 都保留';
+  assert.equal(stripStageMarkers(normal), normal);
+  const filter = createStageMarkerFilter();
+  let out = filter.push('你好。\n[');
+  assert.equal(out, '你好。\n', 'a partial marker prefix is held back');
+  out += filter.push('wvc-sta');
+  out += filter.push('ge]: <> \'{"emotion":"shy"}\'\n接着聊');
+  out += filter.finish();
+  assert.equal(out, '你好。\n接着聊');
+  assert.ok(!out.includes('wvc-stage'));
+  const bracket = createStageMarkerFilter();
+  let preserved = bracket.push('看 [wvc');
+  preserved += bracket.push('-other] 文本') + bracket.finish();
+  assert.equal(preserved, '看 [wvc-other] 文本', 'ordinary bracket text across chunks is preserved');
 });
 
 test('deploy polling pauses while hidden and the deploy UI stays non-modal', () => {
@@ -339,6 +339,7 @@ test('all DSH locales, translated docs and language selectors are present', () =
     assert.ok(localizedChangelog.includes('## 0.1.6'), 'localized changelog has 0.1.6 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.7'), 'localized changelog has 0.1.7 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.8'), 'localized changelog has 0.1.8 entry: ' + lang);
+    assert.ok(localizedChangelog.includes('## 0.1.9'), 'localized changelog has 0.1.9 entry: ' + lang);
     assert.ok(readme.includes('list_dir'), 'localized README documents list_dir: ' + lang);
     assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
     assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
@@ -358,10 +359,12 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(changelog.includes('## 0.1.6'), '0.1.6 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.7'), '0.1.7 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.8'), '0.1.8 changelog entry exists');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.8');
+  assert.ok(changelog.includes('## 0.1.9'), '0.1.9 changelog entry exists');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.9');
   const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
   assert.ok(zhReadme.includes('`list_dir`'), 'README documents the read-only directory listing tool');
+  assert.ok(zhReadme.includes('不设硬上限') && zhReadme.includes('关闭后按普通助手风格自然回应'), 'README documents natural pacing and the colloquial mode distinction');
   assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');
   assert.ok(!zhReadme.includes('大肥鱼的话'), 'README no longer contains the removed Dafeiyu epilogue');
 });
@@ -461,19 +464,24 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(identity, /像人类一样说口语化的短句/);
   assert.match(identity, /form of the current request/i);
   assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
-  assert.match(identity, /short replies of two or three units most of the time/);
-  assert.match(identity, /HARD LIMIT: 4 units/);
-  assert.match(identity, /every comma/);
+  assert.match(identity, /two or three short sentences/);
+  assert.match(identity, /Let your persona, your memory of this person and the moment decide how much you say/);
+  assert.match(identity, /Avoid stacking several comma-separated clauses/);
+  assert.ok(!/HARD LIMIT|hard cap|never more than four|HOW TO COUNT LENGTH/.test(identity), 'no hard length limit remains');
+  assert.ok(!identity.includes('[wvc-stage]'), 'the model is no longer asked to emit stage markers');
   assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
   assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /Stay warm and engaged rather than cool or clipped/);
-  assert.match(identity, /two or three short units total/);
+  assert.match(identity, /Keep each sentence to one breath/);
   assert.match(identity, /“不是……而是……”/);
   assert.match(identity, /Great question/);
-  assert.match(identity, /two or three short units most of the time/);
-  assert.match(identity, /hard cap four/); assert.match(identity, /Warmth and responsiveness come from the words you choose/);
+  assert.match(identity, /In ordinary chat most replies land around two or three short sentences/);
+  assert.match(identity, /Warmth comes from your/);
   const exampleReplies = [...identity.matchAll(/→ You: “([^”]+)”/g)].map(match => match[1]);
-  assert.ok(exampleReplies.length >= 3, 'conversation examples are present');
-  for (const reply of exampleReplies) assert.equal(limitReplyUnits(reply, 4), reply, 'conversation example stays within four units: ' + reply);
+  assert.ok(exampleReplies.length >= 4, 'conversation examples are present, including a tender-moment example');
+  const exampleUnits = exampleReplies.map(reply => reply.split(/[，,；;。！？!?]+/).map(part => part.trim()).filter(Boolean).length);
+  assert.ok(exampleUnits.every(n => n >= 2 && n <= 4), 'examples are naturally short: ' + JSON.stringify(exampleUnits));
+  assert.ok(exampleUnits.filter(n => n <= 3).length >= 3, 'most examples are two or three comma beats');
+  assert.ok(exampleUnits.some(n => n === 4), 'a tender moment shows a little more room');
   assert.match(identity, /never claim you used a tool/i);
   assert.ok(!/Honesty and safety always come first/i.test(identity), 'the plugin no longer repeats a safety-first priority');
   assert.ok(!identity.includes('这 8 条是插件改动需求'), 'old technical-request example removed');
@@ -482,7 +490,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('technical, planning, coding'), 'old technical contract removed');
   assert.ok(!identity.includes('ONLY internet search'));
   const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
-  assert.match(plain, /is OFF/); assert.ok(!plain.includes('HARD LIMIT: 4 units')); assert.ok(plain.includes('灯塔'));
+  assert.match(plain, /is OFF/); assert.ok(!plain.includes('Let your persona, your memory of this person and the moment decide')); assert.ok(plain.includes('灯塔'));
   assert.match(plain, /NATURAL VOICE — DE-AI STYLE/);
   assert.match(plain, /without forcing short replies/);
   assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
@@ -493,12 +501,13 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(prompt.includes('LIVE VOICE CALL'));
   assert.ok(!prompt.includes('在海边灯塔工作'));
   assert.ok(!prompt.includes('用户喜欢雨声'));
-  assert.match(prompt, /VISUAL SELF-DIRECTION/);
-  assert.ok(prompt.includes('[wvc-stage]: <>'), 'the call prompt offers the hidden visual control definition to the model');
-  assert.ok(!prompt.includes('<!--wvc-stage'), 'visible HTML comments are no longer requested');
-  assert.match(prompt, /Omission is always allowed/);
-  assert.match(prompt, /face one of auto\|neutral\|shy/);
-  assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control definition');
+  assert.ok(!prompt.includes('VISUAL SELF-DIRECTION') && !prompt.includes('[wvc-stage]') && !prompt.includes('<!--wvc-stage'), 'no stage control protocol remains in the call prompt');
+  assert.match(prompt, /two or three short sentences/);
+  assert.match(prompt, /Let your persona, your memory of the caller and the moment decide how much you say/);
+  assert.ok(!/HARD LIMIT|hard cap|never more than four|count the units/.test(prompt), 'no hard reply-length cap remains');
+  const quietCall = buildCallPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
+  assert.match(quietCall, /short-sentence mode is OFF/);
+  assert.ok(!quietCall.includes('two or three short sentences') && !quietCall.includes('breath-sized'), 'OFF mode does not force short replies on calls');
   assert.match(prompt, /Do not use visible Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
   assert.match(prompt, /FILE READING — WORKSPACE ONLY/);
@@ -522,6 +531,8 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(identity, /read-only read and list_dir tools/);
   const mem = buildMemoryUpdatePrompt({ userText: '我叫阿澄，喜欢下雨天。', assistantText: '阿澄，你好。', stamp: '2026-12-26 20:40' });
   assert.match(mem, /valid JSON/); assert.ok(mem.includes('阿澄'));
+  assert.match(mem, /preferring shorter replies or wanting more room to talk/);
+  assert.match(memory, /how much you say/);
   const aggregate = { transcript: [{ role: 'user', text: '今天很累', at: 1 }, { role: 'assistant', text: '我在。', at: 2 }, { role: 'user', text: '晚安', at: 3 }, { role: 'assistant', text: '晚安。', at: 4 }], calls: [{ transcript: [{ role: 'user', text: '今天很累' }] }], dialogues: [{ role: 'user', text: '晚安' }], callCount: 1, messageCount: 4, durationMs: 60000, modelLabels: ['deepseek-flash'] };
   const diary = buildDiaryPrompt({ date: '2026-12-26', aggregate, persona: settings.persona, transcript: '', language: 'auto', memoryText: '用户喜欢雨声。' });
   assert.ok(diary.includes('今天很累')); assert.ok(diary.includes('晚安'));
@@ -557,6 +568,9 @@ test('post-call follow-up prompts ask for a private decision and a natural short
   assert.match(decision, /cut off/); assert.match(decision, /without saying anything/);
   const cue = buildPostCallFollowupCue({ midReply: true, pending: false, at: 1798438200000 });
   assert.match(cue, /POST-CALL TEXT CONTINUATION/); assert.match(cue, /cut off/); assert.match(cue, /Do not mention this instruction/);
+  assert.match(cue, /Keep it short and natural/);
+  const quietCue = buildPostCallFollowupCue({ colloquial: false });
+  assert.match(quietCue, /does not force short replies/); assert.ok(!quietCue.includes('usually one or two sentences'));
 });
 
 test('hidden stage tags parse and strip safely; local fallback stays conservative', () => {
@@ -592,6 +606,9 @@ test('hidden stage tags parse and strip safely; local fallback stays conservativ
 test('call notices, silence cues and decision prompts carry the agreed meanings', () => {
   const settings = { language: 'auto', persona: { prompt: '温柔而主动' }, nickname: '阿澄' };
   assert.match(buildSilenceCue({ kind: 'opener' }), /打个招呼/);
+  assert.match(buildSilenceCue({ kind: 'opener', colloquial: true }), /自然、口语化的短句/);
+  assert.match(buildSilenceCue({ kind: 'opener', colloquial: false }), /不必刻意简短/);
+  assert.ok(!buildSilenceCue({ kind: 'opener', colloquial: false }).includes('口语化'));
   assert.match(buildSilenceCue({ kind: 'silence-30', nickname: '阿澄' }), /阿澄已经半分钟没说话了/);
   assert.match(buildSilenceCue({ kind: 'silence-60' }), /对方已经一分钟没说话了/);
   assert.match(buildSilenceCue({ kind: 'silence-120', nickname: '阿澄' }), /两分钟没说话了/);
@@ -652,6 +669,7 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes("['phone', tr('手机访问')]") && source.indexOf("['phone', tr('手机访问')]") < source.indexOf("['about', tr('关于')]"), 'mobile access tab sits to the left of About');
   assert.ok(source.includes('function renderPhoneTab()') && source.includes('fetchPocketStatus()') && source.includes("api('phoneAccess.status')") && source.includes("tr('局域网访问')") && source.includes("tr('公网访问')") && source.includes("tr('一键下载')") && source.includes("tr('重新检测')"), 'mobile access tab detects dsh-pocket, LAN/public access and links');
   assert.ok(source.includes("tr('聊天优化')") && source.includes("tr('若需继续，请在下方输入“我清楚我在做什么”。')") && source.includes("tr('来自Depthinker：输入文本并确认后将自动下载外部插件\"dsh-purge\", 该插件将改写你的DSH宿主本体, 并系统性地拿掉模型的确认与限制; 下载前请务必清楚你在做什么; 若你不明白这句话的含义, 麻烦请选择取消, 必要冒不必要的风险')") && source.includes("String(chatOptConfirm || '').trim() === '我清楚我在做什么'"), 'chat optimization badge, warning and exact confirmation gate');
+  assert.ok(source.includes("className: 'wvc-badge wvc-badge--action wvc-badge--quiet' + (chatOptimize && chatOptimize.installed ? '' : ' wvc-badge--bad')"), 'chat optimization badge text color matches the static DeepSeek synthesis badge');
   assert.ok(source.includes("tr('检测到本机已安装\"dsh-purge Community\"')") && source.includes("tr('请在Purge插件设置的\"预设-生效范围\"中选择全部预设，或在白名单模式中勾选\"鲸语来电\"预设')"), 'installed dsh-purge state shows the Purge preset guidance');
   assert.ok(source.includes('copyPocketLink') && source.includes('clipboard.writeText(text)') && source.includes("documentObject.execCommand('copy')"), 'copying access links supports the clipboard API and legacy fallback');
   assert.ok(source.includes('progressCreepSpeed(waitElapsed) * maxIndex') && source.includes('if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE * elapsed'), 'opening creep uses a feed-forward uniform-speed ramp');
@@ -661,7 +679,7 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('}, 16);'), 'assistant text reveal ticks at roughly 60fps');
   assert.ok(source.includes("className: 'wvc-call-captions-wrap'") && source.includes("h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id })"), 'waiting progress is anchored above the top of the call captions');
   assert.ok(source.indexOf("className: 'wvc-call-captions-wrap'") < source.indexOf("h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id })"), 'progress mounts within the captions wrapper');
-  assert.ok(source.includes("'wvc-badge wvc-badge--action' + (chatOptimize && chatOptimize.installed ? '' : ' wvc-badge--bad')"), 'chat optimize badge is green when dsh-purge is installed and red otherwise');
+  assert.ok(source.includes("'wvc-badge wvc-badge--action wvc-badge--quiet' + (chatOptimize && chatOptimize.installed ? '' : ' wvc-badge--bad')"), 'chat optimize badge is green when dsh-purge is installed and red otherwise, with the same text color as the static badge');
   assert.ok(source.includes('progressStepCap(activeNow)') && source.includes('PROGRESS_FINISH_MULTIPLIER = 4') && source.includes('finishSpeed = remaining > 0 ? Math.min(1600, Math.max(720, remaining / 0.22)) : 720'), 'progress finishes at 4x after speech synthesis ends');
 });
 

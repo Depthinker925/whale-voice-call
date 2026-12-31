@@ -2,6 +2,16 @@
 
 # Changelog
 
+## 0.1.9 — 2026-12-31
+
+### Fixed and Adjusted
+
+- Reply length: removed the hard truncation from 0.1.8 and the mechanical cap of “counting clauses at commas, at most 4 clauses”; restored the two-mode distinction of the “Speak in colloquial short sentences like a human” toggle: when it is on, ordinary chat naturally centers on two or three short sentences, and the persona, memory, and situation decide how much to say, with the AI free to say more naturally when needed; when it is off, it replies in an ordinary assistant style without forcing brevity; conversation examples now use natural lengths and include an example for a comforting scenario.
+- Stage control: replies no longer carry hidden markers such as `[wvc-stage]`; the model's self-directed stage instructions were removed and replaced with local emotion inference; streaming filtering for old-format markers was added so that old session history can no longer induce the model to re-emit the markers and have them appear in replies; the text read aloud remains compatible with cleanup of old markers.
+- Fixed the issue in 0.1.8 where `[wvc-stage]` was displayed as body text because the blank line before the marker was trimmed away.
+- Settings header: the “Chat Boost” badge text color now matches “DeepSeek synthesis ready”.
+- Bumped the version to `0.1.9`.
+
 ## 0.1.8 — 2026-12-31
 
 ### Fixed and Improved

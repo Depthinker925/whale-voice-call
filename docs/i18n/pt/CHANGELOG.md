@@ -2,6 +2,16 @@
 
 # Registro de alterações
 
+## 0.1.9 — 2026-12-31
+
+### Correções e ajustes
+
+- Comprimento das respostas: foram removidos o corte rígido da 0.1.8 e o limite mecânico de “contagem por vírgula, no máximo 4 segmentos”; foi restaurada a distinção de dois modos da opção “Fale como um humano, com frases curtas e coloquiais”: quando ativada, a conversa comum naturalmente se concentra em duas ou três frases curtas, e a quantidade exata de fala é decidida pela persona, pela memória e pela situação, podendo naturalmente falar mais quando necessário; quando desativada, responde no estilo de um assistente comum, sem forçar a brevidade; os exemplos de diálogo passaram a ter comprimento natural e foi adicionado um exemplo de conversa de consolo
+- Controle de palco: as respostas não trazem mais marcadores ocultos como `[wvc-stage]`; as instruções de autodireção do modelo foram removidas e substituídas por inferência local de emoção; foi adicionada filtragem em fluxo de marcadores do formato antigo, para evitar que o histórico de conversas antigas induza o modelo a reenviar marcadores que apareçam na resposta; o texto para leitura em voz alta continua compatível com a limpeza de marcadores antigos
+- Corrigido o problema da 0.1.8 em que a remoção de linhas em branco antes do marcador de corte fazia `[wvc-stage]` aparecer como texto normal
+- Cabeçalho das configurações: a cor do texto do selo “Otimização do chat” agora corresponde a “Síntese DeepSeek pronta”.
+- Versão atualizada para `0.1.9`
+
 ## 0.1.8 — 2026-12-31
 
 ### Correções e melhorias

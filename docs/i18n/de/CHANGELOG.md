@@ -2,6 +2,16 @@
 
 # Änderungsprotokoll
 
+## 0.1.9 — 2026-12-31
+
+### Korrekturen und Anpassungen
+
+- Antwortlänge: Die harte Kürzung aus 0.1.8 sowie die mechanische Obergrenze „nach Kommas in Abschnitte zählen, höchstens 4 Abschnitte“ wurden entfernt; die Unterscheidung zwischen den beiden Modi des Schalters „Wie ein Mensch in umgangssprachlichen kurzen Sätzen sprechen“ wurde wiederhergestellt: ist er aktiviert, besteht ein normales Gespräch natürlicherweise überwiegend aus zwei bis drei kurzen Sätzen, und wie viel gesagt wird, entscheiden Persona, Gedächtnis und Situation selbst; bei Bedarf kann TA natürlich mehr sagen; ist er deaktiviert, antwortet TA im Stil eines gewöhnlichen Assistenten, ohne zu Kürze zu zwingen; die Gesprächsbeispiele wurden auf natürliche Länge umgestellt und um Beispiele für Trostsituationen ergänzt.
+- Bühnensteuerung: Antworten enthalten keine versteckten Markierungen wie `[wvc-stage]` mehr; die Selbstregie-Anweisungen des Modells wurden entfernt und durch eine lokale Emotionserkennung ersetzt; neu ist eine Streaming-Filterung für Markierungen im alten Format, damit alte Sitzungsverläufe das Modell nicht dazu verleiten, die Markierungen erneut zu senden und sie in der Antwort erscheinen; der Text zum Vorlesen bereinigt weiterhin kompatibel alte Markierungen.
+- Behebt das Problem aus 0.1.8, bei dem das Kürzen der Leerzeile vor der Markierung dazu führte, dass `[wvc-stage]` als Fließtext angezeigt wurde.
+- Einstellungskopf: Die Textfarbe des Badges „Chat-Optimierung“ entspricht jetzt „DeepSeek-Synthese bereit“.
+- Version auf `0.1.9` angehoben.
+
 ## 0.1.8 — 2026-12-31
 
 ### Korrekturen und Verbesserungen

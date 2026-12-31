@@ -7,12 +7,12 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
 import tls from 'node:tls';
 import net from 'node:net';
-import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, limitReplyUnits, REPLY_UNIT_LIMIT } from './languages.js';
+import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, normalizeMemoryLayout, extractMemoryTiers, detailsForDate, dailySummariesForMonth, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression } from './memory.js';
 import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, normalizeCardStyle, sampleCardData } from './cards.js';
 import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModePrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildRewritePrompt, buildMemoryUpdatePrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue, buildDailyMemoryCompressionPrompt, buildMonthlyMemoryCompressionPrompt, SILENCE_KINDS } from './prompt.js';
-import { parseStageMarker, inferStage, parseSilenceDecision } from './stage.js';
+import { parseStageMarker, inferStage, parseSilenceDecision, createStageMarkerFilter, stripStageMarkers } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, visibleToolAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
@@ -556,7 +556,7 @@ export class VoiceCallHost {
         this.modeEventDisposers.push(this.ctx.on('agent/disposed', ({ agent }) => { this.dropModeAgent(agent.id); }));
         this.modeEventDisposers.push(this.ctx.on('session/event', (session, event) => { this.onModeSessionEvent(session, event); }));
         try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleCallLlmStream(options, next))); } catch {}
-        try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleReplyLimitStream(options, next))); } catch {}
+        try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleStageMarkerStream(options, next))); } catch {}
       }
       const current = this.ctx.agents && typeof this.ctx.agents.list === 'function' ? this.ctx.agents.list() : [];
       for (const agent of current) this.ensureModeAgent(agent);
@@ -638,8 +638,8 @@ export class VoiceCallHost {
       }
     })();
   }
-  /** Wrap whale-mode LLM streams so visible replies never exceed the comma-counted unit limit. */
-  handleReplyLimitStream(options, next) {
+  /** Strip legacy hidden stage markers from whale-mode reply streams before they reach the session UI or storage. */
+  handleStageMarkerStream(options, next) {
     if (!options || !Array.isArray(options.messages)) return next();
     if (options.purpose !== undefined) return next();
     let isWhale = typeof options.system === 'string' && options.system.includes('WHALE VOICE CALL — STABLE IDENTITY');
@@ -650,31 +650,29 @@ export class VoiceCallHost {
     if (!isWhale) return next();
     const stream = next();
     if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') return stream;
-    return this.limitReplyStream(stream);
+    return this.filterStageMarkerStream(stream);
   }
-  limitReplyStream(stream) {
-    return (async function* limitReplyChunks() {
-      const states = new Map();
+  filterStageMarkerStream(stream) {
+    return (async function* filterStageMarkerChunks() {
+      const filters = new Map();
       for await (const chunk of stream) {
         if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') {
           const index = Number.isInteger(chunk.index) ? chunk.index : 0;
-          const state = states.get(index) || { buffer: '', emitted: '' };
-          state.buffer += chunk.text;
-          const limited = limitReplyUnits(state.buffer, REPLY_UNIT_LIMIT, { preserveStageMarker: true });
-          let out = '';
-          if (limited.startsWith(state.emitted)) { out = limited.slice(state.emitted.length); state.emitted = limited; }
-          states.set(index, state);
+          let filter = filters.get(index); if (!filter) { filter = createStageMarkerFilter(); filters.set(index, filter); }
+          const out = filter.push(chunk.text);
           if (out) yield Object.assign({}, chunk, { text: out });
           continue;
         }
         if (chunk && chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
           const index = Number.isInteger(chunk.index) ? chunk.index : 0;
-          const limited = limitReplyUnits(chunk.block.text, REPLY_UNIT_LIMIT, { preserveStageMarker: true });
-          states.delete(index);
-          yield Object.assign({}, chunk, { block: Object.assign({}, chunk.block, { text: limited }) });
+          const filter = filters.get(index); if (filter) { const leftover = filter.finish(); filters.delete(index); if (leftover) yield { type: 'text-delta', index, text: leftover }; }
+          yield Object.assign({}, chunk, { block: Object.assign({}, chunk.block, { text: stripStageMarkers(chunk.block.text) }) });
           continue;
         }
         yield chunk;
+      }
+      for (const [index, filter] of filters) {
+        const leftover = filter.finish(); if (leftover) yield { type: 'text-delta', index, text: leftover };
       }
     })();
   }
@@ -1622,7 +1620,7 @@ export class VoiceCallHost {
     if (!agent || agent.disposed) { release(); return; }
     if (agent.status && agent.status !== 'idle') { release(); return; }
     if (this.inboxHasUserMessage(agent)) { release(); return; }
-    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: buildPostCallFollowupCue({ midReply: job.midReply, pending: job.pending, at: job.at }) }], source: { kind: 'whale-voice-call', form: 'notice', event: 'post-call-followup', summary: 'Whale Voice Call after-call text' } };
+    const message = { id: randomUUID(), role: 'user', content: [{ type: 'text', text: buildPostCallFollowupCue({ midReply: job.midReply, pending: job.pending, at: job.at, colloquial: !(this.state.settings.persona && this.state.settings.persona.colloquial === false) }) }], source: { kind: 'whale-voice-call', form: 'notice', event: 'post-call-followup', summary: 'Whale Voice Call after-call text' } };
     job.messageId = message.id; job.agent = agent;
     try { agent.followup(message); } catch (error) { this.warn('post-call follow-up could not be queued', error.message); if (this.postCallFollowup === job) this.postCallFollowup = null; }
   }
@@ -1714,14 +1712,12 @@ export class VoiceCallHost {
 
   async finalizeSpokenReply(call, raw, options = {}) {
     const parsed = parseStageMarker(raw);
-    const cleaned = limitReplyUnits(cleanSpeechText(parsed.text), REPLY_UNIT_LIMIT);
+    const cleaned = cleanSpeechText(parsed.text);
     if (!cleaned) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
     const normalized = await this.normalizeSpeechLanguage(call, cleaned);
-    // Keep the spoken cap even if the language fallback had to rewrite the text.
-    const speech = limitReplyUnits(normalized.speech, REPLY_UNIT_LIMIT);
-    // The reply model may self-direct its avatar via a hidden wvc-stage comment; otherwise fall back to the local inferrer.
-    const stage = parsed.stage ? Object.assign({ source: 'model' }, parsed.stage) : Object.assign({ source: 'infer' }, inferStage(speech));
-    return { speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
+    // Legacy hidden stage markers are still stripped for speech; otherwise fall back to the local inferrer.
+    const stage = parsed.stage ? Object.assign({ source: 'model' }, parsed.stage) : Object.assign({ source: 'infer' }, inferStage(normalized.speech));
+    return { speech: normalized.speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
   }
 
   async callTurn(payload = {}) {
@@ -1775,7 +1771,7 @@ export class VoiceCallHost {
       if (agent.status && agent.status !== 'idle') throw new AppError('SESSION_BUSY', '所选会话正在处理其他任务，请稍后再试。');
       if (this.activeCall !== call || call.status !== 'active') throw new AppError('NO_ACTIVE_CALL', '通话已经结束，请重新拨打。');
       this.injectCallPrompt(call, agent);
-      const cue = buildSilenceCue({ kind, nickname: this.state.settings.nickname });
+      const cue = buildSilenceCue({ kind, nickname: this.state.settings.nickname, colloquial: !(this.state.settings.persona && this.state.settings.persona.colloquial === false) });
       const raw = await this.sendToAgent(call, agent, cue, { source: { kind: 'whale-voice-call', form: 'instructions', summary: 'Whale Voice Call ' + kind } });
       const lastUser = [...(call.transcript || [])].reverse().find(entry => entry.role === 'user');
       const reply = await this.finalizeSpokenReply(call, raw, { userText: lastUser && lastUser.text || '' });

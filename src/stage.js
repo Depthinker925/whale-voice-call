@@ -97,3 +97,66 @@ export function parseStageDecision(raw) {
   }
   return null;
 }
+
+const STAGE_LINK_TAG = '[wvc-stage]:';
+const STAGE_HTML_START_RE = /<!--\s*wvc-stage\b/;
+function partialStageMarkerSuffixLength(s) {
+  let hold = 0;
+  const maxLink = Math.min(s.length, STAGE_LINK_TAG.length - 1);
+  for (let n = maxLink; n > hold; n--) { if (STAGE_LINK_TAG.startsWith(s.slice(-n))) { hold = n; break; } }
+  for (let n = Math.min(s.length, 4); n > hold; n--) { if ('<!--'.startsWith(s.slice(-n))) { hold = n; break; } }
+  const idx = s.lastIndexOf('<!--');
+  if (idx >= 0) {
+    const tail = s.slice(idx); const m = /^<!--(\s*)([A-Za-z-]*)$/.exec(tail);
+    if (m && 'wvc-stage'.startsWith(m[2])) hold = Math.max(hold, tail.length);
+  }
+  return hold;
+}
+/** Incremental stripper for legacy hidden stage markers; keeps ordinary text and tool-call chunks untouched. */
+export function createStageMarkerFilter() {
+  let mode = 'normal'; let buffer = '';
+  return {
+    push(text) {
+      buffer += String(text ?? ''); let out = '';
+      while (buffer) {
+        if (mode === 'link') {
+          const end = buffer.indexOf('\n');
+          if (end < 0) { buffer = ''; break; }
+          buffer = buffer.slice(end + 1); mode = 'normal'; continue;
+        }
+        if (mode === 'html') {
+          const end = buffer.indexOf('-->');
+          if (end < 0) { buffer = ''; break; }
+          buffer = buffer.slice(end + 3); mode = 'normal'; continue;
+        }
+        const linkIdx = buffer.indexOf(STAGE_LINK_TAG);
+        const htmlMatch = STAGE_HTML_START_RE.exec(buffer); const htmlIdx = htmlMatch ? htmlMatch.index : -1;
+        let idx = -1; let kind = '';
+        if (linkIdx >= 0 && (htmlIdx < 0 || linkIdx <= htmlIdx)) { idx = linkIdx; kind = 'link'; }
+        else if (htmlIdx >= 0) { idx = htmlIdx; kind = 'html'; }
+        if (idx >= 0) {
+          out += buffer.slice(0, idx);
+          if (kind === 'link') { buffer = buffer.slice(idx + STAGE_LINK_TAG.length); mode = 'link'; }
+          else { buffer = buffer.slice(idx + htmlMatch[0].length); mode = 'html'; }
+          continue;
+        }
+        const hold = partialStageMarkerSuffixLength(buffer);
+        out += buffer.slice(0, buffer.length - hold);
+        buffer = hold > 0 ? buffer.slice(-hold) : '';
+        break;
+      }
+      return out;
+    },
+    finish() {
+      if (mode !== 'normal') { mode = 'normal'; buffer = ''; return ''; }
+      const rest = buffer; buffer = '';
+      const hold = partialStageMarkerSuffixLength(rest);
+      return hold > 0 ? rest.slice(0, rest.length - hold) : rest;
+    },
+  };
+}
+/** Remove legacy hidden stage markers from one complete text block. */
+export function stripStageMarkers(text) {
+  const filter = createStageMarkerFilter();
+  return filter.push(String(text ?? '')) + filter.finish();
+}
