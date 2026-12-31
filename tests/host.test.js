@@ -7,7 +7,7 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
-import { X509Certificate, createPrivateKey } from 'node:crypto';
+import { X509Certificate, createPrivateKey, createHash } from 'node:crypto';
 import { VoiceCallHost, AppError, titleFromProjection, modelFromProjection, parseSendDecision } from '../src/host.js';
 import { DEFAULT_PERSONA_PROMPT } from '../src/default-persona.js';
 import { checkCallTool, isAllowedSearchProgram } from '../src/tool-policy.js';
@@ -376,7 +376,8 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.ok(full.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
     assert.match(full, /PRIORITY ORDER/);
     assert.match(full, /像人类一样说口语化的短句/);
-    assert.match(full, /one or two short sentences/);
+    assert.match(full, /short replies of one to three sentences, usually two or three/);
+    assert.match(full, /warm and responsive, with short replies of one to three sentences/);
     assert.match(full, /THIS IS A COMPANION CHAT, NOT A TASK-EXECUTION SESSION/);
     assert.match(full, /depthinker-deliberation/);
     assert.ok(!/You are an AI agent powered by DeepSeek Harness/.test(full), 'generic agent identity is not part of the companion prompt');
@@ -416,7 +417,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
     await host.saveSettings({ persona: { colloquial: false } });
     assert.match(sections['whale-voice-call:companion'].text(), /is OFF/);
-    assert.ok(!sections['whale-voice-call:companion'].text().includes('short replies of one or two sentences'));
+    assert.ok(!sections['whale-voice-call:companion'].text().includes('short replies of one to three sentences'));
     assert.equal(host.state.settings.persona.prompt, '编号 07 的鲸鱼娘', 'toggling keeps the custom persona');
     await host.saveSettings({ persona: { colloquial: true } });
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
@@ -935,7 +936,13 @@ test('phone access indicator detects dsh-pocket and can install the latest relea
     const installedHost = new VoiceCallHost({}, { dataDir: await mk(), profileDir: profileInstalled, dshHome, disableScheduler: true }); hosts.push(installedHost);
     installedHost.phoneLanIp = () => '192.168.1.20';
     await installedHost.ready;
-    assert.deepEqual(installedHost.phoneAccessStatus(), { installed: true, version: '2.16.3', downloadUrl: 'https://github.com/shaobeichen/dsh-pocket/releases/latest', httpsUrl: '', lanUrl: 'http://192.168.1.20:3082', port: 3082 });
+    assert.deepEqual(installedHost.phoneAccessStatus(), { installed: true, version: '2.16.3', downloadUrl: 'https://github.com/shaobeichen/dsh-pocket/releases/latest', httpsUrl: '', lanUrl: 'http://192.168.1.20:3082', port: 3082, lanEnabled: true, lanAuthEnabled: true, tunnelMode: 'quick', tunnelHostname: '', publicEnabled: false, publicUrl: '' });
+    await fs.writeFile(path.join(dshHome, 'dsh-pocket', 'settings.json'), JSON.stringify({ proxyPort: 3082, lanEnabled: false, tunnelMode: 'named', tunnelHostname: 'pocket.example.com' }));
+    await fs.writeFile(path.join(dshHome, 'dsh-pocket', 'tunnel-auto.json'), JSON.stringify({ at: Date.now() }));
+    const restricted = installedHost.phoneAccessStatus();
+    assert.equal(restricted.lanEnabled, false); assert.equal(restricted.publicEnabled, true); assert.equal(restricted.publicUrl, 'https://pocket.example.com'); assert.equal(restricted.tunnelMode, 'named');
+    const statusEndpoint = await installedHost.dispatch('phoneAccess.status', {});
+    assert.equal(statusEndpoint.installed, true); assert.equal(statusEndpoint.publicUrl, 'https://pocket.example.com');
     const profileInstall = await mk(); let installedSpec = '';
     const pm = { installBundle: async (spec, options) => { installedSpec = spec; assert.equal(options.enabled, true); await fs.mkdir(path.join(profileInstall, 'node_modules', 'dsh-pocket'), { recursive: true }); await fs.writeFile(path.join(profileInstall, 'node_modules', 'dsh-pocket', 'package.json'), JSON.stringify({ name: 'dsh-pocket', version: '2.16.3' })); return { application: 'applied' }; } };
     const installHost = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? pm : undefined }, { dataDir: await mk(), profileDir: profileInstall, dshHome: await mk(), disableScheduler: true }); hosts.push(installHost);
@@ -944,6 +951,60 @@ test('phone access indicator detects dsh-pocket and can install the latest relea
     assert.equal(installedSpec, 'dsh-pocket@latest');
     assert.equal(result.installed, true); assert.equal(result.restartRequired, false);
   } finally { for (const host of hosts) host.dispose(); for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+});
+
+test('chat optimization detects dsh-purge, gates the warning text, picks a fast mirror and verifies SHA-256', async () => {
+  const dirs = []; const mk = async () => { const d = await makeDir(); dirs.push(d); return d; };
+  const hostList = [];
+  try {
+    const dataDir = await mk(); const profileDir = await mk(); const dshHome = await mk();
+    const bytes = Buffer.from('fake dsh-purge release tarball bytes');
+    const digestHex = createHash('sha256').update(bytes).digest('hex');
+    const corrupt = Buffer.concat([bytes, Buffer.from('tampered')]);
+    const official = 'https://github.com/kingcharleslzy-ai/dsh-purge/releases/download/v1.9.11/dsh-purge-community-1.9.11.tgz';
+    const release = { tag_name: 'v1.9.11', assets: [{ name: 'dsh-purge-community-1.9.11.tgz', size: bytes.length, digest: 'sha256:' + digestHex, browser_download_url: official, url: 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/assets/1' }] };
+    const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const headRes = len => ({ ok: true, status: 200, headers: { get: name => String(name).toLowerCase() === 'content-length' ? String(len) : null } });
+    const bytesRes = buf => ({ ok: true, status: 200, arrayBuffer: async () => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) });
+    const downloadUrls = [];
+    const fetchImpl = async (url, init = {}) => {
+      const method = String(init.method || 'GET').toUpperCase();
+      if (url === 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/latest') return { ok: true, status: 200, json: async () => release };
+      if (url.includes('/whale-voice-call/latest')) { await delay(url.startsWith('https://registry.npmmirror.com/') ? 5 : 30); return { ok: true, status: 200, json: async () => ({ version: '0.1.6' }) }; }
+      if (method === 'HEAD') {
+        if (url === official) { await delay(35); return headRes(bytes.length); }
+        if (url === 'https://gh-proxy.com/' + official) { await delay(5); return headRes(bytes.length); }
+        if (url === 'https://ghproxy.net/' + official) { await delay(15); return headRes(bytes.length); }
+        if (url === 'https://ghfast.top/' + official) throw new Error('blocked');
+        if (url === 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/assets/1') { await delay(45); return headRes(bytes.length); }
+        throw new Error('unexpected HEAD ' + url);
+      }
+      downloadUrls.push(url);
+      if (url === 'https://gh-proxy.com/' + official) return bytesRes(corrupt);
+      if (url === 'https://ghproxy.net/' + official || url === official || url === 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/assets/1') return bytesRes(bytes);
+      throw new Error('unexpected GET ' + url);
+    };
+    let installedSpec = ''; let installedOptions = null;
+    const pm = { installBundle: async (spec, options) => { installedSpec = spec; installedOptions = options; await fs.mkdir(path.join(profileDir, 'node_modules', 'dsh-purge-community'), { recursive: true }); await fs.writeFile(path.join(profileDir, 'node_modules', 'dsh-purge-community', 'package.json'), JSON.stringify({ name: 'dsh-purge-community', version: '1.9.11' })); return { application: 'applied' }; } };
+    const host = new VoiceCallHost({ get: name => name === 'pluginManager' ? pm : undefined }, { dataDir, profileDir, dshHome, disableScheduler: true, fetchImpl, updateProbeTimeoutMs: 200 }); hostList.push(host);
+    await host.ready;
+    assert.equal(host.chatOptimizeStatus().installed, false); assert.equal(host.chatOptimizeStatus().job, null);
+    await assert.rejects(() => host.dispatch('chatOptimize.install', { confirmText: '我清楚我在做什么？' }), error => error.code === 'PURGE_CONFIRM_REQUIRED');
+    const started = await host.dispatch('chatOptimize.install', { confirmText: '我清楚我在做什么' });
+    assert.equal(started.accepted, true); assert.ok(started.job && started.job.phase === 'resolving');
+    await host.purgeJobPromise;
+    const status = await host.dispatch('chatOptimize.status', {});
+    assert.equal(status.installed, true); assert.equal(status.version, '1.9.11'); assert.equal(status.job.phase, 'success');
+    assert.equal(status.job.source, 'mirror'); assert.equal(status.job.version, '1.9.11');
+    assert.equal(host.purgeJob.digestVerified, true, 'the release digest must verify before installing');
+    assert.ok(downloadUrls[0].startsWith('https://gh-proxy.com/' + official), 'fastest mirror is tried first');
+    assert.ok(downloadUrls.some(url => url.startsWith('https://ghproxy.net/' + official)), 'a checksum mismatch falls through to the next healthy mirror');
+    assert.ok(installedSpec.endsWith('dsh-purge-community-1.9.11.tgz')); assert.equal(installedOptions.enabled, true);
+    assert.ok(installedOptions.registry === 'https://registry.npmmirror.com/', 'the faster npm registry is passed for dependency installation');
+    await assert.rejects(() => fs.access(path.join(dataDir, 'downloads', 'dsh-purge-community-1.9.11.tgz')), 'the downloaded tarball is cleaned up after install');
+    const again = await host.dispatch('chatOptimize.install', { confirmText: '我清楚我在做什么' });
+    assert.equal(again.alreadyInstalled, true);
+  } finally { for (const host of hostList) host.dispose(); for (const dir of dirs) await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); }
 });
 
 test('workspace listing supports both early workspace.path and newer environments', async () => {

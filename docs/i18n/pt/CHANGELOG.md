@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](../../../CHANGELOG.md) | [English](../en/CHANGELOG.md) | [日本語](../ja/CHANGELOG.md) | [Español](../es/CHANGELOG.md) | [Français](../fr/CHANGELOG.md) | [Deutsch](../de/CHANGELOG.md) | [Русский](../ru/CHANGELOG.md) | [Português (Brasil)](../pt/CHANGELOG.md)
 
 # Registro de alterações
+
+## 0.1.7 — 2026-12-31
+
+### Novidades e melhorias
+
+- Respostas em ligações: o modo coloquial agora usa 1–3 frases por padrão, principalmente 2–3, com tom mais caloroso e natural e menos respostas frias ou mecânicas.
+- Barra de progresso de espera: ao terminar o reconhecimento e a síntese de voz, a barra conclui em 4× a velocidade dos passos, para não continuar avançando lentamente depois da fala nem se sobrepor à barra do turno seguinte.
+- Acesso pelo celular: o antigo selo e diálogo à direita de "Síntese na nuvem da DeepSeek" foram removidos; a aba "Acesso pelo celular" foi adicionada à esquerda de "Sobre". Ela detecta se o dsh-pocket está instalado e oferece download com um clique, detecta os interruptores de acesso LAN e acesso público do dsh-pocket, mostra links copiáveis quando estão ativos e lembra de ativá-los nas configurações do dsh-pocket quando estão desligados.
+- Otimização de conversa: adicionado o indicador vermelho/verde "Otimização de conversa" à direita de "Síntese na nuvem da DeepSeek", que verifica se o dsh-purge está instalado localmente. No vermelho, é preciso digitar "我清楚我在做什么" no aviso antes de baixar; o plugin escolhe conforme a rede a fonte mais rápida entre o download oficial do GitHub e espelhos, baixa o tgz dos releases, verifica o SHA-256 e instala. No verde, explica como ativar a predefinição "Whale Voice Call" em "Presets – Escopo" do Purge (todos os presets ou lista de permissões).
+- README: a seção "大肥鱼的话" foi removida; os README, NOTICE e CHANGELOG multilíngues foram organizados em `docs/i18n/<idioma>/`, `locale/` permanece para o carregamento de idiomas do DSH e `vendor/` mantém apenas o NOTICE em chinês simplificado.
+- Versão atualizada para `0.1.7`.
 
 ## 0.1.6 — 2026-12-31
 

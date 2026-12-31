@@ -1,6 +1,6 @@
 {
   "name": "whale-voice-call",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "license": "Apache-2.0",
   "description": "Whale Voice Call: phone-style realtime voice chat for DeepSeek Harness with persona, memory, daily cards and read-only file access",
   "repository": {
@@ -46,10 +46,7 @@
     "vendor",
     "assets",
     "docs",
-    "README.*.md",
-    "NOTICE.md",
-    "NOTICE.*.md",
-    "CHANGELOG.*.md"
+    "NOTICE.md"
   ],
   "engines": {
     "dsh": ">=0.2.3-alpha.3",

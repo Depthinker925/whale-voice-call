@@ -299,20 +299,23 @@ test('all DSH locales, translated docs and language selectors are present', () =
   }
   const mainReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   for (const lang of locales) {
-    assert.ok(mainReadme.includes('README.' + lang + '.md'), 'main README links ' + lang);
-    const readme = fs.readFileSync(path.join(root, 'README.' + lang + '.md'), 'utf8');
-    assert.ok(readme.includes('CHANGELOG.' + lang + '.md'), 'localized README links changelog for ' + lang);
+    assert.ok(mainReadme.includes('docs/i18n/' + lang + '/README.md'), 'main README links ' + lang);
+    const readme = fs.readFileSync(path.join(root, 'docs', 'i18n', lang, 'README.md'), 'utf8');
+    assert.ok(readme.includes('](CHANGELOG.md)'), 'localized README links changelog for ' + lang);
     assert.ok(!readme.includes('大肥鱼的话') && !readme.includes('感谢你读到这里'), 'localized README omits Chinese-only closing copy: ' + lang);
     assert.ok(readme.includes('space.bilibili.com/3546624609486931') && readme.includes('github.com/Depthinker925'), 'localized README keeps the author links: ' + lang);
-    const localizedChangelog = fs.readFileSync(path.join(root, 'CHANGELOG.' + lang + '.md'), 'utf8');
+    const localizedChangelog = fs.readFileSync(path.join(root, 'docs', 'i18n', lang, 'CHANGELOG.md'), 'utf8');
     assert.ok(localizedChangelog.includes('## 0.1.5'), 'localized changelog has 0.1.5 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.6'), 'localized changelog has 0.1.6 entry: ' + lang);
+    assert.ok(localizedChangelog.includes('## 0.1.7'), 'localized changelog has 0.1.7 entry: ' + lang);
     assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
     assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
     for (const kind of ['NOTICE', 'CHANGELOG']) {
-      const doc = fs.readFileSync(path.join(root, kind + '.' + lang + '.md'), 'utf8');
-      assert.ok(doc.split('\n')[0].includes(kind + '.' + lang + '.md'), kind + ' language selector for ' + lang);
+      const doc = fs.readFileSync(path.join(root, 'docs', 'i18n', lang, kind + '.md'), 'utf8');
+      assert.ok(doc.split('\n')[0].includes('../' + lang + '/' + kind + '.md'), kind + ' language selector for ' + lang);
     }
+    assert.ok(!fs.existsSync(path.join(root, 'README.' + lang + '.md')) && !fs.existsSync(path.join(root, 'CHANGELOG.' + lang + '.md')) && !fs.existsSync(path.join(root, 'NOTICE.' + lang + '.md')), 'translated docs live under docs/i18n: ' + lang);
+    assert.ok(!fs.existsSync(path.join(root, 'vendor', 'NOTICE.' + lang + '.md')), 'vendor keeps only the canonical NOTICE: ' + lang);
   }
   const notice = fs.readFileSync(path.join(root, 'NOTICE.md'), 'utf8');
   const changelog = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
@@ -321,9 +324,11 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(changelog.includes('## 0.1.4'), '0.1.4 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.5'), '0.1.5 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.6'), '0.1.6 changelog entry exists');
+  assert.ok(changelog.includes('## 0.1.7'), '0.1.7 changelog entry exists');
   const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
   assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');
+  assert.ok(!zhReadme.includes('大肥鱼的话'), 'README no longer contains the removed Dafeiyu epilogue');
 });
 
 test('DSH compatibility floor and phone access documentation stay in sync', () => {
@@ -332,7 +337,7 @@ test('DSH compatibility floor and phone access documentation stay in sync', () =
   assert.equal(pkg.engines.dsh, '>=0.2.3-alpha.3', 'supports every DSH release that ships the text-to-speech service');
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(readme.includes('>=0.2.3-alpha.3'), 'README states the supported DSH range');
-  assert.ok(readme.includes('手机访问-点击复制链接'), 'README documents the green badge copy action');
+  assert.ok(readme.includes('手机访问') && readme.includes('局域网访问') && readme.includes('公网访问'), 'README documents the mobile access settings tab and access detection');
   assert.ok(readme.includes('3081') && readme.includes('3443'), 'README names both the dsh-pocket port and the local HTTPS portal port');
   assert.ok(readme.includes('Windows / Linux / macOS') || (readme.includes('Windows') && readme.includes('Linux') && readme.includes('macOS')), 'README documents cross-platform HTTPS microphone support');
 });
@@ -421,12 +426,15 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(identity, /像人类一样说口语化的短句/);
   assert.match(identity, /form of the current request/i);
   assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
-  assert.match(identity, /short replies of one or two sentences/);
+  assert.match(identity, /short replies of one to three sentences/);
+  assert.match(identity, /usually two or three/);
   assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
-  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /Do not add a third sentence/);
+  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /stay engaged and human rather than cool or clipped/);
+  assert.match(identity, /Default to two or three short sentences \(one to three is natural/);
   assert.match(identity, /“不是……而是……”/);
   assert.match(identity, /Great question/);
-  assert.match(identity, /one or two short sentences in text or voice/);
+  assert.match(identity, /one to three short sentences in text or voice/);
+  assert.match(identity, /mainly two or three/); assert.match(identity, /warm and responsive rather than cold or clipped/);
   assert.match(identity, /never claim you used a tool/i);
   assert.ok(!/Honesty and safety always come first/i.test(identity), 'the plugin no longer repeats a safety-first priority');
   assert.ok(!identity.includes('这 8 条是插件改动需求'), 'old technical-request example removed');
@@ -435,7 +443,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('technical, planning, coding'), 'old technical contract removed');
   assert.ok(!identity.includes('ONLY internet search'));
   const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
-  assert.match(plain, /is OFF/); assert.ok(!plain.includes('short replies of one or two sentences')); assert.ok(plain.includes('灯塔'));
+  assert.match(plain, /is OFF/); assert.ok(!plain.includes('short replies of one to three sentences')); assert.ok(plain.includes('灯塔'));
   assert.match(plain, /NATURAL VOICE — DE-AI STYLE/);
   assert.match(plain, /without forcing short replies/);
   assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
@@ -600,9 +608,12 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes("className: 'wvc-primary wvc-primary--' + primaryState") && source.includes("primaryState = 'recording'") && source.includes("tr('正在听 · 点按结束')") && source.includes("tr('AI 说话中')"), 'talk button exposes distinct idle, recording, busy and speaking states');
   assert.ok(source.includes('.wvc-call-controls .wvc-primary--recording{') && source.includes('.wvc-call-controls .wvc-primary--busy,.wvc-call-controls .wvc-primary--speaking{') && source.includes('.wvc-control-label--recording{'), 'talk button states are visually distinct');
   assert.ok(source.includes('window.isSecureContext !== false'), 'insecure HTTP never attempts in-page realtime mic');
-  assert.ok(source.includes("'手机访问-点击复制链接'") && source.includes('copyPhoneAccessLink'), 'green phone access badge offers one-click link copy beside synthesis status');
-  assert.ok(source.includes('clipboard.writeText(text)') && source.includes("documentObject.execCommand('copy')") && source.includes('phoneAccess.lanUrl'), 'copying the phone link supports the clipboard API, a legacy fallback and the dsh-pocket LAN URL');
-  assert.ok(source.includes("'查看手机访问说明'") && source.includes('wvc-phone-url') && source.includes('httpsUrl'), 'the details button still opens the HTTPS access dialog');
+  assert.ok(!source.includes("tr('手机访问-点击复制链接')") && !source.includes('copyPhoneAccessLink') && !source.includes('renderPhoneAccessDialog'), 'old phone access badge and dialog beside synthesis status are removed');
+  assert.ok(source.includes("['phone', tr('手机访问')]") && source.indexOf("['phone', tr('手机访问')]") < source.indexOf("['about', tr('关于')]"), 'mobile access tab sits to the left of About');
+  assert.ok(source.includes('function renderPhoneTab()') && source.includes('fetchPocketStatus()') && source.includes("api('phoneAccess.status')") && source.includes("tr('局域网访问')") && source.includes("tr('公网访问')") && source.includes("tr('一键下载')") && source.includes("tr('重新检测')"), 'mobile access tab detects dsh-pocket, LAN/public access and links');
+  assert.ok(source.includes("tr('聊天优化')") && source.includes("tr('若需继续，请在下方输入“我清楚我在做什么”。')") && source.includes("tr('来自Depthinker：输入文本并确认后将自动下载外部插件\"dsh-purge\", 该插件将改写你的DSH宿主本体, 并系统性地拿掉模型的确认与限制; 下载前请务必清楚你在做什么; 若你不明白这句话的含义, 麻烦请选择取消, 必要冒不必要的风险')") && source.includes("String(chatOptConfirm || '').trim() === '我清楚我在做什么'"), 'chat optimization badge, warning and exact confirmation gate');
+  assert.ok(source.includes("tr('检测到本机已安装\"dsh-purge Community\"')") && source.includes("tr('请在Purge插件设置的\"预设-生效范围\"中选择全部预设，或在白名单模式中勾选\"鲸语来电\"预设')"), 'installed dsh-purge state shows the Purge preset guidance');
+  assert.ok(source.includes('copyPocketLink') && source.includes('clipboard.writeText(text)') && source.includes("documentObject.execCommand('copy')"), 'copying access links supports the clipboard API and legacy fallback');
   assert.ok(source.includes('progressCreepSpeed(waitElapsed) * maxIndex') && source.includes('if (elapsed <= PROGRESS_CREEP.linearSeconds) return PROGRESS_CREEP_RATE * elapsed'), 'opening creep uses a feed-forward uniform-speed ramp');
   assert.ok(source.includes('@keyframes wvc-call-pop-user') && source.includes('@keyframes wvc-call-pop-assistant'), 'both user and assistant captions have dedicated pop keyframes');
   assert.ok(source.includes('@media(prefers-reduced-motion:reduce){.wvc-call-bubble--enter,.wvc-call-bubble--user.wvc-call-bubble--enter{animation:none}'), 'reduced-motion suppresses both user and assistant bubble animations');
@@ -610,7 +621,8 @@ test('mobile call layout is container-centered and uses an audio-only picker', (
   assert.ok(source.includes('}, 16);'), 'assistant text reveal ticks at roughly 60fps');
   assert.ok(source.includes("className: 'wvc-call-captions-wrap'") && source.includes("h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id })"), 'waiting progress is anchored above the top of the call captions');
   assert.ok(source.indexOf("className: 'wvc-call-captions-wrap'") < source.indexOf("h(CallProgress, { active: snapshot.waiting === true, callId: call && call.id })"), 'progress mounts within the captions wrapper');
-  assert.ok(source.includes('.wvc-badge--quiet{font-weight:400;color:var(--dsw-alias-label-secondary)}') && source.includes('wvc-badge--action wvc-badge--quiet') && source.includes('wvc-badge--bad wvc-badge--action wvc-badge--quiet'), 'phone access badge uses the same text color and weight as static synthesis badge');
+  assert.ok(source.includes("'wvc-badge wvc-badge--action' + (chatOptimize && chatOptimize.installed ? '' : ' wvc-badge--bad')"), 'chat optimize badge is green when dsh-purge is installed and red otherwise');
+  assert.ok(source.includes('progressStepCap(activeNow)') && source.includes('PROGRESS_FINISH_MULTIPLIER = 4') && source.includes('finishSpeed = remaining > 0 ? Math.min(1600, Math.max(720, remaining / 0.22)) : 720'), 'progress finishes at 4x after speech synthesis ends');
 });
 
 test('progress-frame vector data covers all 384 motion-interpolated loading-bar frames', () => {

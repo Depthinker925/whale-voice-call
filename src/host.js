@@ -4,7 +4,7 @@ import os from 'node:os';
 import fs from 'node:fs/promises';
 import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import tls from 'node:tls';
 import net from 'node:net';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
@@ -28,6 +28,10 @@ const UPDATE_CHECK_TIMEOUT_MS = 15000;
 const UPDATE_JOB_ACTIVE = new Set(['starting', 'checking', 'removing', 'installing', 'restoring', 'confirming']);
 const UPDATE_JOB_TERMINAL = new Set(['success', 'failure']);
 const PUBLIC_UPDATE_REGISTRIES = Object.freeze(['https://registry.npmjs.org/', 'https://registry.npmmirror.com/']);
+const PURGE_REPO = 'kingcharleslzy-ai/dsh-purge';
+const PURGE_PACKAGE = 'dsh-purge-community';
+const PURGE_CONFIRM_TEXT = '我清楚我在做什么';
+const PURGE_MIRRORS = Object.freeze(['https://gh-proxy.com/', 'https://ghproxy.net/', 'https://ghfast.top/']);
 const STT_PROVIDER = 'sensevoice-local';
 const TTS_PROVIDER = 'deepseek-tts';
 export const MODE_PRESET = 'whale-voice-call';
@@ -200,6 +204,9 @@ export class VoiceCallHost {
     this.updateRestoreChecked = false;
     this.updateStateFile = path.join(this.dataDir, 'update-state.json');
     this.updateEventDisposers = [];
+    this.purgeJob = null;
+    this.purgeJobPromise = null;
+    this.purgeDownloadDir = path.join(this.dataDir, 'downloads');
     this.state = this.emptyState();
     this.ready = this.init();
     this.ready.catch(() => undefined);
@@ -736,12 +743,27 @@ export class VoiceCallHost {
     return detailed.filter(Boolean).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   }
 
+  pocketSettings() {
+    try { const raw = JSON.parse(readFileSync(path.join(this.dshHome, 'dsh-pocket', 'settings.json'), 'utf8')); return raw && typeof raw === 'object' ? raw : {}; } catch { return {}; }
+  }
+  dshPocketAccessInfo() {
+    const settings = this.pocketSettings();
+    const lanEnabled = settings.lanEnabled !== false;
+    const lanAuthEnabled = settings.lanAuthEnabled !== false;
+    const tunnelMode = settings.tunnelMode === 'named' ? 'named' : 'quick';
+    const tunnelHostname = typeof settings.tunnelHostname === 'string' ? settings.tunnelHostname : '';
+    let tunnelAuto = false;
+    try { readFileSync(path.join(this.dshHome, 'dsh-pocket', 'tunnel-auto.json'), 'utf8'); tunnelAuto = true; } catch {}
+    const publicUrl = tunnelAuto && tunnelMode === 'named' && tunnelHostname ? 'https://' + tunnelHostname : '';
+    return { lanEnabled, lanAuthEnabled, tunnelMode, tunnelHostname, publicEnabled: tunnelAuto, publicUrl };
+  }
   phoneAccessStatus() {
     const downloadUrl = 'https://github.com/shaobeichen/dsh-pocket/releases/latest';
     const httpsUrl = this.phoneHttpsUrl || '';
     const port = this.pocketPort();
     const ip = this.phoneLanIp();
     const lanUrl = ip ? `http://${ip}:${port}` : '';
+    const access = this.dshPocketAccessInfo();
     const candidates = [];
     if (this.profileDir) candidates.push(this.profileDir);
     else {
@@ -751,10 +773,10 @@ export class VoiceCallHost {
     for (const dir of candidates) {
       try {
         const pkg = JSON.parse(readFileSync(path.join(dir, 'node_modules', 'dsh-pocket', 'package.json'), 'utf8'));
-        if (pkg && pkg.name === 'dsh-pocket') return { installed: true, version: String(pkg.version || ''), downloadUrl, httpsUrl, lanUrl, port };
+        if (pkg && pkg.name === 'dsh-pocket') return { installed: true, version: String(pkg.version || ''), downloadUrl, httpsUrl, lanUrl, port, ...access };
       } catch {}
     }
-    return { installed: false, version: '', downloadUrl, httpsUrl, lanUrl, port };
+    return { installed: false, version: '', downloadUrl, httpsUrl, lanUrl, port, ...access };
   }
   phoneLanIp() {
     const scored = [];
@@ -855,6 +877,127 @@ export class VoiceCallHost {
     if (this.options.enablePhoneHttps && !this.phoneHttpsServer) { this.phoneHttpsPromise = this.startPhoneHttpsPortal().catch(() => ''); try { await this.phoneHttpsPromise; } catch {} }
     const latest = this.phoneAccessStatus();
     return { ...latest, application: result && result.application || '', restartRequired: Boolean(result && result.application === 'restart-required') };
+  }
+  chatOptimizeStatus() {
+    const candidates = [];
+    if (this.profileDir) candidates.push(this.profileDir);
+    else {
+      const profilesRoot = path.join(this.dshHome, 'profiles');
+      try { for (const name of readdirSync(profilesRoot)) candidates.push(path.join(profilesRoot, name)); } catch {}
+    }
+    for (const dir of candidates) {
+      for (const name of [PURGE_PACKAGE, 'dsh-purge']) {
+        try {
+          const pkg = JSON.parse(readFileSync(path.join(dir, 'node_modules', name, 'package.json'), 'utf8'));
+          if (pkg && typeof pkg.name === 'string' && /^dsh-purge(?:-community)?$/.test(pkg.name)) return { installed: true, version: String(pkg.version || ''), packageName: pkg.name, job: this.publicPurgeJob() };
+        } catch {}
+      }
+    }
+    return { installed: false, version: '', packageName: '', job: this.publicPurgeJob() };
+  }
+  publicPurgeJob(job = this.purgeJob) {
+    if (!job) return null;
+    return { id: job.id, phase: job.phase, version: job.version || '', source: job.source || '', url: job.url || '', installedVersion: job.installedVersion || '', restartRequired: job.restartRequired === true, active: ['resolving', 'downloading', 'installing'].includes(job.phase), startedAt: job.startedAt, updatedAt: job.updatedAt || job.startedAt, finishedAt: job.finishedAt || null, error: job.error || '' };
+  }
+  setPurgeJobPhase(job, phase) { if (!job || ['success', 'failure'].includes(job.phase)) return; job.phase = phase; job.updatedAt = Date.now(); }
+  finishPurgeJob(job, phase, fields = {}) {
+    if (!job || this.closed) return;
+    job.phase = phase; job.finishedAt = Date.now(); job.updatedAt = job.finishedAt;
+    if (fields.error !== undefined) job.error = fields.error;
+    if (fields.installedVersion !== undefined) job.installedVersion = fields.installedVersion;
+    if (fields.restartRequired !== undefined) job.restartRequired = fields.restartRequired === true;
+  }
+  async probePurgeUrl(url, { headers = {}, timeoutMs = 3000 } = {}) {
+    const fetchImpl = this.options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') return { ok: false, latencyMs: 0, size: 0 };
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), Math.max(100, timeoutMs)); if (timer && typeof timer.unref === 'function') timer.unref();
+    const started = Date.now();
+    try {
+      const res = await fetchImpl(url, { method: 'HEAD', headers: { 'user-agent': 'Mozilla/5.0 (compatible; whale-voice-call)', ...headers }, redirect: 'follow', signal: controller.signal });
+      let size = 0;
+      try { const raw = res && res.headers && typeof res.headers.get === 'function' ? res.headers.get('content-length') : ''; if (raw) size = Number(raw) || 0; } catch {}
+      return { ok: Boolean(res && res.ok), latencyMs: Date.now() - started, size };
+    } catch { return { ok: false, latencyMs: Date.now() - started, size: 0 }; } finally { clearTimeout(timer); }
+  }
+  async downloadPurgeBytes(url, { headers = {}, timeoutMs = 45000 } = {}) {
+    const fetchImpl = this.options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') throw new Error('下载功能不可用');
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), Math.max(100, timeoutMs)); if (timer && typeof timer.unref === 'function') timer.unref();
+    try {
+      const res = await fetchImpl(url, { headers: { 'user-agent': 'Mozilla/5.0 (compatible; whale-voice-call)', ...headers }, redirect: 'follow', signal: controller.signal });
+      if (!res || !res.ok) throw new Error('HTTP ' + (res && res.status || 0));
+      if (typeof res.arrayBuffer === 'function') { const buffer = Buffer.from(await res.arrayBuffer()); if (!buffer.length) throw new Error('下载内容为空'); return buffer; }
+      if (typeof res.json === 'function') throw new Error('下载内容不是文件');
+      throw new Error('下载响应无法读取');
+    } finally { clearTimeout(timer); }
+  }
+  async runPurgeInstallJob(job, pm) {
+    let downloadedFile = '';
+    try {
+      const release = await this.fetchWithTimeout('https://api.github.com/repos/' + PURGE_REPO + '/releases/latest', 8000);
+      if (!release || typeof release.tag_name !== 'string') throw new Error('无法获取 dsh-purge 最新版本信息');
+      const version = String(release.tag_name).replace(/^v/i, '');
+      const assets = Array.isArray(release.assets) ? release.assets : [];
+      const tgzAssets = assets.filter(asset => asset && typeof asset.browser_download_url === 'string' && /\.tgz(?:\?|$)/i.test(String(asset.name || asset.browser_download_url)));
+      const asset = tgzAssets.find(item => /^dsh-purge-community-\d/i.test(String(item.name || ''))) || tgzAssets[0];
+      if (!asset) throw new Error('dsh-purge 发布页没有可用的 tgz 安装包');
+      job.version = version; job.updatedAt = Date.now();
+      const digest = typeof asset.digest === 'string' && /^sha256:[0-9a-f]{64}$/i.test(asset.digest) ? asset.digest.slice(7).toLowerCase() : '';
+      const candidates = [];
+      const add = (url, source) => { if (url && !candidates.some(item => item.url === url)) candidates.push({ url, source }); };
+      add(asset.browser_download_url, 'official');
+      for (const mirror of PURGE_MIRRORS) add(mirror + asset.browser_download_url, 'mirror');
+      if (asset.url && typeof asset.url === 'string') add(asset.url, 'api');
+      const probes = await Promise.all(candidates.map(async (candidate) => Object.assign({}, candidate, await this.probePurgeUrl(candidate.url, { headers: candidate.source === 'api' ? { accept: 'application/octet-stream' } : {}, timeoutMs: 3500 }))));
+      const expectedSize = Number(asset.size) || 0;
+      const healthy = probes.filter(item => item.ok && (!expectedSize || !item.size || item.size === expectedSize)).sort((a, b) => a.latencyMs - b.latencyMs);
+      const order = [...healthy, ...probes.filter(item => !healthy.includes(item))];
+      const downloadDir = path.resolve(this.purgeDownloadDir);
+      await ensureDir(downloadDir);
+      downloadedFile = path.join(downloadDir, 'dsh-purge-community-' + version.replace(/[^\w.-]/g, '_') + '.tgz');
+      let lastError = null; let saved = false;
+      for (const candidate of order) {
+        try {
+          this.setPurgeJobPhase(job, 'downloading');
+          const bytes = await this.downloadPurgeBytes(candidate.url, { headers: candidate.source === 'api' ? { accept: 'application/octet-stream' } : {}, timeoutMs: 45000 });
+          if (digest) { const actual = createHash('sha256').update(bytes).digest('hex'); if (actual !== digest) throw new Error('SHA-256 校验失败'); }
+          await writeBytesAtomic(downloadedFile, bytes);
+          job.source = candidate.source === 'api' ? 'official' : candidate.source; job.url = candidate.url; job.downloadedBytes = bytes.length; job.digestVerified = Boolean(digest); job.updatedAt = Date.now();
+          saved = true; break;
+        } catch (error) { lastError = error; try { await fs.rm(downloadedFile, { force: true }); } catch {} }
+      }
+      if (!saved) throw new Error('下载 dsh-purge 失败：' + (lastError && lastError.message || '所有下载渠道均不可用'));
+      this.setPurgeJobPhase(job, 'installing');
+      let registry = '';
+      try { const picked = await this.selectUpdateRegistry(await this.updateRegistryCandidates(pm), { timeoutMs: this.updateProbeTimeout() }); if (picked) registry = picked.registry; } catch {}
+      let result;
+      try { result = await pm.installBundle(downloadedFile, { enabled: true, ...(registry ? { registry } : {}) }); }
+      catch (error) { throw new Error('安装 dsh-purge 失败：' + (error && error.message || String(error))); }
+      const application = result && result.application;
+      if (application === 'failed' || application === 'cancelled') throw new Error('安装 dsh-purge 失败：' + (result.error && (result.error.message || result.error.diagnostic) || application || '未知错误'));
+      const status = this.chatOptimizeStatus();
+      if (!status.installed) throw new Error('dsh-purge 安装后仍未在 profile 中检测到，请查看 DSH 插件日志。');
+      this.finishPurgeJob(job, 'success', { installedVersion: status.version || version, restartRequired: application === 'restart-required' });
+      return result;
+    } catch (error) {
+      this.finishPurgeJob(job, 'failure', { error: error && error.message || String(error) });
+      return { ok: false, error: error && error.message || String(error) };
+    } finally {
+      if (downloadedFile) { try { await fs.rm(downloadedFile, { force: true }); } catch {} }
+    }
+  }
+  async installChatOptimize(payload = {}) {
+    await this.ready;
+    if (String(payload.confirmText || '').trim() !== PURGE_CONFIRM_TEXT) throw new AppError('PURGE_CONFIRM_REQUIRED', '请在下方输入“我清楚我在做什么”后再确认下载。');
+    const installed = this.chatOptimizeStatus();
+    if (installed.installed) return { accepted: true, alreadyInstalled: true, job: null, status: installed };
+    const pm = this.pluginManagerService();
+    if (!pm || typeof pm.installBundle !== 'function') throw new AppError('PURGE_INSTALL_UNAVAILABLE', '当前 DSH 插件管理接口不可用，无法自动安装 dsh-purge。');
+    if (this.purgeJob && ['resolving', 'downloading', 'installing'].includes(this.purgeJob.phase)) return { accepted: true, reused: true, job: this.publicPurgeJob() };
+    const job = { id: newId('purge'), phase: 'resolving', version: '', source: '', url: '', installedVersion: '', restartRequired: false, startedAt: Date.now(), updatedAt: Date.now(), finishedAt: null, error: '' };
+    this.purgeJob = job;
+    this.purgeJobPromise = this.runPurgeInstallJob(job, pm).catch(error => { this.finishPurgeJob(job, 'failure', { error: error && error.message || String(error) }); });
+    return { accepted: true, job: this.publicPurgeJob(job) };
   }
   async deployStatus() {
     await this.ready;
@@ -1956,7 +2099,10 @@ export class VoiceCallHost {
       case 'sessions.createWhale': return this.createWhaleSession(payload);
       case 'deploy.status': return this.deployStatus();
       case 'deploy.start': return this.deployStart();
+      case 'phoneAccess.status': return this.phoneAccessStatus();
       case 'phoneAccess.install': return this.installPhoneAccess();
+      case 'chatOptimize.status': return this.chatOptimizeStatus();
+      case 'chatOptimize.install': return this.installChatOptimize(payload);
       case 'persona.restorePrevious': return this.restorePreviousPersona();
       case 'settings.save': return this.saveSettings(payload);
       case 'update.check': return this.checkForUpdate();

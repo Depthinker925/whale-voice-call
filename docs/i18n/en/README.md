@@ -4,31 +4,32 @@
 
 Whale Voice Call is a phone-style real-time voice plugin for DeepSeek Harness: speech is recognized locally by SenseVoice and synthesized in the DeepSeek cloud, a whale girl Live2D character is displayed in the session, and the plugin supports custom personas, layered memory, daily call diary cards, and read-only file access.
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
+[简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
-[Changelog](CHANGELOG.en.md)
+[Changelog](CHANGELOG.md)
 
 ---
 ## Plugin Features
 
 - **Phone-style voice conversation**: automatic hands-free and tap-to-talk, local real-time recognition, cloud-synthesized playback, optional hiding of conversation text, a call timer, and a hang-up sound
 - **AI File Reading**: four read-only file access levels: Disabled, Workspace only (default), Selected folder, and Everything allowed; the AI decides on its own whether to read files as needed and cannot create, modify, or delete files
+- **Chat Boost**: a "Chat Boost" red/green light at the top of the settings page checks whether dsh-purge is installed on this machine; if it is not installed, you must enter "我清楚我在做什么" in the warning dialog to confirm, after which the plugin chooses the official GitHub channel or a mirror according to your network environment to download the release tgz and install it; once installed, it prompts you to enable the "Whale Voice Call" preset under "Presets - Scope" in Purge
 - **Persona and memory**: built-in "Dafeiyu" default persona, persona editing, colloquial-style toggle, automatic memory, and one-click restore
 - **Live2D stage**: embedded Dafeiyu Live2D model; breathing, listening, speaking mouth shapes, and expressions change with the call
 - **Call diary cards**: a card is generated every day at 22:00 from real conversations, six styles to choose from, image download supported
 - **Companion-style details**: autonomous text follow-up after hanging up, proactive opening 5 seconds after connecting, private judgment during silence, and optional muting of session notifications from DSH plugins
-- **Less AI-sounding expression**: built-in colloquial style constraints and persona prompts; replies use 1–2 colloquial short sentences by default; during a call, the full persona, memory, and conversation are retained in a stable cache to reduce cost, and the original conversation records are preserved in full
+- **Less AI-sounding expression**: built-in colloquial style constraints and persona prompts; replies use 1–3 colloquial short sentences by default, mostly 2–3 sentences; during a call, the full persona, memory, and conversation are retained in a stable cache to reduce cost, and the original conversation records are preserved in full
 - **Mobile access**: detects on-device **dsh-pocket** and provides a local HTTPS direct-access entry point on Windows / Linux / macOS; HTTPS pages can call the phone microphone directly and do not access the camera; the HTTP LAN entry guides you to the secure HTTPS entry, and you can also fall back to system recording files
 ---
 ## Real Interface
 
 | Call interface: whale girl Live2D |
 | --------------------------------- |
-| ![Call interface](artifacts/ui-call-live2d-round4.webp) |
+| ![Call interface](../../../artifacts/ui-call-live2d-round4.webp) |
 
 | Corporate Minimal | Cyanotype Collection | Bold Geometric | Frosted Glass | Retro Future | VHS Aesthetic |
 | --- | --- | --- | --- | --- | --- |
-| ![Corporate Minimal](artifacts/style-samples/corporate.png) | ![Cyanotype Collection](artifacts/style-samples/cyanotype.png) | ![Bold Geometric](artifacts/style-samples/geometric.png) | ![macOS Frosted Glass](artifacts/style-samples/macos.png) | ![Outrun Retro Future](artifacts/style-samples/outrun.png) | ![VHS Aesthetic](artifacts/style-samples/vhs.png) |
+| ![Corporate Minimal](../../../artifacts/style-samples/corporate.png) | ![Cyanotype Collection](../../../artifacts/style-samples/cyanotype.png) | ![Bold Geometric](../../../artifacts/style-samples/geometric.png) | ![macOS Frosted Glass](../../../artifacts/style-samples/macos.png) | ![Outrun Retro Future](../../../artifacts/style-samples/outrun.png) | ![VHS Aesthetic](../../../artifacts/style-samples/vhs.png) |
 
 ---
 ## Usage Guide and How It Works
@@ -83,12 +84,14 @@ This project authorizes [DSH Plugin](https://dsh-plugin.org/) to list this repos
 ---
 ## Mobile Access
 Supported plugin: `dsh-pocket`
-- **Red light**: `dsh-pocket` is not detected on this machine; clicking the badge uses DSH plugin management to install the latest `dsh-pocket`; if automatic installation is unavailable, the latest GitHub release page opens for manual download
-- **Green light**: `dsh-pocket` is installed on this machine; the badge shows `Mobile Access - Click to copy link`, and clicking it copies the corresponding access link; the `ⓘ` button next to it opens the mobile access instructions
-	- Copies the local HTTPS entry first, by default `https://<LAN IP>:3443` (when the port is occupied it automatically increments from 3443); this entry forwards phone traffic to the local `dsh-pocket`
-	- The LAN service of `dsh-pocket` uses port **3081** by default (another `proxyPort` can be set in dsh-pocket); do not use HTTP 3081 directly as the microphone address — the phone browser needs to open the copied HTTPS link
+- The entry is in the "Mobile access" tab in settings (to the left of "About")
+- Automatically detects whether `dsh-pocket` is installed on this machine; if it is not installed, you can download it with one click on the page; when automatic installation is unavailable, the latest GitHub release page opens for manual download
+- Automatically detects the switch states of LAN access and public access of `dsh-pocket`; when they are not enabled, it prompts you to enable them in the `dsh-pocket` settings
+- When LAN access is enabled, it provides copyable links for the `dsh-pocket` LAN address and the local HTTPS entry
+	- The local HTTPS entry uses `https://<LAN IP>:3443` by default (when the port is occupied, it automatically increments from 3443) and forwards phone traffic to port **3081** of the local `dsh-pocket` (another `proxyPort` can be set in dsh-pocket); to get in-page microphone access, open the HTTPS link in your phone browser, and do not use HTTP 3081 directly as the microphone address
 	- The local HTTPS certificate is generated automatically by the plugin with Node.js on Windows, Linux, and macOS; after opening the HTTPS address and allowing the local certificate prompt, the phone microphone can be called directly, and the page adapts to a centered mobile layout
-	- If the HTTPS entry is not ready or copying fails, it copies the dsh-pocket LAN web link instead or opens the instructions dialog; when accessed through the HTTP entry, starting a call prompts you to switch to the secure HTTPS entry, does not open the camera, and system recording files can also be used
+	- When accessed through the HTTP entry, starting a call prompts you to switch to the secure HTTPS entry, does not open the camera, and system recording files can also be used
+- When public access is enabled, the `dsh-pocket` public access address is displayed and can be copied; the public access address and access password are managed by `dsh-pocket`
 
 > Live2D is enabled by default on mobile; WebGL2 and texture specifications are checked before loading, and it falls back to a static portrait when they are not met
 ---
@@ -106,7 +109,7 @@ Supported plugin: `dsh-pocket`
 ---
 ## License and Acknowledgments
 - **Apache License 2.0**:
-	- Full text in [LICENSE](LICENSE)
+	- Full text in [LICENSE](../../../LICENSE)
 	- The plugin source code developed by Depthinker is protected by this license
 - **Parts not covered by Apache-2.0**
 	- The Dafeiyu model in `assets/live2d/dafeiyu/` *(included with the repository by permission of the author)*

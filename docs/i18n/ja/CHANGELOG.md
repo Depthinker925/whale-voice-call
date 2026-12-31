@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](../../../CHANGELOG.md) | [English](../en/CHANGELOG.md) | [日本語](../ja/CHANGELOG.md) | [Español](../es/CHANGELOG.md) | [Français](../fr/CHANGELOG.md) | [Deutsch](../de/CHANGELOG.md) | [Русский](../ru/CHANGELOG.md) | [Português (Brasil)](../pt/CHANGELOG.md)
 
 # 変更履歴
+
+## 0.1.7 — 2026-12-31
+
+### 新機能と改善
+
+- 通話の返答：口語モードのデフォルトが 1–3 文、主に 2–3 文になり、より自然で温かみのある口調へ調整。冷たく機械的な短い返答を減らしました。
+- 待機プログレスバー：音声認識と音声合成が終わると 4 倍のステップ速度で迅速に完了するようにし、話し終えた後もゆっくり進んだり次のプログレスバーと重なったりしないようにしました。
+- スマホからのアクセス：「DeepSeek クラウド音声合成」右側の旧バッジとダイアログを削除し、設定の「About」の左に「スマホからのアクセス」タブを追加。dsh-pocket のインストールを検出してワンクリックダウンロードに対応し、dsh-pocket の LAN アクセスとパブリックアクセスのオン/オフを検出して、オンの場合はコピー可能なリンクを表示し、オフの場合は dsh-pocket の設定で有効にするよう案内します。
+- チャット最適化：「DeepSeek クラウド音声合成」右側に「チャット最適化」の赤/緑ランプを追加し、dsh-purge がローカルにインストールされているか検出します。赤の場合は警告ダイアログで「我清楚我在做什么」と入力して初めてダウンロードでき、ネットワーク環境に応じて GitHub 公式ダウンロードとミラーの速い方を選び、releases の tgz をダウンロードして SHA-256 を検証後にインストールします。緑の場合は Purge の「プリセット - 適用範囲」で「Whale Voice Call」プリセットを有効にする方法を案内します。
+- README：中国語専用の「大肥鱼的话」セクションを削除。多言語 README・NOTICE・CHANGELOG を `docs/i18n/<言語>/` に整理し、`locale/` は DSH の言語読み込み用に保持、`vendor/` は簡体字中国語の NOTICE のみを保持します。
+- バージョンを `0.1.7` に更新しました。
 
 ## 0.1.6 — 2026-12-31
 

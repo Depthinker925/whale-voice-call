@@ -1,4 +1,4 @@
-[简体中文](NOTICE.md) | [English](NOTICE.en.md) | [日本語](NOTICE.ja.md) | [Español](NOTICE.es.md) | [Français](NOTICE.fr.md) | [Deutsch](NOTICE.de.md) | [Русский](NOTICE.ru.md) | [Português (Brasil)](NOTICE.pt.md)
+[简体中文](../../../NOTICE.md) | [English](../en/NOTICE.md) | [日本語](../ja/NOTICE.md) | [Español](../es/NOTICE.md) | [Français](../fr/NOTICE.md) | [Deutsch](../de/NOTICE.md) | [Русский](../ru/NOTICE.md) | [Português (Brasil)](../pt/NOTICE.md)
 
 # NOTICE — Сторонние компоненты, лицензии и уведомление об активах Live2D
 > Содержимое `NOTICE.md` в корне репозитория и копии `vendor/NOTICE.md`, распространяемой вместе с пакетом плагина, совпадает; первый предназначен для читателей репозитория, а вторая попадает в пакет плагина вместе с каталогом `vendor`.

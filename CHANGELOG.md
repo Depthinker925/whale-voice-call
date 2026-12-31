@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](CHANGELOG.md) | [English](docs/i18n/en/CHANGELOG.md) | [日本語](docs/i18n/ja/CHANGELOG.md) | [Español](docs/i18n/es/CHANGELOG.md) | [Français](docs/i18n/fr/CHANGELOG.md) | [Deutsch](docs/i18n/de/CHANGELOG.md) | [Русский](docs/i18n/ru/CHANGELOG.md) | [Português (Brasil)](docs/i18n/pt/CHANGELOG.md)
 
 # 更新日志
+
+## 0.1.7 — 2026-12-31
+
+### 新增与优化
+
+- 通话回复：口语化模式默认回复调整为 1–3 句、以 2–3 句为主，语气更自然温暖，减少过于高冷或机械的短句。
+- 等待进度条：语音识别与合成结束后以 4 倍步进速度快速收完，避免说完话后仍缓慢前进或与下一轮进度条重叠。
+- 手机访问：移除「DeepSeek 云端合成」右侧的旧徽标与弹窗；设置新增「手机访问」页签并置于「关于」左侧。自动检测 dsh-pocket 是否安装并支持一键下载；自动检测 dsh-pocket 的局域网与公网访问开关，开启时提供可复制链接，未开启时提示前往 dsh-pocket 设置开启。
+- 聊天优化：「DeepSeek 云端合成」右侧新增「聊天优化」红绿灯，检测本机是否安装 dsh-purge。红灯需在警告弹窗中输入“我清楚我在做什么”后才能下载，自动按网络环境在 GitHub 官方源与镜像源间择优下载 releases 的 tgz 并校验 SHA-256 后安装；绿灯提示在 Purge 的「预设-生效范围」中启用“鲸语来电”预设。
+- README：删除「大肥鱼的话」段落；多语言 README、NOTICE、CHANGELOG 归档至 `docs/i18n/<语言>/`，`locale/` 保留以兼容 DSH 语言加载，`vendor/` 仅保留简体 NOTICE。
+- 版本号升级至 `0.1.7`。
 
 ## 0.1.6 — 2026-12-31
 

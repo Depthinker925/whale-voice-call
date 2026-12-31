@@ -376,6 +376,15 @@ test('displayed progress advances at most one source frame per tick and never sk
   assert.equal(step(frame, 20, 1), 60, 'progress never rewinds');
   assert.equal(step(frame, 60, 1), 60, 'no motion without new real progress');
 });
+test('waiting progress finishes at 4x the live frame-step cap after synthesis ends', () => {
+  const { mod } = makeHarness();
+  assert.equal(mod.__test.PROGRESS_STEP_CAP, 2);
+  assert.equal(mod.__test.PROGRESS_FINISH_MULTIPLIER, 4);
+  assert.equal(mod.__test.progressStepCap(true), 2);
+  assert.equal(mod.__test.progressStepCap(false), 8);
+  assert.equal(mod.__test.progressStepCap(false), mod.__test.progressStepCap(true) * 4);
+});
+
 test('plugin registers all DSH locale dictionaries and switches UI copy without reload', () => {
   const { mod, sandbox } = makeHarness();
   sandbox.window.__wvcReasoningLockUi = true;
@@ -404,10 +413,10 @@ test('plugin registers all DSH locale dictionaries and switches UI copy without 
   assert.match(mod.__test.tr('Live2D 建模：霓虹猫_NeonNeko\n模型发布：神宫凉子免费配布模型。\n模型经作者许可随插件开源仓库附带。'), /^Live2D modeling:/);
   active = 'pt'; assert.equal(mod.__test.tr('已用时 {seconds} 秒', { seconds: 3 }), dicts[namespace].pt['已用时 {seconds} 秒'].replace('{seconds}', '3'));
   const baseKeys = Object.keys(dicts[namespace].zh).sort();
-  assert.ok(baseKeys.length >= 397, 'new file-reading copy is included');
+  assert.ok(baseKeys.length >= 444, 'all file-reading, update and chat-optimization copy is included');
   for (const language of Object.keys(dicts[namespace])) assert.deepEqual(Object.keys(dicts[namespace][language]).sort(), baseKeys, 'complete dictionary for ' + language);
-  for (const key of ['AI 文件读取', '禁止', '仅工作区', '指定文件夹', '完全允许', '指定文件夹路径', '隐藏', 'npm 官方源', 'npmmirror 镜像', '正在后台更新到 {target}，你可以继续使用 DSH；隐藏提示不会中断更新。', '更新渠道：{channel}']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'translated key: ' + key);
-  active = 'en'; assert.equal(mod.__test.tr('隐藏'), 'Hide'); assert.equal(mod.__test.tr('npm 官方源'), 'npm official registry'); assert.equal(mod.__test.tr('npmmirror 镜像'), 'npmmirror mirror');
+  for (const key of ['AI 文件读取', '禁止', '仅工作区', '指定文件夹', '完全允许', '指定文件夹路径', '隐藏', 'npm 官方源', 'npmmirror 镜像', '正在后台更新到 {target}，你可以继续使用 DSH；隐藏提示不会中断更新。', '更新渠道：{channel}', '聊天优化', '局域网访问', '公网访问', '一键下载', '我清楚我在做什么', '检测到本机已安装"dsh-purge Community"']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'translated key: ' + key);
+  active = 'en'; assert.equal(mod.__test.tr('隐藏'), 'Hide'); assert.equal(mod.__test.tr('npm 官方源'), 'npm official registry'); assert.equal(mod.__test.tr('npmmirror 镜像'), 'npmmirror mirror'); assert.equal(mod.__test.tr('聊天优化'), 'Chat Boost'); assert.equal(mod.__test.tr('局域网访问'), 'LAN access'); assert.match(mod.__test.tr('若需继续，请在下方输入“我清楚我在做什么”。'), /我清楚我在做什么/);
   active = 'en'; assert.equal(mod.__test.tr('AI 文件读取'), 'AI file reading'); assert.equal(mod.__test.tr('仅工作区'), 'Workspace only');
   active = 'ja'; assert.equal(mod.__test.tr('指定文件夹'), '指定フォルダー');
   active = 'zh';

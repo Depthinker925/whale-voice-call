@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](../../../CHANGELOG.md) | [English](../en/CHANGELOG.md) | [日本語](../ja/CHANGELOG.md) | [Español](../es/CHANGELOG.md) | [Français](../fr/CHANGELOG.md) | [Deutsch](../de/CHANGELOG.md) | [Русский](../ru/CHANGELOG.md) | [Português (Brasil)](../pt/CHANGELOG.md)
 
 # Registro de cambios
+
+## 0.1.7 — 2026-12-31
+
+### Novedades y mejoras
+
+- Respuestas en llamadas: el modo coloquial ahora usa 1–3 frases por defecto, principalmente 2–3, con un tono más cálido y natural y menos respuestas cortantes o mecánicas.
+- Barra de progreso de espera: al terminar el reconocimiento y la síntesis de voz, la barra completa el recorrido a 4× de velocidad para no seguir avanzando lentamente después de hablar ni solaparse con la barra del siguiente turno.
+- Acceso desde el móvil: se eliminaron la insignia y el diálogo antiguos junto a «Síntesis en la nube de DeepSeek»; se añadió la pestaña «Acceso desde el móvil» a la izquierda de «Acerca de». Detecta si dsh-pocket está instalado y permite descargarlo con un clic, detecta los interruptores de acceso LAN y acceso público de dsh-pocket, muestra enlaces copiables cuando están activados y recuerda activarlos en los ajustes de dsh-pocket cuando no lo están.
+- Optimización del chat: se añadió el indicador rojo/verde «Optimización del chat» junto a «Síntesis en la nube de DeepSeek», que comprueba si dsh-purge está instalado localmente. En rojo, es necesario escribir «我清楚我在做什么» en el diálogo de advertencia antes de descargar; el complemento elige según la red la fuente más rápida entre la descarga oficial de GitHub y los espejos, descarga el tgz de releases, verifica su SHA-256 y lo instala. En verde, explica cómo habilitar el preajuste «Whale Voice Call» en «Presets – Ámbito» de Purge (todos los preajustes o la lista blanca).
+- README: se eliminó la sección «大肥鱼的话»; los README, NOTICE y CHANGELOG multilingües se organizan en `docs/i18n/<idioma>/`, `locale/` se mantiene para la carga de idiomas de DSH y `vendor/` conserva solo el NOTICE en chino simplificado.
+- Versión actualizada a `0.1.7`.
 
 ## 0.1.6 — 2026-12-31
 

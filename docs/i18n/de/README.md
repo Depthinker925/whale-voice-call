@@ -4,31 +4,32 @@
 
 Whale Voice Call ist ein telefonisches Echtzeit-Sprachplugin für DeepSeek Harness: Lokales SenseVoice erkennt Sprache, die DeepSeek-Cloud synthetisiert die gesprochenen Antworten, im Gespräch erscheint die Live2D-Figur des Wal-Mädchens, und es unterstützt eine anpassbare Persona, ein geschichtetes Gedächtnis, tägliche Anruftagebuch-Karten sowie schreibgeschützten Dateizugriff
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
+[简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
-[Änderungsprotokoll](CHANGELOG.de.md)
+[Änderungsprotokoll](CHANGELOG.md)
 
 ---
 ## Plugin-Funktionen
 
 - **Telefonische Sprachunterhaltung**: automatisches Freisprechen und Tippen zum Sprechen, lokale Echtzeiterkennung, Wiedergabe der Cloud-Synthese, ausblendbare Gesprächsanzeige, Anrufdauer und Auflege-Ton
 - **KI-Dateizugriff**: schreibgeschützter Dateizugriff in vier Stufen: verboten, nur Arbeitsbereich (Standard), ausgewählter Ordner und vollständig erlaubt; die KI entscheidet selbst, ob sie liest, und kann Dateien weder erstellen noch ändern oder löschen
+- **Chat-Optimierung**: Oben auf der Einstellungsseite gibt es eine Ampel (Rot/Grün) „Chat-Optimierung“, die anzeigt, ob dsh-purge auf diesem Rechner installiert ist; ist es nicht installiert, muss im Warnhinweis-Dialog zur Bestätigung „我清楚我在做什么“ eingegeben werden, anschließend wählt das Plugin je nach Netzwerkumgebung den offiziellen GitHub-Kanal oder einen Mirror-Kanal, lädt das tgz aus den Releases herunter und installiert es; nach der Installation erscheint der Hinweis, in Purge unter „Preset – Geltungsbereich“ das Preset „Whale Voice Call“ zu aktivieren
 - **Persona und Gedächtnis**: integrierte Standard-Persona „大肥鱼“, Persona-Bearbeitung, Schalter für umgangssprachlichen Stil, automatisches Gedächtnis und Wiederherstellung mit einem Klick
 - **Live2D-Bühne**: eingebettetes Live2D-Modell von 大肥鱼; Atmen, Zuhören, Mundformen beim Sprechen und Mimik ändern sich mit dem Anrufstatus
 - **Anruftagebuch-Karten**: täglich um 22:00 Uhr wird anhand echter Gespräche eine Karte erstellt, sechs Stile zur Auswahl, Bilder können heruntergeladen werden
 - **Begleitende Details**: eigenständige Textfortsetzung nach dem Auflegen, proaktiver Gesprächsbeginn 5 Sekunden nach dem Verbinden, private Einschätzung bei Stille, optionales Stummschalten der Sitzungsbenachrichtigungen von DSH-Plugins
-- **Weniger nach KI klingende Ausdrucksweise**: integrierte Stilvorgaben für Umgangssprache und Persona-Prompts; standardmäßig antwortet TA mit 1–2 kurzen umgangssprachlichen Sätzen; während des Anrufs bleibt die vollständige Persona erhalten, Gedächtnis und Gespräch werden für einen stabilen Cache gehalten, um die Kosten zu senken, und die ursprünglichen Gesprächsprotokolle werden vollständig gespeichert
+- **Weniger nach KI klingende Ausdrucksweise**: integrierte Stilvorgaben für Umgangssprache und Persona-Prompts; standardmäßig antwortet TA in 1–3 kurzen umgangssprachlichen Sätzen, überwiegend in 2–3 Sätzen; während des Anrufs bleibt die vollständige Persona erhalten, Gedächtnis und Gespräch werden für einen stabilen Cache gehalten, um die Kosten zu senken, und die ursprünglichen Gesprächsprotokolle werden vollständig gespeichert
 - **Handy-Zugriff**: erkennt das lokale **dsh-pocket** und bietet unter Windows / Linux / macOS einen lokalen HTTPS-Direktzugang; HTTPS-Seiten können direkt das Mikrofon des Handys nutzen und greifen nicht auf die Kamera zu; der HTTP-LAN-Eingang leitet zum sicheren HTTPS-Eingang weiter, und es kann auch auf Systemaufnahmedateien zurückgegriffen werden
 ---
 ## Echte Oberfläche
 
 | Anrufoberfläche: Wal-Mädchen Live2D                               |
 | --------------------------------------------- |
-| ![Anrufoberfläche](artifacts/ui-call-live2d-round4.webp) |
+| ![Anrufoberfläche](../../../artifacts/ui-call-live2d-round4.webp) |
 
 | Schlichter Business-Stil | Cyanotypie-Atlas | Kühn geometrisch | Milchglas | Retrofuturismus | VHS-Ästhetik |
 | --- | --- | --- | --- | --- | --- |
-| ![Schlichter Business-Stil](artifacts/style-samples/corporate.png) | ![Cyanotypie-Atlas](artifacts/style-samples/cyanotype.png) | ![Kühn geometrisch](artifacts/style-samples/geometric.png) | ![macOS-Milchglas](artifacts/style-samples/macos.png) | ![Outrun-Retrofuturismus](artifacts/style-samples/outrun.png) | ![VHS-Ästhetik](artifacts/style-samples/vhs.png) |
+| ![Schlichter Business-Stil](../../../artifacts/style-samples/corporate.png) | ![Cyanotypie-Atlas](../../../artifacts/style-samples/cyanotype.png) | ![Kühn geometrisch](../../../artifacts/style-samples/geometric.png) | ![macOS-Milchglas](../../../artifacts/style-samples/macos.png) | ![Outrun-Retrofuturismus](../../../artifacts/style-samples/outrun.png) | ![VHS-Ästhetik](../../../artifacts/style-samples/vhs.png) |
 
 ---
 ## Anleitung und Funktionsweise
@@ -83,12 +84,14 @@ Dieses Projekt erlaubt [DSH Plugin](https://dsh-plugin.org/), dieses Repository 
 ---
 ## Handy-Zugriff
 Unterstütztes Plugin: `dsh-pocket`
-- **Rote Lampe**: `dsh-pocket` wurde auf diesem Rechner nicht erkannt; ein Klick auf das Badge ruft die DSH-Plugin-Verwaltung auf, um die neueste Version von `dsh-pocket` zu installieren; ist die automatische Installation nicht verfügbar, wird die neueste GitHub-Release-Seite für den manuellen Download geöffnet
-- **Grüne Lampe**: `dsh-pocket` ist auf diesem Rechner installiert; das Badge zeigt `Handy-Zugriff – zum Kopieren des Links klicken`, ein Klick kopiert den zugehörigen Zugangslink; die danebenliegende Schaltfläche `ⓘ` öffnet die Anleitung für den Handy-Zugriff
-	- Bevorzugt wird der lokale HTTPS-Eingang kopiert, standardmäßig `https://<LAN-IP>:3443` (ist der Port belegt, wird ab 3443 automatisch hochgezählt); dieser Eingang leitet den Datenverkehr des Handys an das lokale `dsh-pocket` weiter
-	- Der LAN-Dienst von `dsh-pocket` verwendet standardmäßig den Port **3081** (in dsh-pocket kann ein anderer `proxyPort` eingestellt werden); verwende HTTP 3081 nicht direkt als Adresse für das Mikrofon – der Browser des Handys muss den kopierten HTTPS-Link öffnen
+- Der Einstieg befindet sich in den Einstellungen im Tab „Handy-Zugriff“ (links neben „Über“)
+- Prüft automatisch, ob `dsh-pocket` auf diesem Rechner installiert ist; ist es nicht installiert, kann es auf der Seite mit einem Klick heruntergeladen werden; ist die automatische Installation nicht verfügbar, wird die neueste GitHub-Release-Seite für den manuellen Download geöffnet
+- Prüft automatisch den Schalterstatus des LAN-Zugriffs und des öffentlichen Zugriffs von `dsh-pocket`; sind sie nicht aktiviert, erscheint ein Hinweis, sie in den Einstellungen von `dsh-pocket` zu aktivieren
+- Ist der LAN-Zugriff aktiviert, werden kopierbare Links für die LAN-Adresse von `dsh-pocket` und den lokalen HTTPS-Eingang bereitgestellt
+	- Der lokale HTTPS-Eingang verwendet standardmäßig `https://<LAN-IP>:3443` (ist der Port belegt, wird ab 3443 automatisch hochgezählt); er leitet den Datenverkehr des Handys an den Port **3081** des lokalen `dsh-pocket` weiter (in dsh-pocket kann ein anderer `proxyPort` eingestellt werden); der Browser des Handys sollte den HTTPS-Link öffnen, um das Mikrofon im Web nutzen zu können – verwende HTTP 3081 nicht direkt als Adresse für das Mikrofon
 	- Das lokale HTTPS-Zertifikat wird vom Plugin unter Windows, Linux und macOS automatisch mit Node.js erzeugt; nachdem die HTTPS-Adresse geöffnet und der Hinweis zum lokalen Zertifikat zugelassen wurde, kann direkt das Mikrofon des Handys verwendet werden, und die Seite passt sich an ein zentriertes Handy-Layout an
-	- Ist der HTTPS-Eingang noch nicht bereit oder schlägt das Kopieren fehl, wird stattdessen der LAN-Weblink von dsh-pocket kopiert oder der Anleitungsdialog geöffnet; beim Zugriff über den HTTP-Eingang weist das Öffnen eines Anrufs auf den sicheren HTTPS-Eingang hin, die Kamera wird nicht geöffnet, und es kann auch eine Systemaufnahmedatei verwendet werden
+	- Beim Zugriff über den HTTP-Eingang wird beim Öffnen eines Anrufs ein Hinweis auf den sicheren HTTPS-Eingang angezeigt; die Kamera wird nicht geöffnet, und alternativ kann eine Systemaufnahmedatei verwendet werden
+- Ist der öffentliche Zugriff aktiviert, wird die öffentliche Zugriffsadresse von `dsh-pocket` angezeigt und kann kopiert werden; öffentliche Adresse und Zugangspasswort werden von `dsh-pocket` verwaltet
 
 > Live2D ist auf dem Handy standardmäßig aktiviert; vor dem Laden werden WebGL2 und die Texturgrößen geprüft; werden sie nicht erfüllt, wird auf ein statisches Porträt zurückgegriffen
 ---
@@ -106,7 +109,7 @@ Unterstütztes Plugin: `dsh-pocket`
 ---
 ## Lizenz und Danksagungen
 - **Apache License 2.0**:
-	- Vollständiger Text in [LICENSE](LICENSE)
+	- Vollständiger Text in [LICENSE](../../../LICENSE)
 	- Der von Depthinker entwickelte Plugin-Quellcode unterliegt teilweise dieser Lizenz
 - **Nicht unter Apache-2.0 fallende Teile**
 	- Das Modell 大肥鱼 in `assets/live2d/dafeiyu/` *(mit Genehmigung der Autorin dem Repository beigefügt)*

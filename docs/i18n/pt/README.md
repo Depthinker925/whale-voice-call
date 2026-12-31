@@ -4,31 +4,31 @@
 
 O Whale Voice Call é um plugin de voz em tempo real com formato de telefone para o DeepSeek Harness: usa o SenseVoice local para reconhecer a fala, sintetiza a voz na nuvem da DeepSeek, exibe a personagem garota-baleia em Live2D na sessão e oferece persona personalizável, memória em camadas, cartões de diário da chamada gerados diariamente e acesso somente leitura a arquivos.
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
+[简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
-[Registro de alterações](CHANGELOG.pt.md)
+[Registro de alterações](CHANGELOG.md)
 
 ---
 ## Funcionalidades do plugin
 
 - **Conversa por voz estilo telefone**: viva-voz automático ou toque para falar, reconhecimento local em tempo real, reprodução do áudio sintetizado em nuvem, exibição da conversa que pode ser ocultada, cronômetro da chamada e som de desligamento
-- **Leitura de arquivos pela IA**: quatro níveis de acesso somente leitura aos arquivos — Desativada, Somente a área de trabalho (padrão), Pasta selecionada e Tudo permitido; a IA decide por conta própria se deve ler quando necessário, e não pode criar, modificar ou excluir arquivos
+- **Otimização do chat**: no topo da página de configurações há um semáforo “Otimização do chat”, que detecta se o dsh-purge está instalado neste computador; quando não está instalado, é preciso digitar “我清楚我在做什么” no aviso pop-up para confirmar e, em seguida, o plugin escolhe, conforme o ambiente de rede, o canal oficial do GitHub ou um canal espelho para baixar o tgz das releases e instalá-lo; depois de instalado, orienta a ativar a predefinição “Whale Voice Call” em “Predefinição - Escopo de aplicação” do Purge
 - **Persona e memória**: persona padrão “Dafeiyu” integrada, edição de persona, opção de linguagem coloquial, memória automática e restauração com um clique
 - **Palco Live2D**: modelo Live2D do Dafeiyu integrado; respiração, escuta, movimento da boca ao falar e expressões mudam conforme a chamada
 - **Cartões de diário da chamada**: todos os dias às 22:00, um cartão é gerado com base em conversas reais, com seis estilos disponíveis e suporte a download da imagem
 - **Detalhes de companhia**: continuação autônoma em texto após desligar, abertura proativa 5 segundos após atender, julgamento privado durante o silêncio e silenciamento opcional das notificações de sessão do DSH
-- **Expressão sem cara de IA**: restrições de estilo coloquial e prompts de persona integrados; por padrão, responde com 1–2 frases curtas e coloquiais; durante a chamada, a persona completa, a memória e a conversa são mantidas com cache estável para reduzir custos, e os registros brutos da conversa são preservados integralmente
+- **Expressão sem cara de IA**: restrições de estilo coloquial e prompts de persona integrados; por padrão, responde com 1–3 frases curtas e coloquiais, predominantemente com 2–3 frases; durante a chamada, a persona completa, a memória e a conversa são mantidas com cache estável para reduzir custos, e os registros brutos da conversa são preservados integralmente
 - **Acesso pelo celular**: detecta o dsh-pocket local e oferece um endereço HTTPS local de acesso direto em Windows / Linux / macOS; páginas HTTPS podem chamar diretamente o microfone do celular, sem chamar a câmera; o endereço HTTP da rede local encaminha para o endereço HTTPS seguro, e também é possível recorrer ao arquivo de gravação do sistema
 ---
 ## Interface real
 
 | Interface da chamada: Live2D da garota-baleia               |
 | --------------------------------------------- |
-| ![Interface da chamada](artifacts/ui-call-live2d-round4.webp) |
+| ![Interface da chamada](../../../artifacts/ui-call-live2d-round4.webp) |
 
 | Corporativo minimalista                                      | Cianotipia    |   Geométrico ousado  | Vidro fosco | Retrô-futurista | Estética VHS |
 | ------------------------------------------ | --- | --- | --- | --- | ---|
-| ![Corporativo minimalista](artifacts/style-samples/corporate.png) | ![Cianotipia](artifacts/style-samples/cyanotype.png)    |  ![Geométrico ousado](artifacts/style-samples/geometric.png)   | ![macOS Vidro fosco](artifacts/style-samples/macos.png) | ![Outrun Retrô-futurista](artifacts/style-samples/outrun.png) | ![Estética VHS](artifacts/style-samples/vhs.png) |
+| ![Corporativo minimalista](../../../artifacts/style-samples/corporate.png) | ![Cianotipia](../../../artifacts/style-samples/cyanotype.png)    |  ![Geométrico ousado](../../../artifacts/style-samples/geometric.png)   | ![macOS Vidro fosco](../../../artifacts/style-samples/macos.png) | ![Outrun Retrô-futurista](../../../artifacts/style-samples/outrun.png) | ![Estética VHS](../../../artifacts/style-samples/vhs.png) |
 
 ---
 ## Guia de uso e funcionamento
@@ -83,12 +83,14 @@ Este projeto autoriza o [DSH Plugin](https://dsh-plugin.org/) a listar este repo
 ---
 ## Acesso pelo celular
 Plugin compatível: `dsh-pocket`
-- **Sinal vermelho**: `dsh-pocket` não detectado neste computador; clicar no selo chama o gerenciamento de plugins do DSH para instalar a versão mais recente do `dsh-pocket`; se a instalação automática não estiver disponível, abre a página da versão mais recente no GitHub para download manual
-- **Sinal verde**: `dsh-pocket` instalado neste computador; o selo mostra “Acesso pelo celular - clique para copiar o link” e, ao clicar, copia o link de acesso correspondente; o botão `ⓘ` ao lado abre as instruções de acesso pelo celular
-	- Prioriza a cópia do endereço HTTPS local, por padrão `https://<IP da rede local>:3443` (quando a porta está ocupada, avança automaticamente a partir de 3443); esse endereço encaminha o tráfego do celular para o `dsh-pocket` local
-	- O serviço de rede local do `dsh-pocket` usa a porta **3081** por padrão (outra `proxyPort` pode ser configurada no dsh-pocket); não use HTTP 3081 diretamente como endereço para abrir o microfone: o navegador do celular precisa abrir o link HTTPS copiado
-	- O certificado HTTPS local é gerado automaticamente pelo plugin com Node.js no Windows, Linux e macOS; depois de abrir o endereço HTTPS e permitir o aviso do certificado local, o microfone do celular pode ser chamado diretamente, e a página se adapta ao layout centralizado do celular
-	- Se o endereço HTTPS ainda não estiver pronto ou a cópia falhar, passa a copiar o link da página da web na rede local do dsh-pocket ou abre a janela de instruções; ao acessar pelo endereço HTTP, iniciar uma chamada avisa para usar o endereço HTTPS seguro, não abre a câmera, e o arquivo de gravação do sistema também pode ser usado
+- A entrada fica na aba “Acesso pelo celular” das configurações (à esquerda de “Sobre”)
+- Detecta automaticamente se o `dsh-pocket` está instalado neste computador; quando não está instalado, é possível baixá-lo com um clique na própria página; se a instalação automática não estiver disponível, abre a página da versão mais recente no GitHub para download manual
+- Detecta automaticamente o estado dos interruptores de acesso pela rede local e de acesso público do `dsh-pocket`; quando não estão ativados, orienta a ativá-los nas configurações do `dsh-pocket`
+- Com o acesso pela rede local ativado, oferece links copiáveis para o endereço de rede local do `dsh-pocket` e para o endereço HTTPS local
+	- O endereço HTTPS local usa `https://<IP da rede local>:3443` por padrão (quando a porta está ocupada, avança automaticamente a partir de 3443) e encaminha o tráfego do celular para a porta **3081** do `dsh-pocket` deste computador (outra `proxyPort` pode ser configurada no dsh-pocket); no navegador do celular, abra o link HTTPS para usar o microfone pela página, e não use o HTTP 3081 diretamente como endereço para abrir o microfone
+	- O certificado HTTPS local é gerado automaticamente pelo plugin com Node.js no Windows, Linux e macOS; depois de abrir esse endereço HTTPS e permitir o aviso do certificado local, o microfone do celular pode ser usado diretamente, e a página se adapta ao layout centralizado do celular
+	- Ao acessar pelo endereço HTTP, abrir uma chamada avisa para usar o endereço HTTPS seguro, não abre a câmera, e também é possível usar um arquivo de gravação do sistema
+- Com o acesso público ativado, exibe o endereço de acesso público do `dsh-pocket` e permite copiá-lo; o endereço público e a senha de acesso são gerenciados pelo `dsh-pocket`
 
 > No celular, o Live2D vem ativado por padrão; antes do carregamento são verificados o WebGL2 e as especificações das texturas; quando não atendidos, volta para a ilustração estática
 ---
@@ -106,7 +108,7 @@ Plugin compatível: `dsh-pocket`
 ---
 ## Licença e agradecimentos
 - **Apache License 2.0**:
-	- Texto completo em [LICENSE](LICENSE)
+	- Texto completo em [LICENSE](../../../LICENSE)
 	- A parte do código-fonte do plugin desenvolvida por Depthinker é protegida por esta licença
 - **Partes não cobertas pela Apache-2.0**
 	- O modelo do Dafeiyu em `assets/live2d/dafeiyu/` *(incluído no repositório com permissão do autor)*

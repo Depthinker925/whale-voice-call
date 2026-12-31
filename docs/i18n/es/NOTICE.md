@@ -1,4 +1,4 @@
-[简体中文](NOTICE.md) | [English](NOTICE.en.md) | [日本語](NOTICE.ja.md) | [Español](NOTICE.es.md) | [Français](NOTICE.fr.md) | [Deutsch](NOTICE.de.md) | [Русский](NOTICE.ru.md) | [Português (Brasil)](NOTICE.pt.md)
+[简体中文](../../../NOTICE.md) | [English](../en/NOTICE.md) | [日本語](../ja/NOTICE.md) | [Español](../es/NOTICE.md) | [Français](../fr/NOTICE.md) | [Deutsch](../de/NOTICE.md) | [Русский](../ru/NOTICE.md) | [Português (Brasil)](../pt/NOTICE.md)
 
 # NOTICE — Componentes de terceros, licencias y aviso sobre los activos de Live2D
 > El `NOTICE.md` de la raíz del repositorio y la copia distribuida con el paquete del plugin en `vendor/NOTICE.md` tienen el mismo contenido; el primero es para quien consulta el repositorio y la segunda entra en el paquete del plugin junto con el directorio `vendor`.

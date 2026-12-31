@@ -1,4 +1,4 @@
-[简体中文](NOTICE.md) | [English](NOTICE.en.md) | [日本語](NOTICE.ja.md) | [Español](NOTICE.es.md) | [Français](NOTICE.fr.md) | [Deutsch](NOTICE.de.md) | [Русский](NOTICE.ru.md) | [Português (Brasil)](NOTICE.pt.md)
+[简体中文](NOTICE.md) | [English](docs/i18n/en/NOTICE.md) | [日本語](docs/i18n/ja/NOTICE.md) | [Español](docs/i18n/es/NOTICE.md) | [Français](docs/i18n/fr/NOTICE.md) | [Deutsch](docs/i18n/de/NOTICE.md) | [Русский](docs/i18n/ru/NOTICE.md) | [Português (Brasil)](docs/i18n/pt/NOTICE.md)
 
 # NOTICE — 第三方组件、许可与 Live2D 资产说明
 > 根目录的 `NOTICE.md` 与随插件包分发的副本 `vendor/NOTICE.md` 内容相同；前者供仓库读者查阅，后者随 `vendor` 目录一起进入插件包。

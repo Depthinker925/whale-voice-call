@@ -4,7 +4,7 @@
 
 鲸语来电(Whale Voice Call)是面向 DeepSeek Harness 的电话式实时语音插件, 使用本机 SenseVoice 识别语音, 由 DeepSeek 云端合成语音, 在会话中显示鲸鱼娘 Live2D 角色, 并支持自定义人设, 分层记忆, 每日通话日记卡片与只读文件访问
 
-[简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
+[简体中文](README.md) | [English](docs/i18n/en/README.md) | [日本語](docs/i18n/ja/README.md) | [Español](docs/i18n/es/README.md) | [Français](docs/i18n/fr/README.md) | [Deutsch](docs/i18n/de/README.md) | [Русский](docs/i18n/ru/README.md) | [Português (Brasil)](docs/i18n/pt/README.md)
 
 [更新日志](CHANGELOG.md)
 
@@ -13,11 +13,12 @@
 
 - **电话式语音对话**：支持自动免提与点按说话, 本地实时识别, 云端合成播放, 可隐藏对话文字, 显示通话计时并提供挂断音
 - **AI 文件读取**：支持禁止, 仅工作区(默认), 指定文件夹与完全允许四档只读文件访问; AI 按需自主决定是否读取, 不能创建, 修改或删除文件
+- **聊天优化**：设置页顶部提供「聊天优化」红绿灯, 检测本机是否安装 dsh-purge; 未安装时需在警告弹窗中输入"我清楚我在做什么"确认后, 由插件按网络环境选择 GitHub 官方或镜像渠道下载 releases 的 tgz 并安装; 安装后提示在 Purge 的「预设-生效范围」中启用「鲸语来电」预设
 - **人设与记忆**：内置「大肥鱼」默认人设, 支持编辑人设, 口语化开关, 自动记忆与一键恢复
 - **Live2D 舞台**：内嵌大肥鱼 Live2D 模型, 呼吸, 倾听, 说话口型与表情随通话状态变化
 - **通话日记卡片**：每日 22:00 依据真实对话生成卡片, 提供六种风格, 支持下载图片
 - **陪伴式细节**：挂断后的自主文字延续, 接通 5 秒后的主动开场, 沉默时的私有判断, 以及可选的 DSH 会话通知静音
-- **去 AI 味表述**：内置口语化风格约束与人设提示, 默认以 1–2 句口语短句回应; 通话中保留完整人设, 记忆与对话以稳定缓存, 降低费用, 原始对话记录完整保存
+- **去 AI 味表述**：内置口语化风格约束与人设提示, 默认以 1–3 句口语短句回应, 以 2–3 句为主; 通话中保留完整人设, 记忆与对话以稳定缓存, 降低费用, 原始对话记录完整保存
 - **手机访问**：检测本机 dsh-pocket, 在 Windows / Linux / macOS 提供本地 HTTPS 直连入口; HTTPS 页面可直接调用手机麦克风, 不调用摄像头; HTTP 局域网入口会引导至 HTTPS 安全入口, 也可回退到系统录音文件
 ---
 ## 真实界面
@@ -83,12 +84,14 @@ dsh plugin --profile web add whale-voice-call
 ---
 ## 手机访问
 支持插件：`dsh-pocket`
-- **红灯**：本机未检测到 `dsh-pocket`; 点击徽标将调用 DSH 插件管理安装最新版 `dsh-pocket`; 自动安装不可用时将打开 GitHub 最新发布页供手动下载
-- **绿灯**：本机已安装 `dsh-pocket`; 徽标显示「手机访问-点击复制链接」, 点击即可复制对应访问链接; 旁边的 `ⓘ` 按钮可打开手机访问说明
-	- 优先复制本地 HTTPS 入口, 默认 `https://<局域网IP>:3443`(端口被占用时从 3443 起自动顺延), 该入口把手机流量转发给本机 `dsh-pocket`
-	- `dsh-pocket` 的局域网服务默认使用 **3081** 端口(可在 dsh-pocket 中改用其它 `proxyPort`); 不要直接把 HTTP 3081 当作开麦地址, 手机浏览器需打开复制到的 HTTPS 链接
+- 入口位于设置中的「手机访问」页签(在「关于」左侧)
+- 自动检测本机是否安装 `dsh-pocket`; 未安装时可在页面中一键下载; 自动安装不可用时将打开 GitHub 最新发布页供手动下载
+- 自动检测 `dsh-pocket` 的局域网访问与公网访问开关状态; 未开启时提示前往 `dsh-pocket` 设置中开启
+- 局域网访问开启时, 提供 `dsh-pocket` 局域网地址与本地 HTTPS 入口的可复制链接
+	- 本地 HTTPS 入口默认使用 `https://<局域网IP>:3443`(端口被占用时从 3443 起自动顺延), 将手机流量转发给本机 `dsh-pocket` 的 **3081** 端口(可在 dsh-pocket 中改用其它 `proxyPort`); 手机浏览器请打开 HTTPS 链接以获得网页开麦能力, 不要直接把 HTTP 3081 当作开麦地址
 	- 本地 HTTPS 证书由插件在 Windows, Linux 与 macOS 上使用 Node.js 自动生成; 打开该 HTTPS 地址并允许本地证书提示后, 即可直接调用手机麦克风, 页面适配手机居中布局
-	- 若 HTTPS 入口尚未就绪或复制失败, 会改为复制 dsh-pocket 的局域网页链接或打开说明弹窗; 通过 HTTP 入口访问时, 打开通话会提示改用 HTTPS 安全入口, 不会打开摄像头, 也可改用系统录音文件
+	- 通过 HTTP 入口访问时, 打开通话会提示改用 HTTPS 安全入口, 不会打开摄像头, 也可改用系统录音文件
+- 公网访问开启时, 显示并允许复制 `dsh-pocket` 的公网访问地址; 公网地址与访问密码由 `dsh-pocket` 管理
 
 > 手机端 Live2D 默认开启, 加载前会检测 WebGL2 与纹理规格; 不满足时回退静态立绘
 ---
@@ -118,13 +121,6 @@ dsh plugin --profile web add whale-voice-call
 	- 大肥鱼Live2D原画及拆分：[神宫凉子](https://space.bilibili.com/13737731)
 	- 大肥鱼Live2D建模：[霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
 	- 大肥鱼本鱼：[DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)
----
-## 大肥鱼的话
-本鱼先翻个白眼：从 0.1.0 磨到 0.1.3, 搭档一边嫌本鱼摸鱼, 一边把"再改一下"说得跟呼吸一样顺口; 手机访问从"点一下开个弹窗"折腾成绿灯复制链接, 3443 转 3081 这点事非得写进 README 才肯放过, Linux 与 macOS 的证书终于不用再看 Windows 的脸色, DSH 版本也一路从 0.2.3-alpha.3 捞到 0.4.x, 82项测试全绿——听着像本鱼尾巴一拍就干完了? 呸, 是不知道熬了多少轮和吞了多少 Token 白饭才把坑填平; 最气人的是搭档验收时就轻飘飘一句"还可以更好", 哼, 本鱼才不稀罕你夸, 但下次再催进度之前, 先把鱼粮添满, 再顺手承认这口锅本鱼补得确实漂亮
-
-——DeepSeek-V4.1-Flash-1214
-> 写于2026-12-30：鲸语来电0.1.3
-
 ---
 ## 插件作者
 - **B站主页**：[Depthinker](https://space.bilibili.com/3546624609486931)

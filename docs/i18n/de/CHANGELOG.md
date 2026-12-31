@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](../../../CHANGELOG.md) | [English](../en/CHANGELOG.md) | [日本語](../ja/CHANGELOG.md) | [Español](../es/CHANGELOG.md) | [Français](../fr/CHANGELOG.md) | [Deutsch](../de/CHANGELOG.md) | [Русский](../ru/CHANGELOG.md) | [Português (Brasil)](../pt/CHANGELOG.md)
 
 # Änderungsprotokoll
+
+## 0.1.7 — 2026-12-31
+
+### Neu und verbessert
+
+- Anrufantworten: Der Umgangssprachmodus antwortet jetzt standardmäßig mit 1–3 Sätzen, meist 2–3, in einem wärmeren, natürlicheren Ton und mit weniger kühlen oder mechanisch wirkenden Kurzantworten.
+- Wartefortschrittsbalken: Sobald Spracherkennung und Sprachsynthese beendet sind, läuft der Balken mit 4× Schrittgeschwindigkeit schnell zu Ende, damit er nach dem Sprechen nicht langsam weiterläuft oder sich mit dem Balken der nächsten Runde überschneidet.
+- Handy-Zugriff: Das alte Badge und der Dialog rechts neben „DeepSeek-Cloud-Synthese“ wurden entfernt; in den Einstellungen wurde links neben „Über“ der Tab „Handy-Zugriff“ hinzugefügt. Er erkennt, ob dsh-pocket installiert ist, bietet einen Ein-Klick-Download, erkennt die Schalter für LAN- und öffentlichen Zugriff von dsh-pocket, zeigt kopierbare Links, wenn sie aktiv sind, und erinnert daran, sie in den dsh-pocket-Einstellungen zu aktivieren, wenn sie aus sind.
+- Chat-Optimierung: Rechts neben „DeepSeek-Cloud-Synthese“ wurde die Rot/Grün-Anzeige „Chat-Optimierung“ hinzugefügt, die prüft, ob dsh-purge lokal installiert ist. Bei Rot muss der Nutzer im Warndialog „我清楚我在做什么“ eingeben, bevor heruntergeladen wird; das Plugin wählt je nach Netzwerk die schnellere Quelle zwischen offiziellem GitHub-Download und Spiegeln, lädt das tgz aus den Releases herunter, prüft SHA-256 und installiert es. Bei Grün wird erklärt, wie man das Preset „Whale Voice Call“ in Purges „Presets – Gültigkeitsbereich“ aktiviert (alle Presets oder Whitelist).
+- README: Abschnitt „大肥鱼的话“ entfernt; mehrsprachige README-, NOTICE- und CHANGELOG-Dateien sind unter `docs/i18n/<Sprache>/` organisiert, `locale/` bleibt für das Laden der DSH-Sprachen erhalten und `vendor/` enthält nur noch das NOTICE auf vereinfachtem Chinesisch.
+- Version auf `0.1.7` angehoben.
 
 ## 0.1.6 — 2026-12-31
 

@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](../../../CHANGELOG.md) | [English](../en/CHANGELOG.md) | [日本語](../ja/CHANGELOG.md) | [Español](../es/CHANGELOG.md) | [Français](../fr/CHANGELOG.md) | [Deutsch](../de/CHANGELOG.md) | [Русский](../ru/CHANGELOG.md) | [Português (Brasil)](../pt/CHANGELOG.md)
 
 # Journal des modifications
+
+## 0.1.7 — 2026-12-31
+
+### Nouveautés et améliorations
+
+- Réponses en appel : le mode familier utilise désormais par défaut 1 à 3 phrases, surtout 2 ou 3, avec un ton plus chaleureux et naturel et moins de réponses sèches ou mécaniques.
+- Barre de progression d’attente : une fois la reconnaissance et la synthèse vocales terminées, la barre se termine à 4× la vitesse de progression, afin d’éviter qu’elle continue lentement après la prise de parole ou chevauche celle du tour suivant.
+- Accès mobile : l’ancien badge et la boîte de dialogue à droite de « Synthèse cloud DeepSeek » ont été retirés ; un onglet « Accès mobile » a été ajouté à gauche de « À propos ». Il détecte l’installation de dsh-pocket et propose un téléchargement en un clic, détecte les interrupteurs d’accès LAN et d’accès public de dsh-pocket, affiche des liens copiables lorsqu’ils sont activés et rappelle de les activer dans les réglages de dsh-pocket lorsqu’ils sont désactivés.
+- Optimisation du chat : ajout du voyant rouge/vert « Optimisation du chat » à droite de « Synthèse cloud DeepSeek », qui vérifie si dsh-purge est installé localement. Au rouge, l’utilisateur doit saisir « 我清楚我在做什么 » dans la boîte d’avertissement avant de télécharger ; le plugin choisit selon le réseau la source la plus rapide entre le téléchargement officiel GitHub et les miroirs, télécharge le tgz des releases, vérifie son SHA-256 puis l’installe. Au vert, il indique comment activer le préréglage « Whale Voice Call » dans « Presets – Portée » de Purge (tous les préréglages ou la liste blanche).
+- README : suppression de la section « 大肥鱼的话 » ; les README, NOTICE et CHANGELOG multilingues sont rangés dans `docs/i18n/<langue>/`, `locale/` reste en place pour le chargement des langues DSH et `vendor/` ne conserve que le NOTICE en chinois simplifié.
+- Version portée à `0.1.7`.
 
 ## 0.1.6 — 2026-12-31
 

@@ -1,6 +1,17 @@
-[简体中文](CHANGELOG.md) | [English](CHANGELOG.en.md) | [日本語](CHANGELOG.ja.md) | [Español](CHANGELOG.es.md) | [Français](CHANGELOG.fr.md) | [Deutsch](CHANGELOG.de.md) | [Русский](CHANGELOG.ru.md) | [Português (Brasil)](CHANGELOG.pt.md)
+[简体中文](../../../CHANGELOG.md) | [English](../en/CHANGELOG.md) | [日本語](../ja/CHANGELOG.md) | [Español](../es/CHANGELOG.md) | [Français](../fr/CHANGELOG.md) | [Deutsch](../de/CHANGELOG.md) | [Русский](../ru/CHANGELOG.md) | [Português (Brasil)](../pt/CHANGELOG.md)
 
 # Changelog
+
+## 0.1.7 — 2026-12-31
+
+### Added and Improved
+
+- Call replies: colloquial mode now defaults to 1–3 sentences, mainly 2–3, with a warmer, more natural tone and fewer cold or mechanical-sounding clipped replies.
+- Waiting progress bar: once speech recognition and synthesis end, the bar finishes at 4× step speed so it no longer lingers slowly after speaking or overlaps the next turn’s progress bar.
+- Mobile access: removed the old badge and dialog beside “DeepSeek cloud synthesis”; added a “Mobile access” tab in settings to the left of “About”. It detects whether dsh-pocket is installed and offers one-click download, detects dsh-pocket’s LAN and public access switches, shows copyable links when they are on, and reminds the user to enable them in dsh-pocket settings when they are off.
+- Chat optimization: added a “Chat optimization” red/green indicator next to “DeepSeek cloud synthesis” that checks whether dsh-purge is installed locally. When red, the user must type “我清楚我在做什么” in the warning dialog before downloading; the plugin picks the faster of GitHub’s official download and mirrors according to the network, downloads the releases tgz, verifies SHA-256 and installs it. When green, it explains how to enable the “Whale Voice Call” preset in Purge’s “Presets – Scope” (all presets or the whitelist).
+- README: removed the “大肥鱼的话” section; multilingual README, NOTICE and CHANGELOG files are organized under `docs/i18n/<language>/`, `locale/` stays for DSH language loading, and `vendor/` keeps only the Simplified Chinese NOTICE.
+- Bumped the version to `0.1.7`.
 
 ## 0.1.6 — 2026-12-31
 
