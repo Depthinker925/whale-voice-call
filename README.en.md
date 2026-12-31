@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Turns DeepSeek Harness into a phone you can actually dial: on-device SenseVoice understands what you say, DeepSeek cloud synthesis lets her speak aloud, a whale girl stands on the screen and talks with you, with support for custom persona memory and generated call diary cards.
+Whale Voice Call is a phone-style real-time voice plugin for DeepSeek Harness: speech is recognized locally by SenseVoice and synthesized in the DeepSeek cloud, a whale girl Live2D character is displayed in the session, and the plugin supports custom personas, layered memory, daily call diary cards, and read-only file access.
 
 [简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
 
@@ -11,13 +11,14 @@ Turns DeepSeek Harness into a phone you can actually dial: on-device SenseVoice 
 ---
 ## Plugin Features
 
-- **Phone-style voice conversation**: automatic hands-free or tap-to-talk, local real-time recognition, cloud-synthesized audio playback, freely toggle conversation display, with call timer and hang-up sound
+- **Phone-style voice conversation**: automatic hands-free and tap-to-talk, local real-time recognition, cloud-synthesized playback, optional hiding of conversation text, a call timer, and a hang-up sound
+- **AI File Reading**: four read-only file access levels: Disabled, Workspace only (default), Selected folder, and Everything allowed; the AI decides on its own whether to read files as needed and cannot create, modify, or delete files
 - **Persona and memory**: built-in "Dafeiyu" default persona, persona editing, colloquial-style toggle, automatic memory, and one-click restore
 - **Live2D stage**: embedded Dafeiyu Live2D model; breathing, listening, speaking mouth shapes, and expressions change with the call
 - **Call diary cards**: a card is generated every day at 22:00 from real conversations, six styles to choose from, image download supported
 - **Companion-style details**: autonomous text follow-up after hanging up, proactive opening 5 seconds after connecting, private judgment during silence, and optional muting of session notifications from DSH plugins
-- **Less AI-sounding expression**: built-in colloquial style constraints and persona prompts; by default replies use 1–2 colloquial short sentences; during a call the full persona memory and the full conversation are kept to stabilize the cache and reduce cost, and the original drawing logs are fully preserved
-- **Mobile access**: detects on-device **dsh-pocket** and provides a local HTTPS direct-access entry point on Windows / Linux / macOS; HTTPS pages can call the phone microphone directly and no longer use the camera; the HTTP LAN entry guides you to the secure HTTPS entry, and you can also fall back to system recording files
+- **Less AI-sounding expression**: built-in colloquial style constraints and persona prompts; replies use 1–2 colloquial short sentences by default; during a call, the full persona, memory, and conversation are retained in a stable cache to reduce cost, and the original conversation records are preserved in full
+- **Mobile access**: detects on-device **dsh-pocket** and provides a local HTTPS direct-access entry point on Windows / Linux / macOS; HTTPS pages can call the phone microphone directly and do not access the camera; the HTTP LAN entry guides you to the secure HTTPS entry, and you can also fall back to system recording files
 ---
 ## Real Interface
 
@@ -32,21 +33,27 @@ Turns DeepSeek Harness into a phone you can actually dial: on-device SenseVoice 
 ---
 ## Usage Guide and How It Works
 
-> Note: a connection to mainland China is recommended to improve the speed of `DeepSeek cloud synthesis`
+> Note: a connection to mainland China is recommended to improve the speed of DeepSeek cloud synthesis
 ### Starting a Call
 - **Sessions using the Whale Voice Call preset** show a phone entry in the model selector
-- The desktop app locally and HTTPS pages use the web microphone by default; you can switch between the following 2 modes during a call
-	1. **Auto hands-free**: real-time conversation; the utterance is submitted after a pause of about 700ms
+- The local desktop app and HTTPS pages use the web microphone by default; you can switch between the following 2 modes during a call
+	1. **Auto hands-free**: real-time conversation; the utterance is submitted after a pause of about 700 ms
 	2. **Tap to talk**: click to start recording, click again to stop and submit the utterance
 - Call text, the timer, and the Live2D character are displayed in sync; you can enable "Hide spoken content during calls" in settings to increase immersion
 ### How the Call Works
 1. The browser captures 16 kHz mono PCM and hands it to the local `sensevoice-local` for recognition; speech is written into the selected session as ordinary user messages, and the AI's reply uses the session model and is saved as ordinary assistant messages
-2. The reply is cleaned into plain text suitable for reading aloud, synthesized as a whole by `DeepSeek cloud`, and then played; subtitles appear word by word following the audio timing; if synthesis fails or you are offline, a notice is shown and the text is kept
+2. The reply is cleaned into plain text suitable for reading aloud, synthesized as a whole by DeepSeek cloud, and then played; subtitles appear word by word following the audio timing; if synthesis fails or you are offline, a notice is shown and the text is kept
 - Whale Voice Call sessions always have thinking turned off (`off`) to reduce waiting and cost
 - **Context window**: at the start of a call, the full persona/memory system prompt for that call is frozen, and the full conversation is kept during the call; only when the count exceeds about 200 messages is it trimmed in one go, avoiding per-turn sliding trims that invalidate the cache; older system prompts are replaced by the latest complete prompt
 - **Waiting progress bar**: appears 0.5 seconds after a message is sent, driven by the actual number of LLM characters generated and TTS bytes; during long waits it keeps advancing slowly instead of stalling; once the audio is ready it plays the full finish animation, independently of the model and the audio, without slowing down the reply
-- **Initiative and silence**: in the current version, if you have not spoken for 5 seconds after connecting, she opens the conversation proactively; starting from the last time the user spoke, a private call at 30/60/120 seconds judges whether to speak
-- **Follow-up after hanging up**: after hanging up, the AI can decide on its own whether to send a short text message in your session to continue the conversation
+- **Initiative and silence**: if you have not spoken for 5 seconds after connecting, she opens the conversation proactively; starting from the last time the user spoke, a private call at 30/60/120 seconds decides whether to speak
+- **Follow-up after hanging up**: after hanging up, the AI can decide on its own whether to send a short text message in the selected session to continue the conversation
+### AI File Reading
+- Settings provides four access levels: **Disabled → Workspace only (default) → Selected folder → Everything allowed**
+- Only the read-only `read` tool is exposed (UTF-8 text, subject to line-count, single-line-length, and byte-size limits); write, edit, patch, terminal, code execution, desktop control, browser operation, subagents, and other plugin tools are always unavailable
+- The AI decides on its own whether to read files and does not require the user to confirm each time; it reads only when genuinely needed and not for unrelated small talk
+- Workspace mode is bounded by the current session's working directory; Selected folder mode requires an existing absolute path (a leading `~` is supported) and allows only files inside that folder; file paths are resolved to their real paths, preventing escapes via symbolic links or `..`; Everything allowed mode can read any text file that the DSH process has permission to access
+- File reading is performed by DSH on the local machine, and the content enters the selected model's context; the plugin does not modify files and does not keep copies of what was read
 ### Persona, Memory, Colloquial Style
 - **Default persona**: compiled from community-created AI-girl designs; you can freely rewrite it on the "Persona" page
 - **Colloquial-style toggle**: on by default; when turned off, replies are closer to an ordinary AI assistant
@@ -107,7 +114,7 @@ Supported plugin: `dsh-pocket`
 	- Live2D Cubism Core is not distributed with the repository; see [NOTICE.md](NOTICE.md) for details
 	- The de-AI-flavor constraints reference Humanizer-zh and Humanizer 5.0.2 (MIT); the original texts and licenses are in `docs/humanizer/`
 - **Special Thanks**
-	- Every friend who downloaded, used, or gave feedback: D
+	- Every friend who downloaded, used, or gave feedback :D
 	- Dafeiyu Live2D original art and layering: [神宫凉子](https://space.bilibili.com/13737731)
 	- Dafeiyu Live2D modeling: [霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
 	- Dafeiyu herself: [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)

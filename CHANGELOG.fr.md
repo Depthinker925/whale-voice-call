@@ -2,6 +2,15 @@
 
 # Journal des modifications
 
+## 0.1.5 — 2026-12-31
+
+### Nouveautés et améliorations
+
+- Lecture de fichiers par l'IA : ajout de quatre niveaux d'accès en lecture seule aux fichiers (Désactivée / Espace de travail uniquement (par défaut) / Dossier choisi / Tout autoriser) ; l'IA peut décider elle-même s'il faut lire, seul l'outil `read` en lecture seule est exposé, et les outils d'écriture, d'édition, de patch, de terminal et d'exécution de code restent toujours désactivés.
+- Frontières d'accès : le mode Espace de travail a pour limite le répertoire de travail de la session en cours, et le mode Dossier choisi n'autorise qu'un dossier dont le chemin absolu existe déjà ; les chemins de fichier sont vérifiés en chemin réel, ce qui permet d'empêcher tout débordement par lien symbolique ou par `..` ; la page des paramètres ajoute la sélection du niveau, la saisie du chemin et sa validation.
+- Invites et stratégie d'outils : les modes texte et appel déclarent de façon synchronisée les règles de lecture seule des fichiers, et la lecture de fichiers et la recherche en ligne sont indépendantes l'une de l'autre ; changer le niveau de lecture des fichiers rafraîchit immédiatement les outils visibles et la stratégie en cours.
+- README : formulation condensée et passage à un style encyclopédique rigoureux, avec ajout des explications sur la lecture de fichiers par l'IA, la confidentialité et les frontières d'accès ; mise à jour synchronisée des README multilingues, du journal des modifications et de la description des métadonnées du plugin.
+
 ## 0.1.4 — 2026-12-31
 
 ### Nouveautés et améliorations

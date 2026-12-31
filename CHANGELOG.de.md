@@ -2,6 +2,15 @@
 
 # Änderungsprotokoll
 
+## 0.1.5 — 2026-12-31
+
+### Neu und verbessert
+
+- KI-Dateizugriff: Neue schreibgeschützte Dateizugriffe in vier Stufen (Verboten / Nur Arbeitsbereich (Standard) / Ausgewählter Ordner / Alles erlaubt); die KI kann selbst entscheiden, ob sie liest, freigegeben ist ausschließlich das schreibgeschützte Tool `read`; Tools zum Schreiben, Bearbeiten, Patchen, Terminal und Codeausführung usw. sind stets deaktiviert.
+- Zugriffsgrenzen: Der Arbeitsbereich-Modus ist auf das Arbeitsverzeichnis der aktuellen Sitzung begrenzt, der Modus „Ausgewählter Ordner“ erlaubt nur einen vorhandenen Ordner mit absolutem Pfad; Dateipfade werden anhand des realen Pfads geprüft, was Ausbrüche über symbolische Links und `..` verhindern kann; die Einstellungsseite enthält nun Stufenauswahl, Pfadeingabe und -prüfung.
+- Prompts und Tool-Strategie: Text- und Anrufmodus legen die Regeln für schreibgeschützten Dateizugriff übereinstimmend fest, Dateizugriff und Websuche beeinflussen sich nicht gegenseitig; eine Änderung der Dateizugriffsstufe aktualisiert sofort die sichtbaren Tools und die aktuelle Strategie.
+- README: Formulierungen gestrafft und auf einen präzisen enzyklopädischen Stil umgestellt, Erläuterungen zu KI-Dateizugriff, Datenschutz und Zugriffsgrenzen ergänzt; mehrsprachige READMEs, Änderungsprotokoll und Plugin-Metadatenbeschreibung synchron aktualisiert.
+
 ## 0.1.4 — 2026-12-31
 
 ### Neu und verbessert

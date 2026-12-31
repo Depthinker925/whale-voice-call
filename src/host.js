@@ -15,7 +15,8 @@ import { buildCallPrompt, buildIdentityPrompt, buildMemoryPrompt, buildTextModeP
 import { parseStageMarker, inferStage, parseSilenceDecision } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
-import { checkCallTool, visibleSearchAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
+import { checkCallTool, visibleSearchAllowList, visibleToolAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
+import { fileReadAvailable } from './file-access.js';
 import { Live2DHostService } from './live2d.js';
 import { createSelfSignedCertificate, validateLocalCertificate } from './local-cert.js';
 
@@ -318,7 +319,30 @@ export class VoiceCallHost {
     if (this.activeCall && this.activeCall.sessionId === agent.id) return '';
     let model = '';
     try { model = (agent.model && typeof agent.model.current === 'function' && agent.model.current() || {}).model || ''; } catch {}
-    return buildTextModePrompt({ settings: this.state.settings, now: Date.now(), modelLabel: model });
+    return buildTextModePrompt({ settings: this.state.settings, now: Date.now(), modelLabel: model, workspaceRoot: this.workspaceRootFor(agent) });
+  }
+  /** Current workspace directory for an agent, used as the read-only boundary in workspace mode. */
+  workspaceRootFor(agent) {
+    let wd = null;
+    try { wd = typeof this.ctx.get === 'function' ? this.ctx.get('workingDirectory') : this.ctx.workingDirectory; } catch {}
+    let fromService = '';
+    try {
+      if (wd && typeof wd.get === 'function' && agent && agent.session) {
+        const current = wd.get(agent.session);
+        if (typeof current === 'string' && current.trim()) fromService = current;
+      }
+    } catch {}
+    if (fromService) return fromService;
+    try {
+      const headerCwd = agent && agent.session && ((agent.session.header && agent.session.header.cwd) || agent.session.cwd);
+      if (typeof headerCwd === 'string' && headerCwd.trim()) return headerCwd;
+    } catch {}
+    try { if (wd && typeof wd.defaultDirectory === 'string' && wd.defaultDirectory.trim()) return wd.defaultDirectory; } catch {}
+    return '';
+  }
+  fileAccessFor(agent) {
+    const workspaceRoot = this.workspaceRootFor(agent);
+    return { mode: this.state.settings.fileReadMode, folder: this.state.settings.fileReadFolder || '', workspaceRoot, cwd: workspaceRoot };
   }
   /** Build the companion system prompt. Kept separate so a call can freeze one snapshot. */
   buildCompanionPrompt(agent) {
@@ -362,15 +386,7 @@ export class VoiceCallHost {
     } catch (error) { this.warn('mode prompt could not be installed', error.message); }
     try {
       const tools = agent.ctx && agent.ctx.tools;
-      if (tools) {
-        const names = visibleSearchAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } });
-        if (typeof tools.restrict === 'function') {
-          try { entry.disposeRestrict = tools.restrict({ allow: names }); } catch (error) { this.warn('mode tool restriction could not be installed', error.message); }
-        }
-        if (typeof tools.guard === 'function') {
-          entry.disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true }));
-        }
-      }
+      if (tools) this.installModeTools(agent, entry, tools);
     } catch (error) { this.warn('mode tool guard could not be installed', error.message); }
     try {
       if (agent.ctx && typeof agent.ctx.on === 'function') {
@@ -386,6 +402,19 @@ export class VoiceCallHost {
     } catch (error) { this.warn('mode reasoning guard could not be installed', error.message); }
     this.forceModeReasoning(agent);
     this.modeAgents.set(agent.id, entry);
+  }
+  /** (Re)install the visible tool list and monotonic guard for a text-mode agent. */
+  installModeTools(agent, entry, tools) {
+    try { if (typeof entry.disposeRestrict === 'function') entry.disposeRestrict(); } catch {}
+    try { if (typeof entry.disposeGuard === 'function') entry.disposeGuard(); } catch {}
+    entry.disposeRestrict = null; entry.disposeGuard = null;
+    const names = visibleToolAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } }, { includeRead: fileReadAvailable(this.state.settings.fileReadMode) });
+    if (typeof tools.restrict === 'function') {
+      try { entry.disposeRestrict = tools.restrict({ allow: names }); } catch (error) { this.warn('mode tool restriction could not be installed', error.message); }
+    }
+    if (typeof tools.guard === 'function') {
+      entry.disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true, fileAccess: this.fileAccessFor(agent) }));
+    }
   }
   dropModeAgent(id) {
     const entry = this.modeAgents.get(id); if (!entry) return;
@@ -1163,16 +1192,16 @@ export class VoiceCallHost {
     call.searchAvailable = search.available;
     let disposeRestrict = null, disposeGuard = null;
     try {
-      const names = visibleSearchAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } });
-      disposeRestrict = tools.restrict({ allow: names });
+      disposeRestrict = tools.restrict({ allow: visibleToolAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } }, { includeRead: fileReadAvailable(this.state.settings.fileReadMode) }) });
     } catch (error) { this.warn('tools.restrict could not be installed; monotonic guard still enforces the whitelist', error.message); disposeRestrict = null; }
-    disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true }));
+    disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true, fileAccess: this.fileAccessFor(agent) }));
     call.scope = { agent, disposeRestrict, disposeGuard };
     this.syncCallState(call);
   }
   injectCallPrompt(call, agent) {
-    const promptText = buildCallPrompt({ settings: this.state.settings, callStartedAt: call.startedAt, modelLabel: call.model.model, searchAvailable: call.searchAvailable });
-    const hash = sha256(promptText + '|' + String(this.state.settings.language || 'auto') + '|' + String(this.state.settings.allowSearch !== false)); if (call.lastInjectedPromptHash === hash) return false;
+    const workspaceRoot = this.workspaceRootFor(agent);
+    const promptText = buildCallPrompt({ settings: this.state.settings, callStartedAt: call.startedAt, modelLabel: call.model.model, searchAvailable: call.searchAvailable, workspaceRoot });
+    const hash = sha256(promptText + '|' + String(this.state.settings.language || 'auto') + '|' + String(this.state.settings.allowSearch !== false) + '|' + String(this.state.settings.fileReadMode || '') + '|' + String(this.state.settings.fileReadFolder || '') + '|' + workspaceRoot); if (call.lastInjectedPromptHash === hash) return false;
     try { agent.inject({ id: randomUUID(), role: 'user', content: [{ type: 'text', text: promptText }], source: { kind: 'whale-voice-call', form: 'instructions', summary: 'Whale Voice Call instructions' } }); }
     catch (error) { throw new AppError('PROMPT_INJECT_FAILED', '无法把通话规则送进模型：' + (error.message || String(error))); }
     call.lastInjectedPromptHash = hash; return true;
@@ -1596,7 +1625,9 @@ export class VoiceCallHost {
     this.state.settings = next;
     if (next.memoryPath !== old.memoryPath) await this.refreshMemoryCache({ createDefault: true });
     await this.persistState();
-    if (this.activeCall && next.allowSearch !== old.allowSearch) { try { const agent = await this.ensureAgent(this.activeCall); this.disposeCallScope(this.activeCall); await this.applyCallScope(this.activeCall, agent); } catch (error) { this.warn('settings change could not reapply active call scope', error.message); } }
+    const readAvailabilityChanged = fileReadAvailable(next.fileReadMode) !== fileReadAvailable(old.fileReadMode);
+    if (readAvailabilityChanged) { for (const entry of this.modeAgents.values()) { try { if (entry && entry.agent && !entry.agent.disposed && entry.agent.ctx && entry.agent.ctx.tools) this.installModeTools(entry.agent, entry, entry.agent.ctx.tools); } catch (error) { this.warn('settings change could not refresh mode tools', error.message); } } }
+    if (this.activeCall && (next.allowSearch !== old.allowSearch || readAvailabilityChanged)) { try { const agent = await this.ensureAgent(this.activeCall); this.disposeCallScope(this.activeCall); await this.applyCallScope(this.activeCall, agent); } catch (error) { this.warn('settings change could not reapply active call scope', error.message); } }
     if (next.cards.style !== previousCardStyle) await this.refreshCardStyles(next.cards.style);
     if (!this.options.disableScheduler) this.scheduleNextCardTimer();
     return { settings: publicSettings(this.state.settings), selectedSession, memory: this.memorySummary(), speech: this.speechStatus(), tts: this.ttsStatus(), cards: this.listCards(), activeCall: this.activeCall ? this.publicCall(this.activeCall) : null, personaUndoAvailable: this.personaUndoAvailable(), defaultPersonaPrompt: DEFAULT_PERSONA_PROMPT, lastSessionsRefreshAt: this.state.lastSessionsRefreshAt, live2d: await this.live2dStatus() };

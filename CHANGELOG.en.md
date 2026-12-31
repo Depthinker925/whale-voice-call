@@ -2,6 +2,15 @@
 
 # Changelog
 
+## 0.1.5 — 2026-12-31
+
+### Added and Improved
+
+- AI File Reading: added four permission-based read-only file access levels (Disabled / Workspace only (default) / Selected folder / Everything allowed); the AI can decide on its own whether to read, and only the read-only `read` tool is exposed, while tools for writing, editing, patching, terminal access, and code execution are always disabled.
+- Access boundaries: workspace mode is bounded by the current session's working directory, and Selected folder mode allows only existing absolute-path folders; file paths are validated as real paths, blocking escapes through symbolic links or `..`; the settings page adds level selection, path input, and validation.
+- Prompts and tool policy: text and call modes both declare the read-only file rules, and file reading and web search do not affect each other; changing the file access level immediately refreshes the visible tools and the current policy.
+- README: tightened the wording and moved to a rigorous encyclopedic style, with explanations of AI file reading, privacy, and access boundaries added; the multilingual READMEs, changelog, and plugin metadata description were updated in sync.
+
 ## 0.1.4 — 2026-12-31
 
 ### Added and Improved

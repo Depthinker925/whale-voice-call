@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Verwandelt DeepSeek Harness in ein Telefon, das sich anrufen lässt: Lokales SenseVoice versteht deine Worte, die DeepSeek-Cloud-Synthese lässt TA hörbar sprechen, das Wal-Mädchen steht auf dem Bildschirm und spricht mit dir – mit anpassbarer Persona, Gedächtnis und generierten Anruftagebuch-Karten
+Whale Voice Call ist ein telefonisches Echtzeit-Sprachplugin für DeepSeek Harness: Lokales SenseVoice erkennt Sprache, die DeepSeek-Cloud synthetisiert die gesprochenen Antworten, im Gespräch erscheint die Live2D-Figur des Wal-Mädchens, und es unterstützt eine anpassbare Persona, ein geschichtetes Gedächtnis, tägliche Anruftagebuch-Karten sowie schreibgeschützten Dateizugriff
 
 [简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
 
@@ -11,13 +11,14 @@ Verwandelt DeepSeek Harness in ein Telefon, das sich anrufen lässt: Lokales Sen
 ---
 ## Plugin-Funktionen
 
-- **Telefonische Sprachunterhaltung**: automatisches Freisprechen oder Tippen zum Sprechen, lokale Echtzeiterkennung, Wiedergabe cloud-synthetisierter Audiodaten, frei ein- und ausblendbare Gesprächsanzeige, inklusive Anrufdauer und Auflege-Ton
+- **Telefonische Sprachunterhaltung**: automatisches Freisprechen und Tippen zum Sprechen, lokale Echtzeiterkennung, Wiedergabe der Cloud-Synthese, ausblendbare Gesprächsanzeige, Anrufdauer und Auflege-Ton
+- **KI-Dateizugriff**: schreibgeschützter Dateizugriff in vier Stufen: verboten, nur Arbeitsbereich (Standard), ausgewählter Ordner und vollständig erlaubt; die KI entscheidet selbst, ob sie liest, und kann Dateien weder erstellen noch ändern oder löschen
 - **Persona und Gedächtnis**: integrierte Standard-Persona „大肥鱼“, Persona-Bearbeitung, Schalter für umgangssprachlichen Stil, automatisches Gedächtnis und Wiederherstellung mit einem Klick
-- **Live2D-Bühne**: eingebettetes Live2D-Modell von 大肥鱼; Atmen, Zuhören, Mundformen beim Sprechen und Mimik ändern sich mit dem Anruf
+- **Live2D-Bühne**: eingebettetes Live2D-Modell von 大肥鱼; Atmen, Zuhören, Mundformen beim Sprechen und Mimik ändern sich mit dem Anrufstatus
 - **Anruftagebuch-Karten**: täglich um 22:00 Uhr wird anhand echter Gespräche eine Karte erstellt, sechs Stile zur Auswahl, Bilder können heruntergeladen werden
 - **Begleitende Details**: eigenständige Textfortsetzung nach dem Auflegen, proaktiver Gesprächsbeginn 5 Sekunden nach dem Verbinden, private Einschätzung bei Stille, optionales Stummschalten der Sitzungsbenachrichtigungen von DSH-Plugins
-- **Weniger nach KI klingende Ausdrucksweise**: integrierte Stilvorgaben für Umgangssprache und Persona-Prompts; standardmäßig antwortet TA mit 1–2 kurzen umgangssprachlichen Sätzen; während des Anrufs bleiben das vollständige Persona-Gedächtnis und das gesamte Gespräch erhalten, um den Cache zu stabilisieren und die Kosten zu senken, und die ursprünglichen Zeichen-Logs werden vollständig gespeichert
-- **Handy-Zugriff**: erkennt das lokale **dsh-pocket** und bietet unter Windows / Linux / macOS einen lokalen HTTPS-Direktzugang; HTTPS-Seiten können das Mikrofon des Handys direkt nutzen und verwenden nicht mehr die Kamera; der HTTP-LAN-Eingang leitet zum sicheren HTTPS-Eingang weiter, und es kann auch auf Systemaufnahmedateien zurückgegriffen werden
+- **Weniger nach KI klingende Ausdrucksweise**: integrierte Stilvorgaben für Umgangssprache und Persona-Prompts; standardmäßig antwortet TA mit 1–2 kurzen umgangssprachlichen Sätzen; während des Anrufs bleibt die vollständige Persona erhalten, Gedächtnis und Gespräch werden für einen stabilen Cache gehalten, um die Kosten zu senken, und die ursprünglichen Gesprächsprotokolle werden vollständig gespeichert
+- **Handy-Zugriff**: erkennt das lokale **dsh-pocket** und bietet unter Windows / Linux / macOS einen lokalen HTTPS-Direktzugang; HTTPS-Seiten können direkt das Mikrofon des Handys nutzen und greifen nicht auf die Kamera zu; der HTTP-LAN-Eingang leitet zum sicheren HTTPS-Eingang weiter, und es kann auch auf Systemaufnahmedateien zurückgegriffen werden
 ---
 ## Echte Oberfläche
 
@@ -45,8 +46,14 @@ Verwandelt DeepSeek Harness in ein Telefon, das sich anrufen lässt: Lokales Sen
 - Sitzungen von Whale Voice Call haben das Denken fest deaktiviert (`off`), um Wartezeit und Kosten zu senken
 - **Kontextfenster**: Zu Beginn des Anrufs wird der vollständige Persona-/Gedächtnis-Systemprompt für diesen Anruf eingefroren, und während des Anrufs bleibt das vollständige Gespräch erhalten; erst bei mehr als etwa 200 Nachrichten wird einmalig gekürzt, um zu vermeiden, dass gleitendes Kürzen pro Runde den Cache ungültig macht; ältere Systemprompts werden durch den neuesten vollständigen Prompt ersetzt
 - **Fortschrittsbalken für Wartezeiten**: erscheint 0,5 Sekunden nach dem Senden einer Nachricht und wird von der tatsächlichen Anzahl generierter LLM-Zeichen und TTS-Bytes gesteuert; bei langen Wartezeiten läuft er weiter langsam voran und bleibt nicht stehen; sobald das Audio bereit ist, spielt er die vollständige Abschlussanimation ab, unabhängig vom Modell und vom Audio, ohne die Antwort zu verzögern
-- **Initiative und Stille**: In der aktuellen Version beginnt TA nach dem Verbinden proaktiv ein Gespräch, wenn 5 Sekunden lang nicht gesprochen wurde; ab dem letzten Sprechen des Benutzers entscheidet ein privater Aufruf bei 30/60/120 Sekunden, ob TA spricht
-- **Fortsetzung nach dem Auflegen**: Nach dem Auflegen kann die KI selbst entscheiden, ob sie eine kurze Textnachricht in deiner Sitzung sendet, um das Gespräch fortzusetzen
+- **Initiative und Stille**: Wird 5 Sekunden nach dem Verbinden noch nicht gesprochen, beginnt TA proaktiv ein Gespräch; ab dem letzten Sprechen des Benutzers entscheidet ein privater Aufruf bei 30/60/120 Sekunden, ob TA spricht
+- **Fortsetzung nach dem Auflegen**: Nach dem Auflegen kann die KI selbst entscheiden, ob sie eine kurze Textnachricht in der gewählten Sitzung sendet, um das Gespräch fortzusetzen
+### KI-Dateizugriff
+- Die Einstellungen bieten vier Zugriffsstufen: **Verboten → Nur Arbeitsbereich (Standard) → Ausgewählter Ordner → Alles erlaubt**
+- Freigegeben ist ausschließlich das schreibgeschützte Tool `read` (UTF-8-Text, begrenzt durch Zeilenanzahl, Länge einer einzelnen Zeile und Byte-Obergrenze); Tools zum Schreiben, Bearbeiten, Patchen, Terminal, Codeausführung, Desktop-Steuerung, Browser-Bedienung, Subagenten und andere Plugin-Tools sind stets nicht verfügbar
+- Die KI entscheidet selbst, ob sie Dateien liest, ohne dass du jeden Zugriff einzeln bestätigen musst; gelesen wird nur bei tatsächlichem Bedarf, nicht für beiläufige Plaudereien
+- Der Modus „Arbeitsbereich“ ist auf das Arbeitsverzeichnis der aktuellen Sitzung begrenzt; der Modus „Ausgewählter Ordner“ erfordert die Angabe eines vorhandenen absoluten Pfads (auch mit führendem `~`) und erlaubt nur Dateien innerhalb dieses Ordners; Dateipfade werden anhand ihres realen Pfads aufgelöst, was Ausbrüche über symbolische Links oder `..` verhindert; im Modus „Alles erlaubt“ können alle Textdateien gelesen werden, auf die der DSH-Prozess Zugriff hat
+- Das Lesen von Dateien erfolgt durch das lokale DSH, der Inhalt gelangt in den Kontext des gewählten Modells; das Plugin ändert keine Dateien und speichert keine Kopien der gelesenen Inhalte
 ### Persona, Gedächtnis und Umgangssprache
 - **Standard-Persona**: aus von der Community erstellten KI-Mädchen-Designs zusammengestellt; kann auf der Seite „Persona“ frei umgeschrieben werden
 - **Schalter für Umgangssprache**: standardmäßig eingeschaltet; ausgeschaltet ähneln Antworten eher einem gewöhnlichen KI-Assistenten
@@ -107,7 +114,7 @@ Unterstütztes Plugin: `dsh-pocket`
 	- Live2D Cubism Core wird nicht mit dem Repository verteilt; Einzelheiten siehe [NOTICE.md](NOTICE.md)
 	- Die Einschränkungen gegen KI-Klang orientieren sich an Humanizer-zh und Humanizer 5.0.2 (MIT); Originaltexte und Lizenzen siehe `docs/humanizer/`
 - **Besonderer Dank**
-	- Allen Freundinnen und Freunden, die heruntergeladen, genutzt oder Feedback gegeben haben: D
+	- Allen Freundinnen und Freunden, die heruntergeladen, genutzt oder Feedback gegeben haben :D
 	- 大肥鱼-Live2D-Originalzeichnung und Zerlegung: [神宫凉子](https://space.bilibili.com/13737731)
 	- 大肥鱼-Live2D-Modellierung: [霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
 	- 大肥鱼 selbst: [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)

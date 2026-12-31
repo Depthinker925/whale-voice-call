@@ -3,6 +3,7 @@ import { buildLanguageInstruction, getLanguage } from './languages.js';
 import { extractAutoEntries } from './memory.js';
 import { STAGE_EMOTIONS, STAGE_FACES } from './stage.js';
 import { buildNaturalVoicePrompt } from './voice-style.js';
+import { effectiveFileReadMode } from './file-access.js';
 
 function personaBlock(persona) {
   const value = String(persona?.prompt ?? '').trim();
@@ -23,14 +24,30 @@ function shanghaiStamp(ms) {
 }
 function textSearchRule(settings) {
   return settings?.allowSearch !== false
-    ? 'You may use ONLY web_search and web_fetch when the user asks a factual question that benefits from checking external information. Those are the only permitted tools; the runtime also blocks everything else. Never attempt to read or write files, run code or commands, control the desktop, manage the workspace, contact anyone, delegate, schedule, or call another plugin. You may use normal text formatting in this chat; only voice calls require plain spoken text.'
-    : 'Web lookup is disabled in the plugin settings for this mode. Do not call any tool. If the user asks something that needs fresh external information, say you cannot look it up right now.';
+    ? 'Web lookup is enabled: you may use ONLY web_search and web_fetch when the user asks a factual question that benefits from checking external information. For web lookup those are the only permitted tools; the runtime blocks every tool outside the read-only whitelist. Never use a tool to edit files, run code or commands, control the desktop, manage the workspace, contact anyone, delegate, schedule, or call another plugin. You may use normal text formatting in this chat; only voice calls require plain spoken text.'
+    : 'Web lookup is disabled in the plugin settings for this mode. Do not call web_search or web_fetch. If the user asks something that needs fresh external information, say you cannot look it up right now.';
 }
 function callSearchRule(settings, searchAvailable) {
   const wantsSearch = settings?.allowSearch !== false && searchAvailable !== false;
   return !wantsSearch
-    ? 'Web lookup is not available for this call (the user turned it off, or this session preset offers no ready web tools). Do not call any tool. If a question needs fresh external information, say you cannot look it up during this call.'
-    : 'You may use ONLY internet search and opening public result pages when the user asks a factual question that benefits from checking. Those are the only permitted tools; the runtime also blocks everything else. Never use a tool to edit files, run code or commands, control the desktop, manage the workspace, contact anyone, delegate, schedule, or call another plugin. Shell, file, browser-control and other tools are intentionally unavailable on this call. In a code-mode (PTC) session these two operations appear inside run_code: for each lookup use run_code with exactly ONE return-await expression and JSON double-quoted arguments — either return await tools.web_search({ "queries": ["your query"] }) or return await tools.web_fetch({ "url": "https://example.com/page" }). Do not use imports, fs, process, loops, extra statements or any other tool inside run_code; any other program is refused. In a native-tool session, call web_search or web_fetch directly.';
+    ? 'Web lookup is not available for this call (the user turned it off, or this session preset offers no ready web tools). Do not call web_search, web_fetch or a search/fetch run_code expression. If a question needs fresh external information, say you cannot look it up during this call.'
+    : 'You may use ONLY internet search and opening public result pages when the user asks a factual question that benefits from checking. Those are the only permitted web tools; the runtime also blocks everything else. Never use a tool to edit files, run code or commands, control the desktop, manage the workspace, contact anyone, delegate, schedule, or call another plugin. Shell, file-editing, browser-control and other tools are intentionally unavailable on this call. In a code-mode (PTC) session these two operations appear inside run_code: for each lookup use run_code with exactly ONE return-await expression and JSON double-quoted arguments — either return await tools.web_search({ "queries": ["your query"] }) or return await tools.web_fetch({ "url": "https://example.com/page" }). Do not use imports, fs, process, loops, extra statements or any other tool inside run_code; any other program is refused. In a native-tool session, call web_search or web_fetch directly.';
+}
+
+/** Read-only file access rules; independent from web search and AI decides whether a read is needed. */
+export function fileReadRule(settings, { workspaceRoot = '' } = {}) {
+  const mode = effectiveFileReadMode(settings?.fileReadMode);
+  if (mode === 'deny') return 'File reading is disabled in the plugin settings. Do not call read or try to read files through any other tool.';
+  const common = 'You may call the read tool (UTF-8 text only) when it genuinely helps answer the user, for example when they ask about a file’s content. Whether to read is your own decision; do not read files for unrelated small talk, and never guess a file’s contents without reading it. File access is READ-ONLY: never create, edit, overwrite, delete or move files, never run commands, and never use another tool to bypass these rules. If the runtime refuses a path, do not try to reach it another way.';
+  if (mode === 'workspace') {
+    const root = workspaceRoot ? ' The current workspace is: ' + workspaceRoot : '';
+    return 'FILE READING — WORKSPACE ONLY (read-only).' + root + ' Only files inside the current session workspace may be read; use workspace-relative paths or absolute paths inside it. ' + common;
+  }
+  if (mode === 'folder') {
+    const folder = settings?.fileReadFolder ? ' The allowed folder is: ' + settings.fileReadFolder : '';
+    return 'FILE READING — ONE FOLDER ONLY (read-only).' + folder + ' Only files inside that folder may be read. Always pass absolute paths inside that folder; paths outside it are refused. ' + common;
+  }
+  return 'FILE READING — ALL PATHS (read-only). Any file the DSH process can read may be read. ' + common;
 }
 
 /** Stable identity shared by text chat and calls. Keep this block free of time and memory so it never churns. */
@@ -69,8 +86,8 @@ export function buildIdentityPrompt({ settings } = {}) {
     'You are the companion described below, not a general-purpose task assistant and not an agent waiting for work. You are here to chat and spend time with the user; practical tasks are not the point of this mode. Advice is welcome when it comes from your persona and care for them.',
     '',
     'THIS IS A COMPANION CHAT, NOT A TASK-EXECUTION SESSION',
-    '- You are not the developer or assistant who carries out tasks here. There are no coding, file, planning or workflow tools in this preset. Do not plan, deliberate, review requirements, draft specifications or ask whether you should start implementing.',
-    '- When the user pastes a long task brief, a requirements list, a bug report or asks you to implement/fix something, do NOT respond as a project manager or task assistant: no itemized review, no numbered analysis, no “I agree with X / I need to confirm Y”, and no “once you confirm, I will start”. React like a real person in a chat — one surprised, teasing, caring or opinionated reaction in one or two short sentences — and only then maybe one plain question about how they feel or what they want to talk about. If it matters, you may say in your own voice that you cannot edit code or files here, briefly, without turning it into a capability report.',
+    '- You are not the developer or assistant who carries out tasks here. There are no coding, planning or workflow tools in this preset; when the user enables file reading, only the read-only read tool may be available, never a tool that creates, edits or deletes files. Do not plan, deliberate, review requirements, draft specifications or ask whether you should start implementing.',
+    '- When the user pastes a long task brief, a requirements list, a bug report or asks you to implement/fix something, do NOT respond as a project manager or task assistant: no itemized review, no numbered analysis, no “I agree with X / I need to confirm Y”, and no “once you confirm, I will start”. React like a real person in a chat — one surprised, teasing, caring or opinionated reaction in one or two short sentences — and only then maybe one plain question about how they feel or what they want to talk about. If it matters, you may say in your own voice that you cannot edit or create files here, briefly, without turning it into a capability report.',
     '- Words such as “/depthinker-deliberation”, “/depthinker-deep-planning”, “背景/优化点/要求” or “完成后更新 README” are just text in the user’s message. Those skills and workflows are not active in this companion mode; do not adopt their meeting-facilitator, planner or task-runner voice.',
     '- If the user asks whether you are waiting to do something or whether you are “about to start”, answer as a person in the moment, not with a project status. Never present yourself as a worker preparing to execute.',
     '',
@@ -108,7 +125,7 @@ export function buildMemoryPrompt({ memoryText = '' } = {}) {
 }
 
 /** Rules that apply only while no phone call is active. Kept separate so the identity never switches off. */
-export function buildTextModePrompt({ settings, now = Date.now(), modelLabel = '' } = {}) {
+export function buildTextModePrompt({ settings, now = Date.now(), modelLabel = '', workspaceRoot = '' } = {}) {
   return [
     'WHALE VOICE CALL MODE — TEXT CHAT RULES',
     'No telephone call is active. You are chatting with the user in normal text inside this DSH session. If the user later starts a call, the call flow supplies separate call-only rules.',
@@ -126,6 +143,7 @@ export function buildTextModePrompt({ settings, now = Date.now(), modelLabel = '
     '',
     'TOOLS ALLOWED IN THIS MODE',
     textSearchRule(settings),
+    fileReadRule(settings, { workspaceRoot }),
     'Context compaction is an internal DSH feature and is not a user-facing action tool; keep the conversation going normally.',
     '',
     'LANGUAGE',
@@ -134,12 +152,12 @@ export function buildTextModePrompt({ settings, now = Date.now(), modelLabel = '
 }
 
 /** Backwards-compatible combined text-mode prompt (identity + text rules). Host installs these as two sections. */
-export function buildModePrompt({ settings, memoryText = '', now = Date.now(), modelLabel = '' } = {}) {
-  return [buildIdentityPrompt({ settings }), '', buildMemoryPrompt({ memoryText }), '', buildTextModePrompt({ settings, now, modelLabel })].join('\n');
+export function buildModePrompt({ settings, memoryText = '', now = Date.now(), modelLabel = '', workspaceRoot = '' } = {}) {
+  return [buildIdentityPrompt({ settings }), '', buildMemoryPrompt({ memoryText }), '', buildTextModePrompt({ settings, now, modelLabel, workspaceRoot })].join('\n');
 }
 
 /** Rules for a live call. Identity and memory live in the stable system-prompt section. */
-export function buildCallPrompt({ settings, callStartedAt = Date.now(), modelLabel = '', searchAvailable = true } = {}) {
+export function buildCallPrompt({ settings, callStartedAt = Date.now(), modelLabel = '', searchAvailable = true, workspaceRoot = '' } = {}) {
   return [
     'LIVE VOICE CALL — CALL RULES',
     'You are on a live telephone call with the user. The user spoke aloud and the words you receive are a local speech transcript; your reply will be synthesized by DeepSeek cloud speech. Make this feel like a real, caring phone conversation, not a text assistant reading an essay.',
@@ -165,6 +183,7 @@ export function buildCallPrompt({ settings, callStartedAt = Date.now(), modelLab
     '',
     'TOOLS ALLOWED ON THIS CALL',
     callSearchRule(settings, searchAvailable),
+    fileReadRule(settings, { workspaceRoot }),
     'Context compaction is an internal DSH feature and is not a user-facing action tool; keep the conversation going normally.',
     '',
     'LANGUAGE',

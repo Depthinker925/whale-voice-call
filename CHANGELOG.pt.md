@@ -2,6 +2,15 @@
 
 # Registro de alterações
 
+## 0.1.5 — 2026-12-31
+
+### Novidades e melhorias
+
+- Leitura de arquivos pela IA: adicionados quatro níveis de acesso somente leitura a arquivos — Desativada, Somente a área de trabalho (padrão), Pasta selecionada e Tudo permitido; a IA pode decidir por conta própria se deve ler, e apenas a ferramenta `read` de somente leitura é disponibilizada; ferramentas de escrita, edição, patch, terminal, execução de código e outras permanecem sempre desativadas.
+- Limites de acesso: o modo Somente a área de trabalho tem como limite o diretório de trabalho da sessão atual, e o modo Pasta selecionada permite apenas uma pasta de caminho absoluto já existente; os caminhos de arquivo são validados pelo caminho real, o que impede que links simbólicos e `..` escapem dos limites; a página de configurações ganhou seleção de nível, entrada de caminho e validação.
+- Prompt e política de ferramentas: os modos de texto e de chamada declaram em sincronia as regras de leitura somente leitura de arquivos, e a leitura de arquivos e a busca na web não interferem uma na outra; alterar o nível de leitura de arquivos atualiza imediatamente as ferramentas visíveis e a política atual.
+- README: redação simplificada e troca para um estilo enciclopédico rigoroso, com acréscimo das explicações sobre leitura de arquivos pela IA, privacidade e limites de acesso; README multilíngues, registros de alterações e descrições de metadados do plugin atualizados em sincronia.
+
 ## 0.1.4 — 2026-12-31
 
 ### Novidades e melhorias

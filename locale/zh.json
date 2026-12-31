@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "鲸语来电",
-    "description": "专为 DeepSeek Harness 打造的电话式实时语音聊天，集成角色设定、记忆功能及对话日记卡片"
+    "description": "专为 DeepSeek Harness 打造的电话式实时语音聊天，集成角色设定、记忆功能、对话日记卡片与四档只读文件访问"
   }
 }

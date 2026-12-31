@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction } from '../src/languages.js';
 import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from '../src/settings.js';
@@ -9,6 +10,7 @@ import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregate
 import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDailyMemoryCompressionPrompt, buildMonthlyMemoryCompressionPrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision } from '../src/stage.js';
 import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS, Live2DHostService } from '../src/live2d.js';
+import { checkFileReadAccess, isPathInside as isFileReadPathInside, realPathForAccess, fileReadAvailable, effectiveFileReadMode } from '../src/file-access.js';
 
 test('languages cover auto plus ten DeepSeek TTS languages', () => {
   assert.equal(LANGUAGES.length, 11);
@@ -59,6 +61,8 @@ test('settings validate and preserve partial updates', () => {
   assert.deepEqual(base.cards, { enabled: true, style: 'corporate' });
   assert.equal(base.persona.colloquial, true);
   assert.equal(base.interceptNotifications, true);
+  assert.equal(base.fileReadMode, 'workspace');
+  assert.equal(base.fileReadFolder, '');
   const next = mergeSettings(base, { language: 'ja', persona: { prompt: '海边', background: '旧背景应被忽略', colloquial: false }, allowSearch: false, callMode: 'tap' }, dir);
   assert.equal(next.language, 'ja');
   assert.equal(next.persona.prompt, '海边');
@@ -85,6 +89,72 @@ test('settings validate and preserve partial updates', () => {
   assert.throws(() => mergeSettings(base, { interceptNotifications: 'yes' }, dir), SettingsError);
   assert.equal(resolveMemoryPath('note.md', dir), path.resolve(dir, 'note.md'));
   assert.throws(() => resolveMemoryPath('note.exe', dir), SettingsError);
+});
+
+test('file reading settings validate mode and folder, while later folder changes stay non-fatal', () => {
+  const dir = path.join('C:\\tmp', 'wvc-unit-fs');
+  const base = defaultSettings(dir);
+  assert.equal(base.fileReadMode, 'workspace');
+  assert.equal(base.fileReadFolder, '');
+  assert.equal(mergeSettings(base, { voice: 'tide' }, dir).fileReadMode, 'workspace');
+  assert.throws(() => mergeSettings(base, { fileReadMode: 'everything' }, dir), SettingsError);
+  assert.throws(() => mergeSettings(base, { fileReadMode: 'folder' }, dir), SettingsError);
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wvc-folder-'));
+  try {
+    const selected = mergeSettings(base, { fileReadMode: 'folder', fileReadFolder: folder }, dir);
+    assert.equal(selected.fileReadMode, 'folder');
+    assert.equal(selected.fileReadFolder, path.normalize(folder));
+    assert.equal(mergeSettings(selected, { fileReadMode: 'workspace' }, dir).fileReadFolder, path.normalize(folder), 'switching modes keeps the saved folder path');
+    assert.throws(() => mergeSettings(base, { fileReadMode: 'folder', fileReadFolder: path.join(folder, 'missing') }, dir), SettingsError);
+    const file = path.join(folder, 'plain.txt'); fs.writeFileSync(file, 'x');
+    assert.throws(() => mergeSettings(base, { fileReadMode: 'folder', fileReadFolder: file }, dir), SettingsError);
+    assert.throws(() => mergeSettings(base, { fileReadMode: 'folder', fileReadFolder: 'relative/path' }, dir), SettingsError);
+    const gone = mergeSettings(base, { fileReadMode: 'folder', fileReadFolder: folder }, dir);
+    fs.rmSync(folder, { recursive: true, force: true });
+    const still = mergeSettings(gone, { voice: 'tide' }, dir);
+    assert.equal(still.fileReadMode, 'folder', 'unrelated settings saves do not fail when a saved folder moved');
+  } finally { try { fs.rmSync(folder, { recursive: true, force: true }); } catch {} }
+});
+
+test('file access modes enforce read-only boundaries, relative paths and symlink escapes', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wvc-fs-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'wvc-out-'));
+  try {
+    const inner = path.join(root, 'inner'); fs.mkdirSync(inner);
+    const file = path.join(inner, 'note.txt'); fs.writeFileSync(file, 'hello');
+    const outsideFile = path.join(outside, 'secret.txt'); fs.writeFileSync(outsideFile, 'secret');
+    assert.equal(effectiveFileReadMode(undefined), 'workspace');
+    assert.equal(effectiveFileReadMode('bogus'), 'deny');
+    assert.equal(fileReadAvailable('workspace'), true);
+    assert.equal(fileReadAvailable('deny'), false);
+    assert.equal(checkFileReadAccess({ mode: 'deny', workspaceRoot: root, cwd: root, filePath: file }).allowed, false);
+    assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: file }).allowed, true);
+    assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: 'inner/note.txt' }).allowed, true, 'relative paths resolve against the workspace cwd');
+    assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: outsideFile }).allowed, false);
+    assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: path.join('..', path.basename(outside), 'secret.txt') }).allowed, false, '.. segments cannot escape');
+    assert.equal(checkFileReadAccess({ mode: 'folder', folder: root, cwd: outside, filePath: file }).allowed, true);
+    assert.equal(checkFileReadAccess({ mode: 'folder', folder: root, cwd: outside, filePath: 'secret.txt' }).allowed, false, 'relative path resolving outside the folder is denied');
+    assert.equal(checkFileReadAccess({ mode: 'folder', folder: '', cwd: root, filePath: file }).allowed, false);
+    assert.equal(checkFileReadAccess({ mode: 'folder', folder: path.join(root, 'missing'), cwd: root, filePath: file }).allowed, false);
+    assert.equal(checkFileReadAccess({ mode: 'all', filePath: outsideFile }).allowed, true);
+    assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: '' }).allowed, false);
+    assert.equal(checkFileReadAccess({ mode: 'bogus', workspaceRoot: root, cwd: root, filePath: file }).allowed, false);
+    let symlinkMade = false;
+    try { fs.symlinkSync(outside, path.join(root, 'escape'), 'junction'); symlinkMade = true; } catch {}
+    if (symlinkMade) {
+      const viaLink = path.join(root, 'escape', 'secret.txt');
+      assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: viaLink }).allowed, false, 'symlink inside the workspace cannot escape it');
+      assert.equal(checkFileReadAccess({ mode: 'folder', folder: root, cwd: root, filePath: viaLink }).allowed, false);
+    }
+    assert.equal(checkFileReadAccess({ mode: 'workspace', workspaceRoot: root, cwd: root, filePath: path.join(root, 'missing', 'new.txt') }).allowed, true, 'missing paths inside the boundary pass the static check');
+    assert.equal(isFileReadPathInside(root, path.join(root, 'a', 'b')), true);
+    assert.equal(isFileReadPathInside(root, root + 'x'), false, 'a sibling sharing the prefix is outside');
+    assert.equal(isFileReadPathInside(root, outside), false);
+    assert.ok(realPathForAccess(file).length > 0);
+  } finally {
+    try { fs.rmSync(outside, { recursive: true, force: true }); } catch {}
+    try { fs.rmSync(root, { recursive: true, force: true }); } catch {}
+  }
 });
 
 test('memory merge only touches the automatic section and dedupes', () => {
@@ -204,6 +274,16 @@ test('version display and update dialog use the live plugin version and explicit
   assert.ok(source.includes("tr('请手动下载最新版本')") && source.includes("tr('手动下载')"), 'failed updates additionally tell the user to download manually');
 });
 
+test('settings page exposes four file-reading modes and saves them; preset mounts only the read-only file tool', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src', 'client.js'), 'utf8');
+  for (const needle of ["tr('AI 文件读取')", "value: 'deny'", "value: 'workspace'", "value: 'folder'", "value: 'all'", "tr('禁止')", "tr('仅工作区')", "tr('指定文件夹')", "tr('完全允许')", "id: 'wvc-file-folder'", 'fileReadMode: draft.fileReadMode ||', 'fileReadFolder: draft.fileReadFolder ||']) assert.ok(source.includes(needle), 'file reading UI: ' + needle);
+  assert.ok(source.includes("tr('选择“指定文件夹”时，请填写文件夹路径')"));
+  const patch = fs.readFileSync(path.join(process.cwd(), 'cordis.patch.yml'), 'utf8');
+  assert.ok(patch.includes('allow: [read, web_search, web_fetch]'), 'preset registry allows read alongside web tools');
+  assert.ok(patch.includes("name: '@deepseek-ai/dsh-tool-fs'"));
+  for (const line of ['read: true', 'readImage: false', 'write: false', 'edit: false', 'applyPatch: false']) assert.ok(patch.includes(line), 'tool-fs is read-only: ' + line);
+});
+
 test('all DSH locales, translated docs and language selectors are present', () => {
   const root = process.cwd();
   const locales = ['en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'];
@@ -218,6 +298,10 @@ test('all DSH locales, translated docs and language selectors are present', () =
     assert.ok(readme.includes('CHANGELOG.' + lang + '.md'), 'localized README links changelog for ' + lang);
     assert.ok(!readme.includes('大肥鱼的话') && !readme.includes('感谢你读到这里'), 'localized README omits Chinese-only closing copy: ' + lang);
     assert.ok(readme.includes('space.bilibili.com/3546624609486931') && readme.includes('github.com/Depthinker925'), 'localized README keeps the author links: ' + lang);
+    const localizedChangelog = fs.readFileSync(path.join(root, 'CHANGELOG.' + lang + '.md'), 'utf8');
+    assert.ok(localizedChangelog.includes('## 0.1.5'), 'localized changelog has 0.1.5 entry: ' + lang);
+    assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
+    assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
     for (const kind of ['NOTICE', 'CHANGELOG']) {
       const doc = fs.readFileSync(path.join(root, kind + '.' + lang + '.md'), 'utf8');
       assert.ok(doc.split('\n')[0].includes(kind + '.' + lang + '.md'), kind + ' language selector for ' + lang);
@@ -228,6 +312,10 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(notice.startsWith('[简体中文](NOTICE.md)'), 'NOTICE opens with its language selector');
   assert.ok(changelog.startsWith('[简体中文](CHANGELOG.md)'), 'CHANGELOG opens with its language selector');
   assert.ok(changelog.includes('## 0.1.4'), '0.1.4 changelog entry exists');
+  assert.ok(changelog.includes('## 0.1.5'), '0.1.5 changelog entry exists');
+  const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
+  assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
+  assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');
 });
 
 test('DSH compatibility floor and phone access documentation stay in sync', () => {
@@ -358,8 +446,24 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!prompt.includes('the app selects visuals separately'), 'no rule contradicts the optional visual control definition');
   assert.match(prompt, /Do not use visible Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
+  assert.match(prompt, /FILE READING — WORKSPACE ONLY/);
+  assert.match(prompt, /Whether to read is your own decision/);
+  assert.match(prompt, /READ-ONLY/);
   const noSearch = buildCallPrompt({ settings: { ...settings, allowSearch: false } });
-  assert.match(noSearch, /Do not call any tool/);
+  assert.match(noSearch, /Web lookup is not available for this call/);
+  assert.match(noSearch, /FILE READING — WORKSPACE ONLY/);
+  assert.ok(!noSearch.includes('Do not call any tool'), 'read stays available when only web lookup is off');
+  const noTools = buildCallPrompt({ settings: { ...settings, allowSearch: false, fileReadMode: 'deny' } });
+  assert.match(noTools, /File reading is disabled/);
+  assert.match(noTools, /Do not call web_search, web_fetch/);
+  const folderCall = buildCallPrompt({ settings: { ...settings, fileReadMode: 'folder', fileReadFolder: 'D:\\docs' }, workspaceRoot: 'D:\\work' });
+  assert.match(folderCall, /FILE READING — ONE FOLDER ONLY/);
+  assert.ok(folderCall.includes('D:\\docs') && !folderCall.includes('D:\\work'));
+  assert.match(buildCallPrompt({ settings: { ...settings, fileReadMode: 'all' } }), /FILE READING — ALL PATHS/);
+  const wsCall = buildCallPrompt({ settings, workspaceRoot: 'D:\\work' });
+  assert.ok(wsCall.includes('The current workspace is: D:\\work'));
+  assert.ok(!identity.includes('There are no coding, file, planning or workflow tools'));
+  assert.match(identity, /read-only read tool/);
   const mem = buildMemoryUpdatePrompt({ userText: '我叫阿澄，喜欢下雨天。', assistantText: '阿澄，你好。', stamp: '2026-12-26 20:40' });
   assert.match(mem, /valid JSON/); assert.ok(mem.includes('阿澄'));
   const aggregate = { transcript: [{ role: 'user', text: '今天很累', at: 1 }, { role: 'assistant', text: '我在。', at: 2 }, { role: 'user', text: '晚安', at: 3 }, { role: 'assistant', text: '晚安。', at: 4 }], calls: [{ transcript: [{ role: 'user', text: '今天很累' }] }], dialogues: [{ role: 'user', text: '晚安' }], callCount: 1, messageCount: 4, durationMs: 60000, modelLabels: ['deepseek-flash'] };
@@ -381,9 +485,13 @@ test('whale mode prompt carries identity, memory, language and the same search p
   assert.ok(prompt.includes('阿澄'));
   assert.ok(!prompt.includes('CURRENT TIME:'));
   assert.ok(prompt.includes('An internal event notice'));
-  const noSearch = buildModePrompt({ settings: { ...settings, allowSearch: false } });
+  const noSearch = buildModePrompt({ settings: { ...settings, allowSearch: false }, workspaceRoot: 'D:\\work' });
   assert.match(noSearch, /Web lookup is disabled/);
-  assert.match(noSearch, /Do not call any tool/);
+  assert.match(noSearch, /FILE READING — WORKSPACE ONLY/);
+  assert.ok(noSearch.includes('D:\\work'));
+  assert.ok(!noSearch.includes('Do not call any tool'));
+  const noTools = buildModePrompt({ settings: { ...settings, allowSearch: false, fileReadMode: 'deny' } });
+  assert.match(noTools, /File reading is disabled/);
 });
 
 test('post-call follow-up prompts ask for a private decision and a natural short text', () => {

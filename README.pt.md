@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Transforme o DeepSeek Harness em um telefone que dá para ligar de verdade: o SenseVoice local entende o que você diz, a síntese em nuvem da DeepSeek faz a garota falar em voz alta, a garota-baleia fica na tela conversando com você, com suporte a persona e memória personalizáveis e a geração de cartões de diário da chamada.
+O Whale Voice Call é um plugin de voz em tempo real com formato de telefone para o DeepSeek Harness: usa o SenseVoice local para reconhecer a fala, sintetiza a voz na nuvem da DeepSeek, exibe a personagem garota-baleia em Live2D na sessão e oferece persona personalizável, memória em camadas, cartões de diário da chamada gerados diariamente e acesso somente leitura a arquivos.
 
 [简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
 
@@ -11,13 +11,14 @@ Transforme o DeepSeek Harness em um telefone que dá para ligar de verdade: o Se
 ---
 ## Funcionalidades do plugin
 
-- **Conversa por voz estilo telefone**: viva-voz automático ou toque para falar, reconhecimento local em tempo real, reprodução do áudio sintetizado em nuvem, exibição da conversa que pode ser ligada ou desligada livremente, com cronômetro da chamada e som de desligamento
+- **Conversa por voz estilo telefone**: viva-voz automático ou toque para falar, reconhecimento local em tempo real, reprodução do áudio sintetizado em nuvem, exibição da conversa que pode ser ocultada, cronômetro da chamada e som de desligamento
+- **Leitura de arquivos pela IA**: quatro níveis de acesso somente leitura aos arquivos — Desativada, Somente a área de trabalho (padrão), Pasta selecionada e Tudo permitido; a IA decide por conta própria se deve ler quando necessário, e não pode criar, modificar ou excluir arquivos
 - **Persona e memória**: persona padrão “Dafeiyu” integrada, edição de persona, opção de linguagem coloquial, memória automática e restauração com um clique
 - **Palco Live2D**: modelo Live2D do Dafeiyu integrado; respiração, escuta, movimento da boca ao falar e expressões mudam conforme a chamada
 - **Cartões de diário da chamada**: todos os dias às 22:00, um cartão é gerado com base em conversas reais, com seis estilos disponíveis e suporte a download da imagem
-- **Detalhes de companhia**: continuação autônoma em texto após desligar, abertura proativa 5 segundos após atender, julgamento privado durante o silêncio e silenciamento opcional das notificações de sessão de plugins do DSH
-- **Expressão sem cara de IA**: restrições de estilo coloquial e prompts de persona integrados; por padrão, responde com 1–2 frases curtas e coloquiais; durante a chamada, a memória completa da persona e a conversa completa são mantidas para estabilizar o cache e reduzir custos, e os registros brutos de desenho são preservados integralmente
-- **Acesso pelo celular**: detecta o **dsh-pocket** local e oferece um endereço HTTPS local de acesso direto em Windows / Linux / macOS; páginas HTTPS podem chamar diretamente o microfone do celular, sem mais chamar a câmera; o endereço HTTP da rede local encaminha para o endereço HTTPS seguro, e também é possível recorrer ao arquivo de gravação do sistema
+- **Detalhes de companhia**: continuação autônoma em texto após desligar, abertura proativa 5 segundos após atender, julgamento privado durante o silêncio e silenciamento opcional das notificações de sessão do DSH
+- **Expressão sem cara de IA**: restrições de estilo coloquial e prompts de persona integrados; por padrão, responde com 1–2 frases curtas e coloquiais; durante a chamada, a persona completa, a memória e a conversa são mantidas com cache estável para reduzir custos, e os registros brutos da conversa são preservados integralmente
+- **Acesso pelo celular**: detecta o dsh-pocket local e oferece um endereço HTTPS local de acesso direto em Windows / Linux / macOS; páginas HTTPS podem chamar diretamente o microfone do celular, sem chamar a câmera; o endereço HTTP da rede local encaminha para o endereço HTTPS seguro, e também é possível recorrer ao arquivo de gravação do sistema
 ---
 ## Interface real
 
@@ -32,21 +33,27 @@ Transforme o DeepSeek Harness em um telefone que dá para ligar de verdade: o Se
 ---
 ## Guia de uso e funcionamento
 
-> Nota: recomenda-se conectar à rede da China continental para melhorar a velocidade da `síntese em nuvem da DeepSeek`
+> Ao usar a síntese em nuvem da DeepSeek, recomenda-se conectar à rede da China continental para melhorar a velocidade
 ### Iniciar uma chamada
 - **Sessões com a predefinição Whale Voice Call** exibem uma entrada de telefone no seletor de modelo
 - O computador local e as páginas HTTPS usam o microfone da web por padrão; durante a chamada é possível alternar entre os 2 modos abaixo
-	1. **Viva-voz automático**: conversa em tempo real; a fala é enviada após uma pausa de cerca de 700ms
+	1. **Viva-voz automático**: conversa em tempo real; a fala é enviada após uma pausa de cerca de 700 ms
 	2. **Toque para falar**: toque para começar a gravar; toque de novo para encerrar e enviar a fala
 - O texto da chamada, o cronômetro e o personagem Live2D são exibidos em sincronia; é possível ativar “Ocultar o conteúdo da fala durante a chamada” nas configurações para aumentar a imersão
 ### Como a chamada funciona
 1. O navegador captura PCM mono de 16 kHz e entrega ao `sensevoice-local` local para reconhecimento; a fala é gravada como mensagem comum do usuário na sessão selecionada, e a resposta da IA usa o modelo da sessão e é salva como mensagem comum da assistente
-2. A resposta é limpa e transformada em texto puro adequado para leitura em voz alta, sintetizada por inteiro pela `nuvem da DeepSeek` e reproduzida; as legendas aparecem palavra por palavra acompanhando o tempo do áudio; se a síntese falhar ou você estiver offline, um aviso é exibido e o texto é mantido
+2. A resposta é limpa e transformada em texto puro adequado para leitura em voz alta, sintetizada por inteiro pela nuvem da DeepSeek e reproduzida; as legendas aparecem palavra por palavra acompanhando o tempo do áudio; se a síntese falhar ou você estiver offline, um aviso é exibido e o texto é mantido
 - As sessões do Whale Voice Call mantêm o pensamento sempre desligado (`off`), para reduzir a espera e o custo
 - **Janela de contexto**: no início da chamada, o prompt de sistema completo de persona/memória daquela chamada é fixado, e a conversa completa é mantida durante a chamada; somente quando passa de cerca de 200 mensagens é feito um corte único, evitando o corte deslizante a cada rodada que invalida o cache; prompts de sistema antigos são substituídos pelo prompt completo mais recente
 - **Barra de progresso de espera**: aparece 0,5 segundo após o envio da mensagem e é movida pela quantidade real de caracteres gerados pelo LLM e de bytes de TTS; em esperas longas continua avançando devagar, sem parar; quando o áudio fica pronto, reproduz a animação de conclusão completa, independente do modelo e do áudio, sem atrasar a resposta
-- **Iniciativa e silêncio**: na versão atual, se você não falar por 5 segundos após atender, ela abre a conversa por iniciativa própria; a partir da última vez que o usuário falou, chamadas privadas em 30/60/120 segundos decidem se deve falar
-- **Continuação após desligar**: depois de desligar, a IA pode decidir por conta própria se envia uma mensagem curta de texto na sua sessão para continuar a conversa
+- **Iniciativa e silêncio**: se você não falar por 5 segundos após atender, ela abre a conversa por iniciativa própria; a partir da última vez que o usuário falou, chamadas privadas em 30/60/120 segundos decidem se deve falar
+- **Continuação após desligar**: depois de desligar, a IA pode decidir por conta própria se envia uma mensagem curta de texto na sessão selecionada para continuar a conversa
+### Leitura de arquivos pela IA
+- As configurações oferecem quatro níveis de acesso: **Desativada → Somente a área de trabalho (padrão) → Pasta selecionada → Tudo permitido**
+- Apenas a ferramenta `read` de somente leitura é disponibilizada (texto UTF-8, sujeita a limites de número de linhas, comprimento de linha e bytes); ferramentas de escrita, edição, patch, terminal, execução de código, controle do desktop, operações de navegador, subagentes e ferramentas de outros plugins permanecem sempre indisponíveis
+- A IA decide por conta própria se deve ler arquivos, sem necessidade de confirmação do usuário a cada vez; lê apenas quando há real necessidade e não lê arquivos em conversa fiada irrelevante
+- O modo Somente a área de trabalho usa o diretório de trabalho da sessão atual como limite; o modo Pasta selecionada exige o preenchimento de um caminho absoluto já existente (aceita início com `~`) e permite apenas arquivos dentro dessa pasta; os caminhos de arquivo são resolvidos pelo caminho real, impedindo que links simbólicos ou `..` escapem dos limites; o modo Tudo permitido pode ler qualquer arquivo de texto a que o processo do DSH tenha acesso
+- A leitura de arquivos é executada pelo DSH local, e o conteúdo entra no contexto do modelo selecionado; o plugin não modifica os arquivos nem salva cópias do que foi lido
 ### Persona, memória e linguagem coloquial
 - **Persona padrão**: organizada a partir de criações da comunidade de uma personagem de IA; pode ser reescrita livremente na página “Persona”
 - **Opção de linguagem coloquial**: ativada por padrão; quando desativada, a expressão fica mais próxima de um assistente de IA comum
@@ -77,7 +84,7 @@ Este projeto autoriza o [DSH Plugin](https://dsh-plugin.org/) a listar este repo
 ## Acesso pelo celular
 Plugin compatível: `dsh-pocket`
 - **Sinal vermelho**: `dsh-pocket` não detectado neste computador; clicar no selo chama o gerenciamento de plugins do DSH para instalar a versão mais recente do `dsh-pocket`; se a instalação automática não estiver disponível, abre a página da versão mais recente no GitHub para download manual
-- **Sinal verde**: `dsh-pocket` instalado neste computador; o selo mostra `Acesso pelo celular - clique para copiar o link` e, ao clicar, copia o link de acesso correspondente; o botão `ⓘ` ao lado abre as instruções de acesso pelo celular
+- **Sinal verde**: `dsh-pocket` instalado neste computador; o selo mostra “Acesso pelo celular - clique para copiar o link” e, ao clicar, copia o link de acesso correspondente; o botão `ⓘ` ao lado abre as instruções de acesso pelo celular
 	- Prioriza a cópia do endereço HTTPS local, por padrão `https://<IP da rede local>:3443` (quando a porta está ocupada, avança automaticamente a partir de 3443); esse endereço encaminha o tráfego do celular para o `dsh-pocket` local
 	- O serviço de rede local do `dsh-pocket` usa a porta **3081** por padrão (outra `proxyPort` pode ser configurada no dsh-pocket); não use HTTP 3081 diretamente como endereço para abrir o microfone: o navegador do celular precisa abrir o link HTTPS copiado
 	- O certificado HTTPS local é gerado automaticamente pelo plugin com Node.js no Windows, Linux e macOS; depois de abrir o endereço HTTPS e permitir o aviso do certificado local, o microfone do celular pode ser chamado diretamente, e a página se adapta ao layout centralizado do celular
@@ -107,7 +114,7 @@ Plugin compatível: `dsh-pocket`
 	- O Live2D Cubism Core não é distribuído com o repositório; veja [NOTICE.md](NOTICE.md) para detalhes
 	- As restrições de “tirar o cara de IA” se inspiram no Humanizer-zh e no Humanizer 5.0.2 (MIT); os textos originais e as licenças estão em `docs/humanizer/`
 - **Agradecimentos especiais**
-	- A cada amigo que baixou, usou ou deu sugestões: D
+	- A cada amigo que baixou, usou ou deu sugestões :D
 	- Arte original e divisão de camadas do Live2D do Dafeiyu: [神宫凉子](https://space.bilibili.com/13737731)
 	- Modelagem Live2D do Dafeiyu: [霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
 	- O próprio Dafeiyu: [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)

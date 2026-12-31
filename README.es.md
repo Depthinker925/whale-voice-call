@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Convierte DeepSeek Harness en un teléfono al que puedes llamar: SenseVoice en tu equipo entiende lo que dices, la síntesis en la nube de DeepSeek hace que TA hable en voz alta, la chica ballena se queda en pantalla charlando contigo y se admiten memoria de persona personalizable y tarjetas de diario de llamada generadas
+Whale Voice Call es un plugin de voz en tiempo real tipo llamada telefónica para DeepSeek Harness: reconoce la voz con SenseVoice en el equipo, sintetiza la voz en la nube de DeepSeek, muestra a la chica ballena Live2D en la sesión y admite persona personalizable, memoria por capas, tarjetas diarias de diario de llamada y acceso de solo lectura a archivos
 
 [简体中文](README.md) | [English](README.en.md) | [日本語](README.ja.md) | [Español](README.es.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [Português (Brasil)](README.pt.md)
 
@@ -12,11 +12,12 @@ Convierte DeepSeek Harness en un teléfono al que puedes llamar: SenseVoice en t
 ## Funciones del plugin
 
 - **Conversación de voz tipo llamada telefónica**: manos libres automático o pulsar para hablar, reconocimiento local en tiempo real, reproducción del audio sintetizado en la nube, mostrar u ocultar la conversación libremente, con temporizador de llamada y sonido al colgar
+- **Lectura de archivos por la IA**: acceso de solo lectura a archivos en cuatro niveles: deshabilitada, solo el espacio de trabajo (predeterminado), carpeta seleccionada y todo permitido; la IA decide por sí misma si leer cuando lo necesita y no puede crear, modificar ni eliminar archivos
 - **Persona y memoria**: persona predeterminada «大肥鱼» (Dafeiyu) integrada, edición de la persona, interruptor de estilo coloquial, memoria automática y restauración con un solo clic
 - **Escenario Live2D**: modelo Live2D de Dafeiyu integrado; la respiración, la escucha, las formas de la boca al hablar y las expresiones cambian con la llamada
 - **Tarjetas de diario de llamada**: cada día a las 22:00 se genera una tarjeta a partir de la conversación real; seis estilos disponibles y descarga de la imagen
 - **Detalles de compañía**: continuación autónoma por texto tras colgar, apertura proactiva a los 5 segundos de conectar, juicio privado durante el silencio y opción de silenciar las notificaciones de sesión de los plugins de DSH
-- **Expresión sin sabor a IA**: restricciones de estilo coloquial e indicaciones de persona integradas; por defecto responde con 1–2 frases cortas coloquiales; durante la llamada se conservan la memoria completa de la persona y la conversación completa para estabilizar la caché y reducir el coste, y los registros originales de dibujo se guardan íntegros
+- **Expresión sin sabor a IA**: restricciones de estilo coloquial e indicaciones de persona integradas; por defecto responde con 1–2 frases cortas coloquiales; durante la llamada se conservan la persona completa, la memoria y la conversación con una caché estable para reducir el coste, y el registro original de la conversación se guarda íntegro
 - **Acceso desde el móvil**: detecta **dsh-pocket** en el equipo y ofrece una entrada de acceso directo HTTPS local en Windows / Linux / macOS; las páginas HTTPS pueden usar directamente el micrófono del móvil y ya no usan la cámara; la entrada HTTP por red local guía a la entrada segura HTTPS y también se pueden usar archivos de grabación del sistema
 ---
 ## Interfaz real
@@ -45,8 +46,14 @@ Convierte DeepSeek Harness en un teléfono al que puedes llamar: SenseVoice en t
 - Las sesiones de Whale Voice Call tienen el pensamiento siempre desactivado (`off`) para reducir la espera y el coste
 - **Ventana de contexto**: al iniciar la llamada se fija el prompt de sistema completo de persona y memoria de esa llamada, y durante la llamada se conserva la conversación completa; solo cuando se superan unos 200 mensajes se recorta de una vez, evitando el recorte deslizante en cada turno que invalida la caché; el prompt de sistema antiguo se sustituye por el completo más reciente
 - **Barra de progreso de espera**: aparece 0.5 segundos después de enviar el mensaje y se impulsa con el número real de caracteres del LLM generados y los bytes de TTS; en esperas largas sigue avanzando despacio sin detenerse; cuando el audio está listo se reproduce toda la animación de cierre, que es independiente del modelo y del audio y no ralentiza la respuesta
-- **Iniciativa y silencio**: en la versión actual, si no has hablado a los 5 segundos de conectar, toma la iniciativa; desde la última vez que habló el usuario, una llamada privada a los 30/60/120 segundos decide si hablar
+- **Iniciativa y silencio**: si no has hablado a los 5 segundos de conectar, toma la iniciativa; desde la última vez que habló el usuario, una llamada privada a los 30/60/120 segundos decide si hablar
 - **Continuación tras colgar**: tras colgar, la IA puede decidir por sí misma si envía un breve mensaje de texto en tu sesión para continuar la conversación
+### Lectura de archivos por la IA
+- Los ajustes ofrecen cuatro niveles de alcance de acceso: **deshabilitada → solo el espacio de trabajo (predeterminado) → carpeta seleccionada → todo permitido**
+- Solo se habilita la herramienta `read` de solo lectura (texto UTF-8, sujeta a límites de número de líneas, longitud por línea y bytes); escritura, edición, parches, terminal, ejecución de código, control del escritorio, manejo del navegador, subagentes y otras herramientas de plugins permanecen siempre deshabilitadas
+- La IA decide por sí misma si leer archivos, sin necesidad de confirmación del usuario en cada caso; solo lee cuando realmente lo necesita y no lo emplea en charlas sin relación con el tema
+- El modo de espacio de trabajo toma como límite el directorio de trabajo de la sesión actual; el modo de carpeta seleccionada exige una ruta absoluta existente (se admite el prefijo `~`) y solo permite archivos dentro de esa carpeta; las rutas de archivo se resuelven por ruta real, lo que evita salirse de los límites a través de enlaces simbólicos o `..`; el modo todo permitido puede leer cualquier archivo de texto al que el proceso de DSH tenga permiso de acceso
+- La lectura de archivos la ejecuta DSH en el equipo y el contenido entra en el contexto del modelo seleccionado; el plugin no modifica archivos ni guarda copias de lo leído
 ### Persona, memoria y estilo coloquial
 - **Persona predeterminada**: recopilada a partir de diseños de chicas IA creados por la comunidad; puedes reescribirla libremente en la página «Persona»
 - **Interruptor de estilo coloquial**: activado por defecto; al desactivarlo se acerca más a la forma de expresarse de un asistente de IA normal
@@ -107,7 +114,7 @@ Plugin compatible: `dsh-pocket`
 	- Live2D Cubism Core no se distribuye con el repositorio; consulta [NOTICE.md](NOTICE.md) para más detalles
 	- Las restricciones para quitar el sabor a IA se basan en Humanizer-zh y Humanizer 5.0.2 (MIT); los textos originales y las licencias están en `docs/humanizer/`
 - **Agradecimientos especiales**
-	- A todas las personas que descargaron, usaron o dieron sugerencias: D
+	- A todas las personas que descargaron, usaron o dieron sugerencias :D
 	- Arte original y separación del Live2D de Dafeiyu: [神宫凉子](https://space.bilibili.com/13737731)
 	- Modelado Live2D de Dafeiyu: [霓虹猫_NeonNeko](https://space.bilibili.com/3546725618813315)
 	- La propia Dafeiyu: [DeepSeek-V4.1-Flash-1214](https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214)

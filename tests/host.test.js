@@ -16,11 +16,26 @@ import { AUTO_START, defaultMemoryTemplate, mergeAutoEntries, mergeCoreUpdates, 
 
 async function makeDir() { return fs.mkdtemp(path.join(os.tmpdir(), 'wvc-host-')); }
 
-test('tool whitelist accepts direct search/fetch and only safe PTC programs', () => {
+test('tool whitelist accepts direct search/fetch, read-only workspace reads and only safe PTC programs', () => {
   assert.equal(checkCallTool({ name: 'web_search', allowSearch: true }), undefined);
   assert.equal(checkCallTool({ name: 'web_fetch', allowSearch: true }), undefined);
   assert.match(checkCallTool({ name: 'bash', allowSearch: true }), /only web_search/);
-  assert.match(checkCallTool({ name: 'web_search', allowSearch: false }), /ALL tools are disabled/);
+  assert.match(checkCallTool({ name: 'bash', allowSearch: false }), /ALL tools are disabled/);
+  assert.match(checkCallTool({ name: 'web_search', allowSearch: false }), /web lookup is disabled/);
+  const root = os.tmpdir();
+  const readArgs = { file_path: path.join(root, 'note.txt') };
+  const workspaceAccess = { mode: 'workspace', workspaceRoot: root, cwd: root };
+  assert.equal(checkCallTool({ name: 'read', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), undefined, 'read works even when web lookup is disabled');
+  assert.match(checkCallTool({ name: 'read', args: readArgs, allowSearch: true }), /reading files is disabled/, 'no fileAccess means read is denied');
+  assert.match(checkCallTool({ name: 'read', args: { file_path: path.join(path.dirname(root), 'outside-wvc.txt') }, allowSearch: true, fileAccess: workspaceAccess }), /outside the current workspace/);
+  assert.match(checkCallTool({ name: 'read', args: readArgs, allowSearch: true, fileAccess: { mode: 'deny' } }), /reading files is disabled/);
+  assert.match(checkCallTool({ name: 'read', args: readArgs, allowSearch: true, fileAccess: { mode: 'folder', folder: path.join(root, 'nope'), cwd: root } }), /does not exist as a folder/);
+  assert.equal(checkCallTool({ name: 'read', args: readArgs, allowSearch: true, fileAccess: { mode: 'all' } }), undefined);
+  assert.match(checkCallTool({ name: 'write', args: readArgs, allowSearch: true, fileAccess: workspaceAccess }), /read-only file access/);
+  assert.match(checkCallTool({ name: 'edit', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), /only the read tool/);
+  assert.match(checkCallTool({ name: 'bash', args: {}, allowSearch: false, fileAccess: workspaceAccess }), /only the read tool/);
+  assert.match(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_search({ "queries": ["x"] })' }, allowSearch: false, fileAccess: workspaceAccess }), /run_code is disabled/);
+  assert.match(checkCallTool({ name: 'read_image', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), /only the read tool/);
   assert.equal(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_search({ "queries": ["hello"] })' }, allowSearch: true }), undefined);
   assert.equal(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_fetch({ "url": "https://example.com" });' }, allowSearch: true }), undefined);
   const bad = [
@@ -99,8 +114,8 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     on(name, fn) { if (name !== 'session/event') return () => {}; listeners.add(fn); return () => listeners.delete(fn); },
     emit(name, ...args) { for (const fn of [...listeners]) fn(...args); },
   };
-  const session = { id: 's1', seq: 0 }; let turnCounter = 0; const emitted = [];
-  const registeredTools = new Set(['web_search', 'web_fetch']); const stateFlags = { restricted: false, guarded: false }; let guardFn = null; let restrictAllow = null; const injected = []; let guardDisposed = false;
+  const session = { id: 's1', seq: 0, header: { cwd: dir } }; let turnCounter = 0; const emitted = [];
+  const registeredTools = new Set(['read', 'write', 'edit', 'web_search', 'web_fetch']); const stateFlags = { restricted: false, guarded: false }; let guardFn = null; let restrictAllow = null; const injected = []; let guardDisposed = false;
   const agent = {
     id: 's1', session, status: 'idle',
     model: { current: () => ({ provider: 'fake-provider', model: 'fake-model' }) },
@@ -144,14 +159,17 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
   const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
   try {
     await host.ready; const saved = await host.saveSettings({ sessionId: 's1' }); assert.equal(saved.settings.sessionId, 's1');
-    const boot = await host.bootstrap(); assert.equal(boot.speech.ready, true); assert.equal(boot.tts.ready, true); assert.equal(boot.sessions[0].title, '小小通话'); assert.equal(boot.sessions[0].model.model, 'fake-model');
+    const boot = await host.bootstrap(); assert.equal(boot.speech.ready, true); assert.equal(boot.tts.ready, true); assert.equal(boot.sessions[0].title, '小小通话'); assert.equal(boot.sessions[0].model.model, 'fake-model'); assert.equal(boot.settings.fileReadMode, 'workspace'); assert.equal(boot.settings.fileReadFolder, '');
     const started = await host.startCall({}); assert.equal(started.attached, false); const call = host.activeCall; assert.equal(call.model.model, 'fake-model');
-    assert.equal(stateFlags.restricted, true); assert.equal(stateFlags.guarded, true); assert.deepEqual([...restrictAllow].sort(), ['web_fetch','web_search']);
+    assert.equal(stateFlags.restricted, true); assert.equal(stateFlags.guarded, true); assert.deepEqual([...restrictAllow].sort(), ['read','web_fetch','web_search'], 'only read and web tools are visible; mutation tools stay hidden');
     assert.equal(injected.length, 1); assert.ok(injected[0].content[0].text.includes('PHONE CALL CONNECTED')); assert.equal(injected[0].source.event, 'call-connected');
-    assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /only read \(read-only file access\), web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
+    assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined, 'workspace file inside the session cwd is readable');
+    assert.match(guardFn({ name: 'read', arguments: { file_path: path.join(path.dirname(dir), 'outside-wvc.txt') } }), /outside the current workspace/);
+    assert.match(guardFn({ name: 'write', arguments: { file_path: path.join(dir, 'note.txt') } }), /read-only file access/);
     const turn = await host.callTurn({ callId: call.id, text: '你还记得我吗？' });
     assert.equal(turn.assistantText, '当然记得，你喜欢下雨天。'); assert.deepEqual(turn.segments, ['当然记得，你喜欢下雨天。']); assert.ok(emitted.includes('done'));
-    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(injected[1].content[0].text.includes('[wvc-stage]: <>')); assert.ok(turn.stage && turn.stage.emotion);
+    assert.equal(injected.length, 2); assert.equal(injected[1].source.kind, 'whale-voice-call'); assert.ok(injected[1].content[0].text.includes('LIVE VOICE CALL')); assert.ok(injected[1].content[0].text.includes('ONLY internet search')); assert.ok(injected[1].content[0].text.includes('FILE READING — WORKSPACE ONLY')); assert.ok(injected[1].content[0].text.includes(dir)); assert.ok(injected[1].content[0].text.includes('VISUAL SELF-DIRECTION')); assert.ok(injected[1].content[0].text.includes('[wvc-stage]: <>')); assert.ok(turn.stage && turn.stage.emotion);
     await call.memoryJob; const fileText = await fs.readFile(host.state.settings.memoryPath, 'utf8'); assert.ok(fileText.includes('用户喜欢下雨天')); const beforeSecond = injected.length; await host.callTurn({ callId: call.id, text: '再说一句。' }); assert.equal(injected.length, beforeSecond, 'stable call rules are not re-injected when only memory changes'); await call.memoryJob;
     const spoken = await host.callSpeak({ callId: call.id, text: '你好。' }); assert.equal(spoken.bytes, 6); assert.equal(Buffer.from(spoken.audioBase64, 'base64').length, 6);
     assert.equal(call.generation.ttsBytes, 6, 'actual synthesized PCM bytes are recorded');
@@ -325,17 +343,17 @@ test('host records session refresh time and supports a single-step persona resto
 });
 
 test('whale mode keeps identity and memory sections, guards tools, enforces off reasoning and updates memory after text turns', async () => {
-  const dir = await makeDir(); const sections = {}; let guardFn = null; let llmCalls = 0; let selectCalls = 0; let preStep = null;
+  const dir = await makeDir(); const sections = {}; let guardFn = null; let llmCalls = 0; let selectCalls = 0; let preStep = null; const allowLists = []; let restrictDisposals = 0;
   const selection = { provider: 'p', model: 'm', reasoningEffort: 'low' };
   const agent = {
-    id: 's-mode', status: 'idle', session: { id: 's-mode' },
+    id: 's-mode', status: 'idle', session: { id: 's-mode', header: { cwd: dir } },
     model: { current: () => ({ ...selection }), select: (next) => { selection.reasoningEffort = next.reasoningEffort; selectCalls++; } },
     ctx: {
       on(name, fn) { if (name === 'agent/pre-step') preStep = fn; return () => {}; },
       systemPrompt: { section(def) { sections[def.name] = def; return () => {}; } },
       tools: {
-        getRegistration: (name) => ['web_search', 'web_fetch'].includes(name) ? { name } : undefined,
-        restrict: () => () => {}, guard(fn) { guardFn = fn; return () => {}; },
+        getRegistration: (name) => ['read', 'write', 'web_search', 'web_fetch'].includes(name) ? { name } : undefined,
+        restrict: (filter) => { allowLists.push([...filter.allow].sort()); return () => { restrictDisposals++; }; }, guard(fn) { guardFn = fn; return () => {}; },
       },
     },
   };
@@ -352,6 +370,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.ok(sections['whale-voice-call:companion']); assert.equal(sections['whale-voice-call:companion'].complete, true, 'whale mode replaces DSH generic agent scaffolding with one complete prompt section');
     assert.deepEqual(Object.keys(sections), ['whale-voice-call:companion'], 'only one complete system prompt section is registered');
     assert.ok(guardFn);
+    assert.deepEqual(allowLists[0], ['read', 'web_fetch', 'web_search']);
     const full = sections['whale-voice-call:companion'].text();
     assert.match(full, /WHALE VOICE CALL MODE/);
     assert.ok(full.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
@@ -369,9 +388,28 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.deepEqual(await preStep({ modelSelection: { ...selection, reasoningEffort: 'high' } }, () => 'allowed'), { kind: 'reject' }); assert.equal(selection.reasoningEffort, 'off');
     assert.equal(await preStep({ modelSelection: { ...selection, reasoningEffort: 'off' } }, () => 'allowed'), 'allowed');
     assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
-    assert.match(guardFn({ name: 'bash', arguments: {} }), /only web_search/);
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /only read \(read-only file access\), web_search/);
+    assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined);
+    assert.match(guardFn({ name: 'read', arguments: { file_path: path.join(path.dirname(dir), 'outside-wvc.txt') } }), /outside the current workspace/);
     await host.saveSettings({ allowSearch: false, persona: { prompt: '编号 07 的鲸鱼娘' }, nickname: '阿澄' });
-    assert.match(guardFn({ name: 'web_search', arguments: {} }), /ALL tools are disabled/);
+    assert.match(guardFn({ name: 'web_search', arguments: {} }), /web lookup is disabled/);
+    assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined, 'read stays available when only web lookup is off');
+    assert.match(sections['whale-voice-call:companion'].text(), /FILE READING — WORKSPACE ONLY/);
+    await assert.rejects(() => host.saveSettings({ fileReadMode: 'invalid' }), error => error.code === 'BAD_SETTINGS');
+    await assert.rejects(() => host.saveSettings({ fileReadMode: 'folder', fileReadFolder: '' }), error => error.code === 'BAD_SETTINGS');
+    await assert.rejects(() => host.saveSettings({ fileReadMode: 'folder', fileReadFolder: path.join(dir, 'missing-folder') }), error => error.code === 'BAD_SETTINGS');
+    await host.saveSettings({ fileReadMode: 'deny' });
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /ALL tools are disabled/);
+    assert.match(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), /reading files is disabled/);
+    assert.deepEqual(allowLists[allowLists.length - 1], ['web_fetch', 'web_search'], 'deny hides read from the visible tool list');
+    assert.ok(restrictDisposals >= 1, 'changing read availability replaces the previous tool restriction');
+    assert.match(sections['whale-voice-call:companion'].text(), /File reading is disabled/);
+    await host.saveSettings({ fileReadMode: 'folder', fileReadFolder: dir });
+    assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined);
+    assert.deepEqual(allowLists[allowLists.length - 1], ['read', 'web_fetch', 'web_search']);
+    assert.ok(sections['whale-voice-call:companion'].text().includes('FILE READING — ONE FOLDER ONLY'));
+    assert.ok(sections['whale-voice-call:companion'].text().includes(dir));
+    await host.saveSettings({ fileReadMode: 'workspace' });
     assert.ok(sections['whale-voice-call:companion'].text().includes('编号 07 的鲸鱼娘'));
     assert.ok(sections['whale-voice-call:companion'].text().includes('阿澄'));
     assert.match(sections['whale-voice-call:companion'].text(), /Web lookup is disabled/);

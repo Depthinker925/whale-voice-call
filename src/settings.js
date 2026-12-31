@@ -1,9 +1,11 @@
 /** Persistent plugin settings: validation, defaults and path resolution. */
 import path from 'node:path';
 import os from 'node:os';
+import fs from 'node:fs';
 import { LANGUAGE_CODES, VOICE_IDS } from './languages.js';
 import { DEFAULT_PERSONA_PROMPT } from './default-persona.js';
 import { CARD_STYLE_IDS, DEFAULT_CARD_STYLE, normalizeCardStyle } from './card-styles.js';
+import { FILE_READ_MODES, DEFAULT_FILE_READ_MODE } from './file-access.js';
 
 export { DEFAULT_PERSONA_PROMPT };
 export class SettingsError extends Error {
@@ -24,6 +26,8 @@ export function defaultSettings(dataDir) {
     language: 'auto',
     voice: 'stella',
     allowSearch: true,
+    fileReadMode: DEFAULT_FILE_READ_MODE,
+    fileReadFolder: '',
     callMode: 'auto',
     nickname: '',
     hideTranscriptInCall: false,
@@ -50,6 +54,13 @@ export function resolveMemoryPath(input, dataDir) {
   const resolved = path.isAbsolute(expanded) ? path.normalize(expanded) : path.resolve(dataDir, expanded);
   if (!/\.(md|markdown|txt)$/i.test(resolved)) throw new SettingsError('记忆文件请使用 .md、.markdown 或 .txt 后缀');
   return resolved;
+}
+export function resolveFileReadFolder(input) {
+  const expanded = expandHome(input);
+  if (!expanded) return '';
+  if (expanded.includes('\0')) throw new SettingsError('指定文件夹路径包含非法字符');
+  if (!path.isAbsolute(expanded)) throw new SettingsError('指定文件夹请填写绝对路径（可以使用 ~ 开头）');
+  return path.normalize(expanded);
 }
 
 function text(value, name, max) {
@@ -93,6 +104,12 @@ export function mergeSettings(current, patch, dataDir) {
     next.voice = patch.voice;
   }
   if ('allowSearch' in patch) next.allowSearch = bool(patch.allowSearch, '允许联网搜索');
+  const fileReadTouched = 'fileReadMode' in patch || 'fileReadFolder' in patch;
+  if ('fileReadMode' in patch) {
+    if (!FILE_READ_MODES.includes(patch.fileReadMode)) throw new SettingsError('文件读取权限只能是禁止、仅工作区、指定文件夹或完全允许');
+    next.fileReadMode = patch.fileReadMode;
+  }
+  if ('fileReadFolder' in patch) next.fileReadFolder = resolveFileReadFolder(patch.fileReadFolder);
   if ('callMode' in patch) {
     if (!['auto', 'tap'].includes(patch.callMode)) throw new SettingsError('通话模式只能是自动免提或点按说话');
     next.callMode = patch.callMode;
@@ -130,6 +147,14 @@ export function mergeSettings(current, patch, dataDir) {
   // Always normalize a persisted/previous path, so a moved DSH_HOME still gets a usable default.
   if (!next.memoryPath) next.memoryPath = defaultMemoryPath(dataDir);
   next.memoryPath = resolveMemoryPath(next.memoryPath, dataDir);
+  if (!FILE_READ_MODES.includes(next.fileReadMode)) next.fileReadMode = DEFAULT_FILE_READ_MODE;
+  try { next.fileReadFolder = resolveFileReadFolder(next.fileReadFolder); } catch { next.fileReadFolder = ''; }
+  if (fileReadTouched && next.fileReadMode === 'folder') {
+    if (!next.fileReadFolder) throw new SettingsError('选择“指定文件夹”时，请填写文件夹路径');
+    let stat = null;
+    try { stat = fs.statSync(next.fileReadFolder); } catch { stat = null; }
+    if (!stat || !stat.isDirectory()) throw new SettingsError('指定的文件夹不存在或不是文件夹：' + next.fileReadFolder);
+  }
   return next;
 }
 
