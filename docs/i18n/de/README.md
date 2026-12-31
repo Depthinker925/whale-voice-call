@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Whale Voice Call ist ein telefonisches Echtzeit-Sprachplugin für DeepSeek Harness: Lokales SenseVoice erkennt Sprache, die DeepSeek-Cloud synthetisiert die gesprochenen Antworten, im Gespräch erscheint die Live2D-Figur des Wal-Mädchens, und es unterstützt eine anpassbare Persona, ein geschichtetes Gedächtnis, tägliche Anruftagebuch-Karten sowie schreibgeschützten Dateizugriff
+Whale Voice Call ist ein telefonisches Echtzeit-Sprachplugin für DeepSeek Harness: Lokales SenseVoice erkennt Sprache, die DeepSeek-Cloud synthetisiert die gesprochenen Antworten, im Gespräch erscheint die Live2D-Figur des Wal-Mädchens, und es unterstützt eine anpassbare Persona, ein geschichtetes Gedächtnis, tägliche Anruftagebuch-Karten sowie schreibgeschützten Dateizugriff und das Auflisten von Verzeichnissen
 
 [简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
@@ -12,7 +12,7 @@ Whale Voice Call ist ein telefonisches Echtzeit-Sprachplugin für DeepSeek Harne
 ## Plugin-Funktionen
 
 - **Telefonische Sprachunterhaltung**: automatisches Freisprechen und Tippen zum Sprechen, lokale Echtzeiterkennung, Wiedergabe der Cloud-Synthese, ausblendbare Gesprächsanzeige, Anrufdauer und Auflege-Ton
-- **KI-Dateizugriff**: schreibgeschützter Dateizugriff in vier Stufen: verboten, nur Arbeitsbereich (Standard), ausgewählter Ordner und vollständig erlaubt; die KI entscheidet selbst, ob sie liest, und kann Dateien weder erstellen noch ändern oder löschen
+- **KI-Dateizugriff**: schreibgeschützter Dateizugriff in vier Stufen: verboten, nur Arbeitsbereich (Standard), ausgewählter Ordner und vollständig erlaubt; die KI entscheidet je nach Bedarf selbst, ob sie Dateien liest oder die Dateinamen in einem Verzeichnis auflistet, und kann Dateien weder erstellen noch ändern oder löschen
 - **Chat-Optimierung**: Oben auf der Einstellungsseite gibt es eine Ampel (Rot/Grün) „Chat-Optimierung“, die anzeigt, ob dsh-purge auf diesem Rechner installiert ist; ist es nicht installiert, muss im Warnhinweis-Dialog zur Bestätigung „我清楚我在做什么“ eingegeben werden, anschließend wählt das Plugin je nach Netzwerkumgebung den offiziellen GitHub-Kanal oder einen Mirror-Kanal, lädt das tgz aus den Releases herunter und installiert es; nach der Installation erscheint der Hinweis, in Purge unter „Preset – Geltungsbereich“ das Preset „Whale Voice Call“ zu aktivieren
 - **Persona und Gedächtnis**: integrierte Standard-Persona „大肥鱼“, Persona-Bearbeitung, Schalter für umgangssprachlichen Stil, automatisches Gedächtnis und Wiederherstellung mit einem Klick
 - **Live2D-Bühne**: eingebettetes Live2D-Modell von 大肥鱼; Atmen, Zuhören, Mundformen beim Sprechen und Mimik ändern sich mit dem Anrufstatus
@@ -51,10 +51,10 @@ Whale Voice Call ist ein telefonisches Echtzeit-Sprachplugin für DeepSeek Harne
 - **Fortsetzung nach dem Auflegen**: Nach dem Auflegen kann die KI selbst entscheiden, ob sie eine kurze Textnachricht in der gewählten Sitzung sendet, um das Gespräch fortzusetzen
 ### KI-Dateizugriff
 - Die Einstellungen bieten vier Zugriffsstufen: **Verboten → Nur Arbeitsbereich (Standard) → Ausgewählter Ordner → Alles erlaubt**
-- Freigegeben ist ausschließlich das schreibgeschützte Tool `read` (UTF-8-Text, begrenzt durch Zeilenanzahl, Länge einer einzelnen Zeile und Byte-Obergrenze); Tools zum Schreiben, Bearbeiten, Patchen, Terminal, Codeausführung, Desktop-Steuerung, Browser-Bedienung, Subagenten und andere Plugin-Tools sind stets nicht verfügbar
-- Die KI entscheidet selbst, ob sie Dateien liest, ohne dass du jeden Zugriff einzeln bestätigen musst; gelesen wird nur bei tatsächlichem Bedarf, nicht für beiläufige Plaudereien
-- Der Modus „Arbeitsbereich“ ist auf das Arbeitsverzeichnis der aktuellen Sitzung begrenzt; der Modus „Ausgewählter Ordner“ erfordert die Angabe eines vorhandenen absoluten Pfads (auch mit führendem `~`) und erlaubt nur Dateien innerhalb dieses Ordners; Dateipfade werden anhand ihres realen Pfads aufgelöst, was Ausbrüche über symbolische Links oder `..` verhindert; im Modus „Alles erlaubt“ können alle Textdateien gelesen werden, auf die der DSH-Prozess Zugriff hat
-- Das Lesen von Dateien erfolgt durch das lokale DSH, der Inhalt gelangt in den Kontext des gewählten Modells; das Plugin ändert keine Dateien und speichert keine Kopien der gelesenen Inhalte
+- Freigegeben sind ausschließlich die schreibgeschützten Tools `read` und `list_dir` (`read` liest UTF-8-Text, begrenzt durch Zeilenanzahl, Länge einer einzelnen Zeile und Byte-Obergrenze; `list_dir` liefert nur Dateinamen und -typen in einem Verzeichnis, optional mit Tiefe 1–3, und überspringt standardmäßig versteckte Einträge); Tools zum Schreiben, Bearbeiten, Patchen, Terminal, Codeausführung, Desktop-Steuerung, Browser-Bedienung, Subagenten und andere Plugin-Tools sind stets nicht verfügbar
+- Die KI entscheidet selbst, ob sie Dateien liest oder Verzeichnisse auflistet, ohne dass du jeden Zugriff einzeln bestätigen musst; diese Tools nutzt TA nur bei tatsächlichem Bedarf, nicht für beiläufige Plaudereien
+- Der Modus „Arbeitsbereich“ ist auf das Arbeitsverzeichnis der aktuellen Sitzung begrenzt; der Modus „Ausgewählter Ordner“ erfordert die Angabe eines vorhandenen absoluten Pfads (auch mit führendem `~`) und erlaubt nur Dateien und Verzeichnisse innerhalb dieses Ordners; Pfade werden anhand ihres realen Pfads aufgelöst, was Ausbrüche über symbolische Links oder `..` verhindert, und beim Auflisten von Verzeichnissen werden symbolische Links nicht verfolgt; im Modus „Alles erlaubt“ können beliebige Textdateien gelesen oder Verzeichnisse aufgelistet werden, auf die der DSH-Prozess Zugriff hat
+- Dateilesen und Verzeichnisauflistung werden vom lokalen DSH ausgeführt, die gelesenen Inhalte gelangen in den Kontext des gewählten Modells; das Plugin ändert keine Dateien und speichert keine Kopien der gelesenen Inhalte
 ### Persona, Gedächtnis und Umgangssprache
 - **Standard-Persona**: aus von der Community erstellten KI-Mädchen-Designs zusammengestellt; kann auf der Seite „Persona“ frei umgeschrieben werden
 - **Schalter für Umgangssprache**: standardmäßig eingeschaltet; ausgeschaltet ähneln Antworten eher einem gewöhnlichen KI-Assistenten

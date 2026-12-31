@@ -2,6 +2,15 @@
 
 # Registro de alterações
 
+## 0.1.8 — 2026-12-31
+
+### Correções e melhorias
+
+- Comprimento das respostas: as respostas passam a ser contadas em “segmentos” por vírgula ou pontuação de fim de frase, com 2–3 segmentos por padrão e teto rígido de 4; prompt, exemplos e fluxo de saída restringem simultaneamente em três camadas, e nem o chat em texto nem a leitura em voz alta nas chamadas produzem mais respostas longas de 4–6 segmentos, mantendo o tom acolhedor e natural.
+- Download do modelo de reconhecimento de voz local: a página de configurações só atualiza o progresso a cada 900 ms quando a página está visível; ao ir para segundo plano ou sair da página de configurações, a consulta é interrompida, e o modelo continua sendo baixado em segundo plano pelo host do DSH; sem caixas de diálogo modais, sem roubar o foco e sem abrir janelas do sistema.
+- Navegação de diretórios somente leitura: o modo Whale Voice Call adicionou a ferramenta `list_dir`, com a qual a IA pode listar, por conta própria, os nomes e tipos de arquivo de um diretório dentro do escopo de acesso permitido no momento (profundidade opcional de 1–3 e inclusão opcional de itens ocultos); usa o mesmo limite somente leitura e a mesma validação de caminho real do `read`, e não pode modificar nenhum arquivo.
+- Versão atualizada para `0.1.8`.
+
 ## 0.1.7 — 2026-12-31
 
 ### Novidades e melhorias

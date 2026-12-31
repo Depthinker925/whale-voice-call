@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-O Whale Voice Call é um plugin de voz em tempo real com formato de telefone para o DeepSeek Harness: usa o SenseVoice local para reconhecer a fala, sintetiza a voz na nuvem da DeepSeek, exibe a personagem garota-baleia em Live2D na sessão e oferece persona personalizável, memória em camadas, cartões de diário da chamada gerados diariamente e acesso somente leitura a arquivos.
+O Whale Voice Call é um plugin de voz em tempo real com formato de telefone para o DeepSeek Harness: usa o SenseVoice local para reconhecer a fala, sintetiza a voz na nuvem da DeepSeek, exibe a personagem garota-baleia em Live2D na sessão e oferece persona personalizável, memória em camadas, cartões de diário da chamada gerados diariamente, acesso somente leitura a arquivos e listagem de diretórios.
 
 [简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
@@ -12,6 +12,7 @@ O Whale Voice Call é um plugin de voz em tempo real com formato de telefone par
 ## Funcionalidades do plugin
 
 - **Conversa por voz estilo telefone**: viva-voz automático ou toque para falar, reconhecimento local em tempo real, reprodução do áudio sintetizado em nuvem, exibição da conversa que pode ser ocultada, cronômetro da chamada e som de desligamento
+- **Leitura de arquivos pela IA**: quatro níveis de acesso somente leitura a arquivos — Desativada, Somente a área de trabalho (padrão), Pasta selecionada e Tudo permitido; a IA decide por conta própria, conforme a necessidade, se lê arquivos ou lista os nomes de arquivos de um diretório; não é possível criar, modificar ou excluir arquivos
 - **Otimização do chat**: no topo da página de configurações há um semáforo “Otimização do chat”, que detecta se o dsh-purge está instalado neste computador; quando não está instalado, é preciso digitar “我清楚我在做什么” no aviso pop-up para confirmar e, em seguida, o plugin escolhe, conforme o ambiente de rede, o canal oficial do GitHub ou um canal espelho para baixar o tgz das releases e instalá-lo; depois de instalado, orienta a ativar a predefinição “Whale Voice Call” em “Predefinição - Escopo de aplicação” do Purge
 - **Persona e memória**: persona padrão “Dafeiyu” integrada, edição de persona, opção de linguagem coloquial, memória automática e restauração com um clique
 - **Palco Live2D**: modelo Live2D do Dafeiyu integrado; respiração, escuta, movimento da boca ao falar e expressões mudam conforme a chamada
@@ -50,10 +51,10 @@ O Whale Voice Call é um plugin de voz em tempo real com formato de telefone par
 - **Continuação após desligar**: depois de desligar, a IA pode decidir por conta própria se envia uma mensagem curta de texto na sessão selecionada para continuar a conversa
 ### Leitura de arquivos pela IA
 - As configurações oferecem quatro níveis de acesso: **Desativada → Somente a área de trabalho (padrão) → Pasta selecionada → Tudo permitido**
-- Apenas a ferramenta `read` de somente leitura é disponibilizada (texto UTF-8, sujeita a limites de número de linhas, comprimento de linha e bytes); ferramentas de escrita, edição, patch, terminal, execução de código, controle do desktop, operações de navegador, subagentes e ferramentas de outros plugins permanecem sempre indisponíveis
-- A IA decide por conta própria se deve ler arquivos, sem necessidade de confirmação do usuário a cada vez; lê apenas quando há real necessidade e não lê arquivos em conversa fiada irrelevante
-- O modo Somente a área de trabalho usa o diretório de trabalho da sessão atual como limite; o modo Pasta selecionada exige o preenchimento de um caminho absoluto já existente (aceita início com `~`) e permite apenas arquivos dentro dessa pasta; os caminhos de arquivo são resolvidos pelo caminho real, impedindo que links simbólicos ou `..` escapem dos limites; o modo Tudo permitido pode ler qualquer arquivo de texto a que o processo do DSH tenha acesso
-- A leitura de arquivos é executada pelo DSH local, e o conteúdo entra no contexto do modelo selecionado; o plugin não modifica os arquivos nem salva cópias do que foi lido
+- Apenas as ferramentas `read` e `list_dir`, ambas somente leitura, são disponibilizadas (`read` lê texto UTF-8, sujeita a limites de número de linhas, comprimento de linha e bytes; `list_dir` retorna apenas os nomes e tipos de arquivos de um diretório, com profundidade opcional de 1–3 e itens ocultos ignorados por padrão); ferramentas de escrita, edição, patch, terminal, execução de código, controle do desktop, operações de navegador, subagentes e ferramentas de outros plugins permanecem sempre indisponíveis
+- A IA decide por conta própria se deve ler arquivos ou listar diretórios, sem necessidade de confirmação do usuário a cada vez; só lê ou lista quando há real necessidade, e não em conversa fiada irrelevante
+- O modo Somente a área de trabalho usa o diretório de trabalho da sessão atual como limite; o modo Pasta selecionada exige o preenchimento de um caminho absoluto já existente (aceita início com `~`) e permite apenas arquivos e diretórios dentro dessa pasta; os caminhos são resolvidos pelo caminho real, impedindo que `..` ou links simbólicos escapem dos limites, e a listagem de diretórios não segue links simbólicos; o modo Tudo permitido pode ler qualquer arquivo de texto ou diretório a que o processo do DSH tenha acesso
+- A leitura de arquivos e a listagem de diretórios são executadas pelo DSH local, e o conteúdo lido entra no contexto do modelo selecionado; o plugin não modifica arquivos nem salva cópias do que foi lido
 ### Persona, memória e linguagem coloquial
 - **Persona padrão**: organizada a partir de criações da comunidade de uma personagem de IA; pode ser reescrita livremente na página “Persona”
 - **Opção de linguagem coloquial**: ativada por padrão; quando desativada, a expressão fica mais próxima de um assistente de IA comum

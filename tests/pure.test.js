@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction } from '../src/languages.js';
+import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, buildLanguageInstruction, limitReplyUnits, countReplyUnits, REPLY_UNIT_LIMIT } from '../src/languages.js';
 import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from '../src/settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, extractMemoryTiers, normalizeMemoryLayout, mergeCoreUpdates, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression, AUTO_START, AUTO_END } from '../src/memory.js';
 import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
@@ -33,6 +33,36 @@ test('speech cleanup strips Markdown, code and URLs', () => {
   assert.equal(cleanSpeechText('hello\n\nworld'), 'hello world');
 });
 
+test('reply length counts comma- and sentence-delimited units and caps at four', () => {
+  assert.equal(REPLY_UNIT_LIMIT, 4);
+  assert.equal(countReplyUnits('甲，乙，丙，丁。'), 4);
+  assert.equal(limitReplyUnits('甲，乙，丙，丁。'), '甲，乙，丙，丁。');
+  assert.equal(limitReplyUnits('甲，乙，丙，丁，戊。'), '甲，乙，丙，丁。');
+  assert.equal(countReplyUnits('Hey, come on, don\'t be like that, I am here.'), 4);
+  assert.equal(limitReplyUnits('Hey, come on, don\'t be like that, I am here.'), 'Hey, come on, don\'t be like that, I am here.');
+  assert.equal(limitReplyUnits('Hey, come on, don\'t be like that, I am here, really.'), 'Hey, come on, don\'t be like that, I am here.');
+  assert.equal(countReplyUnits('Wait 3.5 seconds, Mr. Smith is here, okay?'), 3, 'decimals and abbreviations do not create extra units');
+  assert.equal(countReplyUnits('Version 1,000 is out.'), 1, 'thousands separators do not create extra units');
+  assert.equal(countReplyUnits('“第一句，”第二句！第三句？第四句。第五句。'), 5, 'closing quotes stay with their unit');
+  assert.equal(limitReplyUnits('“第一句，”第二句！第三句？第四句。第五句。'), '“第一句，”第二句！第三句？第四句。');
+  const sample = '你呀，Depthinker，我记得你常在这台机器上折腾东西，还有那个知识库。不过说实话,咱们真正聊过多少，我自己都有点摸不清了。你考我呀？';
+  assert.equal(countReplyUnits(sample), 8);
+  assert.equal(limitReplyUnits(sample), '你呀，Depthinker，我记得你常在这台机器上折腾东西，还有那个知识库。');
+  const staged = '第一，第二，第三，第四，第五。\n\n[wvc-stage]: <> \'{"emotion":"shy","intensity":0.5}\'';
+  assert.equal(limitReplyUnits(staged, 4, { preserveStageMarker: true }), '第一，第二，第三，第四。\n[wvc-stage]: <> \'{"emotion":"shy","intensity":0.5}\'');
+  assert.equal(countReplyUnits(staged, { preserveStageMarker: true }), 5, 'stage marker JSON commas do not count as reply units');
+});
+
+test('deploy polling pauses while hidden and the deploy UI stays non-modal', () => {
+  const source = fs.readFileSync(path.join(process.cwd(), 'src', 'client.js'), 'utf8');
+  assert.ok(source.includes('const DEPLOY_POLL_INTERVAL_MS = 900;'), 'deploy progress polling is throttled');
+  assert.ok(source.includes('function deployPollingPaused(') && source.includes("doc.visibilityState === 'hidden'"), 'deploy polling pauses when the document is hidden');
+  assert.ok(source.includes("document.addEventListener('visibilitychange', onVisibilityChange)") && source.includes("document.removeEventListener('visibilitychange', onVisibilityChange)"), 'polling resumes when the page becomes visible again');
+  const panel = source.slice(source.indexOf('function renderDeployPanel'), source.indexOf('function renderCloudNotice'));
+  assert.ok(panel.length > 200 && !panel.includes('createPortal') && !panel.includes('.focus('), 'deploy panel is inline, never a modal or focus grab');
+  const startBlock = source.slice(source.indexOf('async function startDeploy'), source.indexOf('async function refreshPocketStatus'));
+  assert.ok(startBlock.length > 100 && !startBlock.includes('window.open') && !startBlock.includes('Notification(') && !startBlock.includes('.focus('), 'starting a local model download never opens windows or steals focus');
+});
 test('speech splitting keeps every sentence under the cap', () => {
   const parts = splitSpeechSegments('你好。今天过得怎么样？我很好！', 240);
   assert.deepEqual(parts, ['你好。', '今天过得怎么样？', '我很好！']);
@@ -285,7 +315,7 @@ test('settings page exposes four file-reading modes and saves them; preset mount
   for (const needle of ["tr('AI 文件读取')", "value: 'deny'", "value: 'workspace'", "value: 'folder'", "value: 'all'", "tr('禁止')", "tr('仅工作区')", "tr('指定文件夹')", "tr('完全允许')", "id: 'wvc-file-folder'", 'fileReadMode: draft.fileReadMode ||', 'fileReadFolder: draft.fileReadFolder ||']) assert.ok(source.includes(needle), 'file reading UI: ' + needle);
   assert.ok(source.includes("tr('选择“指定文件夹”时，请填写文件夹路径')"));
   const patch = fs.readFileSync(path.join(process.cwd(), 'cordis.patch.yml'), 'utf8');
-  assert.ok(patch.includes('allow: [read, web_search, web_fetch]'), 'preset registry allows read alongside web tools');
+  assert.ok(patch.includes('allow: [read, list_dir, web_search, web_fetch]'), 'preset registry allows read, list_dir and web tools');
   assert.ok(patch.includes("name: '@deepseek-ai/dsh-tool-fs'"));
   for (const line of ['read: true', 'readImage: false', 'write: false', 'edit: false', 'applyPatch: false']) assert.ok(patch.includes(line), 'tool-fs is read-only: ' + line);
 });
@@ -308,6 +338,8 @@ test('all DSH locales, translated docs and language selectors are present', () =
     assert.ok(localizedChangelog.includes('## 0.1.5'), 'localized changelog has 0.1.5 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.6'), 'localized changelog has 0.1.6 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.7'), 'localized changelog has 0.1.7 entry: ' + lang);
+    assert.ok(localizedChangelog.includes('## 0.1.8'), 'localized changelog has 0.1.8 entry: ' + lang);
+    assert.ok(readme.includes('list_dir'), 'localized README documents list_dir: ' + lang);
     assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
     assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
     for (const kind of ['NOTICE', 'CHANGELOG']) {
@@ -325,8 +357,11 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(changelog.includes('## 0.1.5'), '0.1.5 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.6'), '0.1.6 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.7'), '0.1.7 changelog entry exists');
+  assert.ok(changelog.includes('## 0.1.8'), '0.1.8 changelog entry exists');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.8');
   const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
+  assert.ok(zhReadme.includes('`list_dir`'), 'README documents the read-only directory listing tool');
   assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');
   assert.ok(!zhReadme.includes('大肥鱼的话'), 'README no longer contains the removed Dafeiyu epilogue');
 });
@@ -426,15 +461,19 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(identity, /像人类一样说口语化的短句/);
   assert.match(identity, /form of the current request/i);
   assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
-  assert.match(identity, /short replies of one to three sentences/);
-  assert.match(identity, /usually two or three/);
+  assert.match(identity, /short replies of two or three units most of the time/);
+  assert.match(identity, /HARD LIMIT: 4 units/);
+  assert.match(identity, /every comma/);
   assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
-  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /stay engaged and human rather than cool or clipped/);
-  assert.match(identity, /Default to two or three short sentences \(one to three is natural/);
+  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /Stay warm and engaged rather than cool or clipped/);
+  assert.match(identity, /two or three short units total/);
   assert.match(identity, /“不是……而是……”/);
   assert.match(identity, /Great question/);
-  assert.match(identity, /one to three short sentences in text or voice/);
-  assert.match(identity, /mainly two or three/); assert.match(identity, /warm and responsive rather than cold or clipped/);
+  assert.match(identity, /two or three short units most of the time/);
+  assert.match(identity, /hard cap four/); assert.match(identity, /Warmth and responsiveness come from the words you choose/);
+  const exampleReplies = [...identity.matchAll(/→ You: “([^”]+)”/g)].map(match => match[1]);
+  assert.ok(exampleReplies.length >= 3, 'conversation examples are present');
+  for (const reply of exampleReplies) assert.equal(limitReplyUnits(reply, 4), reply, 'conversation example stays within four units: ' + reply);
   assert.match(identity, /never claim you used a tool/i);
   assert.ok(!/Honesty and safety always come first/i.test(identity), 'the plugin no longer repeats a safety-first priority');
   assert.ok(!identity.includes('这 8 条是插件改动需求'), 'old technical-request example removed');
@@ -443,7 +482,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('technical, planning, coding'), 'old technical contract removed');
   assert.ok(!identity.includes('ONLY internet search'));
   const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
-  assert.match(plain, /is OFF/); assert.ok(!plain.includes('short replies of one to three sentences')); assert.ok(plain.includes('灯塔'));
+  assert.match(plain, /is OFF/); assert.ok(!plain.includes('HARD LIMIT: 4 units')); assert.ok(plain.includes('灯塔'));
   assert.match(plain, /NATURAL VOICE — DE-AI STYLE/);
   assert.match(plain, /without forcing short replies/);
   assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
@@ -463,14 +502,15 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(prompt, /Do not use visible Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
   assert.match(prompt, /FILE READING — WORKSPACE ONLY/);
-  assert.match(prompt, /Whether to read is your own decision/);
+  assert.match(prompt, /Whether to read or list is your own decision/);
+  assert.match(prompt, /list_dir/);
   assert.match(prompt, /READ-ONLY/);
   const noSearch = buildCallPrompt({ settings: { ...settings, allowSearch: false } });
   assert.match(noSearch, /Web lookup is not available for this call/);
   assert.match(noSearch, /FILE READING — WORKSPACE ONLY/);
   assert.ok(!noSearch.includes('Do not call any tool'), 'read stays available when only web lookup is off');
   const noTools = buildCallPrompt({ settings: { ...settings, allowSearch: false, fileReadMode: 'deny' } });
-  assert.match(noTools, /File reading is disabled/);
+  assert.match(noTools, /File reading and directory listing are disabled/);
   assert.match(noTools, /Do not call web_search, web_fetch/);
   const folderCall = buildCallPrompt({ settings: { ...settings, fileReadMode: 'folder', fileReadFolder: 'D:\\docs' }, workspaceRoot: 'D:\\work' });
   assert.match(folderCall, /FILE READING — ONE FOLDER ONLY/);
@@ -479,7 +519,7 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   const wsCall = buildCallPrompt({ settings, workspaceRoot: 'D:\\work' });
   assert.ok(wsCall.includes('The current workspace is: D:\\work'));
   assert.ok(!identity.includes('There are no coding, file, planning or workflow tools'));
-  assert.match(identity, /read-only read tool/);
+  assert.match(identity, /read-only read and list_dir tools/);
   const mem = buildMemoryUpdatePrompt({ userText: '我叫阿澄，喜欢下雨天。', assistantText: '阿澄，你好。', stamp: '2026-12-26 20:40' });
   assert.match(mem, /valid JSON/); assert.ok(mem.includes('阿澄'));
   const aggregate = { transcript: [{ role: 'user', text: '今天很累', at: 1 }, { role: 'assistant', text: '我在。', at: 2 }, { role: 'user', text: '晚安', at: 3 }, { role: 'assistant', text: '晚安。', at: 4 }], calls: [{ transcript: [{ role: 'user', text: '今天很累' }] }], dialogues: [{ role: 'user', text: '晚安' }], callCount: 1, messageCount: 4, durationMs: 60000, modelLabels: ['deepseek-flash'] };
@@ -507,7 +547,7 @@ test('whale mode prompt carries identity, memory, language and the same search p
   assert.ok(noSearch.includes('D:\\work'));
   assert.ok(!noSearch.includes('Do not call any tool'));
   const noTools = buildModePrompt({ settings: { ...settings, allowSearch: false, fileReadMode: 'deny' } });
-  assert.match(noTools, /File reading is disabled/);
+  assert.match(noTools, /File reading and directory listing are disabled/);
 });
 
 test('post-call follow-up prompts ask for a private decision and a natural short text', () => {

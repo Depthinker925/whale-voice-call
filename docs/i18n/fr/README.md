@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Whale Voice Call (鲸语来电) est un plugin de conversation vocale en temps réel, façon téléphone, pour DeepSeek Harness : il reconnaît vos paroles avec le SenseVoice local, synthétise la voix dans le cloud DeepSeek, affiche la fille-baleine en Live2D dans la session et prend en charge la persona personnalisable, la mémoire à niveaux, les cartes journal d'appel quotidiennes et l'accès en lecture seule aux fichiers.
+Whale Voice Call (鲸语来电) est un plugin de conversation vocale en temps réel, façon téléphone, pour DeepSeek Harness : il reconnaît vos paroles avec le SenseVoice local, synthétise la voix dans le cloud DeepSeek, affiche la fille-baleine en Live2D dans la session et prend en charge la persona personnalisable, la mémoire à niveaux, les cartes journal d'appel quotidiennes, l'accès en lecture seule aux fichiers et la navigation dans les répertoires.
 
 [简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
@@ -12,7 +12,7 @@ Whale Voice Call (鲸语来电) est un plugin de conversation vocale en temps r�
 ## Fonctionnalités du plugin
 
 - **Conversation vocale façon téléphone** : mains libres automatique ou appui pour parler, reconnaissance locale en temps réel, lecture de l'audio synthétisé dans le cloud, possibilité de masquer le texte de la conversation, minuteur d'appel et son de raccrochage
-- **Lecture de fichiers par l'IA** : quatre niveaux d'accès en lecture seule aux fichiers (Désactivée, Espace de travail uniquement (par défaut), Dossier choisi, Tout autoriser) ; l'IA décide elle-même, selon les besoins, s'il faut lire, et ne peut jamais créer, modifier ni supprimer de fichiers
+- **Lecture de fichiers par l'IA** : quatre niveaux d'accès en lecture seule aux fichiers et aux répertoires (Désactivée, Espace de travail uniquement (par défaut), Dossier choisi, Tout autoriser) ; l'IA décide elle-même, selon les besoins, s'il faut lire un fichier ou lister les noms de fichiers d'un répertoire, et ne peut jamais créer, modifier ni supprimer de fichiers
 - **Optimisation du chat** : un voyant rouge/vert « Optimisation du chat » en haut de la page des paramètres détecte si dsh-purge est installé en local ; s'il ne l'est pas, il faut saisir « 我清楚我在做什么 » dans la fenêtre d'avertissement pour confirmer, puis le plugin choisit, selon l'environnement réseau, le canal officiel GitHub ou un canal miroir pour télécharger le tgz des releases et l'installer ; une fois l'installation terminée, un message invite à activer le préréglage « Whale Voice Call » dans « Préréglages - Portée » de Purge
 - **Persona et mémoire** : persona par défaut « Dafeiyu » (大肥鱼) intégrée, édition de la persona, option de langage familier, mémoire automatique et restauration en un clic
 - **Scène Live2D** : modèle Live2D de Dafeiyu intégré ; respiration, écoute, mouvements de bouche et expressions qui évoluent au fil de l'appel
@@ -51,10 +51,10 @@ Whale Voice Call (鲸语来电) est un plugin de conversation vocale en temps r�
 - **Prolongement après raccrochage** : après avoir raccroché, l'IA peut décider elle-même d'envoyer un court texte dans la session choisie pour prolonger la conversation
 ### Lecture de fichiers par l'IA
 - Les paramètres proposent quatre niveaux d'accès : **Désactivée → Espace de travail uniquement (par défaut) → Dossier choisi → Tout autoriser**
-- Seul l'outil `read` en lecture seule est exposé (texte UTF-8, soumis à des limites de nombre de lignes, de longueur de ligne et d'octets) ; les outils d'écriture, d'édition, de patch, de terminal, d'exécution de code, de contrôle du bureau, d'opération de navigateur, de sous-agents et d'autres plugins restent toujours indisponibles
-- L'IA décide elle-même s'il faut lire des fichiers, sans confirmation de l'utilisateur à chaque fois ; elle ne lit que lorsque c'est réellement nécessaire, et non pour une conversation sans rapport
-- Le mode Espace de travail a pour frontière le répertoire de travail de la session en cours ; le mode Dossier choisi exige la saisie d'un chemin absolu existant (le préfixe `~` est accepté) et n'autorise que les fichiers de ce dossier ; les chemins de fichier sont résolus en chemin réel, ce qui empêche tout débordement par lien symbolique ou par `..` ; le mode Tout autoriser permet de lire n'importe quel fichier texte auquel le processus DSH a accès
-- La lecture des fichiers est exécutée par le DSH local et le contenu entre dans le contexte du modèle choisi ; le plugin ne modifie aucun fichier et n'enregistre pas de copie des lectures
+- Seuls les outils `read` et `list_dir` en lecture seule sont exposés (`read` lit du texte UTF-8, soumis à des limites de nombre de lignes, de longueur de ligne et d'octets ; `list_dir` renvoie uniquement les noms et types des fichiers d'un répertoire, avec une profondeur optionnelle de 1 à 3 et les entrées masquées ignorées par défaut) ; les outils d'écriture, d'édition, de patch, de terminal, d'exécution de code, de contrôle du bureau, d'opération de navigateur, de sous-agents et d'autres plugins restent toujours indisponibles
+- L'IA décide elle-même s'il faut lire des fichiers ou lister les répertoires, sans confirmation de l'utilisateur à chaque fois ; elle ne lance ces outils que lorsque c'est réellement nécessaire, et non pour une conversation sans rapport
+- Le mode Espace de travail a pour frontière le répertoire de travail de la session en cours ; le mode Dossier choisi exige la saisie d'un chemin absolu existant (le préfixe `~` est accepté) et n'autorise que les fichiers et répertoires de ce dossier ; les chemins sont résolus en chemin réel, ce qui empêche tout débordement par lien symbolique ou par `..`, et le listage des répertoires ne suit jamais les liens symboliques ; le mode Tout autoriser permet de lire n'importe quel fichier texte ou répertoire auquel le processus DSH a accès
+- La lecture des fichiers et le listage des répertoires sont exécutés par le DSH local, et le contenu lu entre dans le contexte du modèle choisi ; le plugin ne modifie aucun fichier et n'enregistre pas de copie des lectures
 ### Persona, mémoire et langage familier
 - **Persona par défaut** : élaborée à partir de l'image de fille IA issue de créations de la communauté ; librement modifiable dans la page « Persona »
 - **Option de langage familier** : activée par défaut ; une fois désactivée, l'expression redevient plus proche d'un assistant IA ordinaire

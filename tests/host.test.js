@@ -32,10 +32,15 @@ test('tool whitelist accepts direct search/fetch, read-only workspace reads and 
   assert.match(checkCallTool({ name: 'read', args: readArgs, allowSearch: true, fileAccess: { mode: 'folder', folder: path.join(root, 'nope'), cwd: root } }), /does not exist as a folder/);
   assert.equal(checkCallTool({ name: 'read', args: readArgs, allowSearch: true, fileAccess: { mode: 'all' } }), undefined);
   assert.match(checkCallTool({ name: 'write', args: readArgs, allowSearch: true, fileAccess: workspaceAccess }), /read-only file access/);
-  assert.match(checkCallTool({ name: 'edit', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), /only the read tool/);
-  assert.match(checkCallTool({ name: 'bash', args: {}, allowSearch: false, fileAccess: workspaceAccess }), /only the read tool/);
+  assert.match(checkCallTool({ name: 'edit', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), /read and list_dir tools/);
+  assert.match(checkCallTool({ name: 'bash', args: {}, allowSearch: false, fileAccess: workspaceAccess }), /read and list_dir tools/);
+  assert.equal(checkCallTool({ name: 'list_dir', args: {}, allowSearch: false, fileAccess: workspaceAccess }), undefined, 'list_dir works inside the allowed workspace');
+  assert.match(checkCallTool({ name: 'list_dir', args: { path: path.join(path.dirname(root), 'outside-wvc') }, allowSearch: true, fileAccess: workspaceAccess }), /outside the current workspace/);
+  assert.match(checkCallTool({ name: 'list_dir', args: {}, allowSearch: true }), /listing files is disabled/, 'no fileAccess denies list_dir');
+  assert.match(checkCallTool({ name: 'list_dir', args: {}, allowSearch: true, fileAccess: { mode: 'deny' } }), /listing files is disabled/);
+  assert.equal(checkCallTool({ name: 'list_dir', args: { path: root }, allowSearch: true, fileAccess: { mode: 'all' } }), undefined);
   assert.match(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_search({ "queries": ["x"] })' }, allowSearch: false, fileAccess: workspaceAccess }), /run_code is disabled/);
-  assert.match(checkCallTool({ name: 'read_image', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), /only the read tool/);
+  assert.match(checkCallTool({ name: 'read_image', args: readArgs, allowSearch: false, fileAccess: workspaceAccess }), /read and list_dir tools/);
   assert.equal(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_search({ "queries": ["hello"] })' }, allowSearch: true }), undefined);
   assert.equal(checkCallTool({ name: 'run_code', args: { code: 'return await tools.web_fetch({ "url": "https://example.com" });' }, allowSearch: true }), undefined);
   const bad = [
@@ -163,7 +168,7 @@ test('full mock call: scoped policy, spoken reply, memory update, TTS and cleanu
     const started = await host.startCall({}); assert.equal(started.attached, false); const call = host.activeCall; assert.equal(call.model.model, 'fake-model');
     assert.equal(stateFlags.restricted, true); assert.equal(stateFlags.guarded, true); assert.deepEqual([...restrictAllow].sort(), ['read','web_fetch','web_search'], 'only read and web tools are visible; mutation tools stay hidden');
     assert.equal(injected.length, 1); assert.ok(injected[0].content[0].text.includes('PHONE CALL CONNECTED')); assert.equal(injected[0].source.event, 'call-connected');
-    assert.match(guardFn({ name: 'bash', arguments: {} }), /only read \(read-only file access\), web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /only read and list_dir \(read-only file access\), web_search/); assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
     assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined, 'workspace file inside the session cwd is readable');
     assert.match(guardFn({ name: 'read', arguments: { file_path: path.join(path.dirname(dir), 'outside-wvc.txt') } }), /outside the current workspace/);
     assert.match(guardFn({ name: 'write', arguments: { file_path: path.join(dir, 'note.txt') } }), /read-only file access/);
@@ -343,7 +348,7 @@ test('host records session refresh time and supports a single-step persona resto
 });
 
 test('whale mode keeps identity and memory sections, guards tools, enforces off reasoning and updates memory after text turns', async () => {
-  const dir = await makeDir(); const sections = {}; let guardFn = null; let llmCalls = 0; let selectCalls = 0; let preStep = null; const allowLists = []; let restrictDisposals = 0;
+  const dir = await makeDir(); const sections = {}; let guardFn = null; let llmCalls = 0; let selectCalls = 0; let preStep = null; const allowLists = []; let restrictDisposals = 0; const registeredTools = new Map();
   const selection = { provider: 'p', model: 'm', reasoningEffort: 'low' };
   const agent = {
     id: 's-mode', status: 'idle', session: { id: 's-mode', header: { cwd: dir } },
@@ -354,6 +359,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
       tools: {
         getRegistration: (name) => ['read', 'write', 'web_search', 'web_fetch'].includes(name) ? { name } : undefined,
         restrict: (filter) => { allowLists.push([...filter.allow].sort()); return () => { restrictDisposals++; }; }, guard(fn) { guardFn = fn; return () => {}; },
+        register: (tool) => { registeredTools.set(tool.name, tool); return () => { if (registeredTools.get(tool.name) === tool) registeredTools.delete(tool.name); }; },
       },
     },
   };
@@ -371,13 +377,34 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.deepEqual(Object.keys(sections), ['whale-voice-call:companion'], 'only one complete system prompt section is registered');
     assert.ok(guardFn);
     assert.deepEqual(allowLists[0], ['read', 'web_fetch', 'web_search']);
+    assert.ok(registeredTools.has('list_dir'), 'list_dir is registered on the whale-mode agent scope');
+    assert.ok(!allowLists[0].includes('list_dir'), 'the same-scope list_dir tool stays visible without joining the inherited allow list');
+    await fs.writeFile(path.join(dir, 'note.txt'), 'hello');
+    await fs.mkdir(path.join(dir, 'sub'), { recursive: true }); await fs.writeFile(path.join(dir, 'sub', 'deep.txt'), 'deep');
+    await fs.mkdir(path.join(dir, '.secret'), { recursive: true });
+    const listTool = registeredTools.get('list_dir');
+    assert.equal(listTool.name, 'list_dir'); assert.match(listTool.description, /read-only/);
+    const listed = await listTool.execute({}, { signal: new AbortController().signal });
+    assert.equal(listed.path, dir); assert.equal(listed.truncated, false);
+    assert.ok(listed.entries.some(entry => entry.path === 'note.txt' && entry.type === 'file'));
+    assert.ok(listed.entries.some(entry => entry.path === 'sub' && entry.type === 'directory'));
+    assert.ok(!listed.entries.some(entry => entry.path === 'sub/deep.txt'), 'depth defaults to the direct children only');
+    assert.ok(!listed.entries.some(entry => entry.path === '.secret'), 'hidden directories are skipped by default');
+    const nested = await listTool.execute({ depth: 2, includeHidden: true }, { signal: new AbortController().signal });
+    assert.ok(nested.entries.some(entry => entry.path === 'sub/deep.txt')); assert.ok(nested.entries.some(entry => entry.path === '.secret'));
+    await assert.rejects(() => listTool.execute({ path: path.join(path.dirname(dir), 'outside-list') }, { signal: new AbortController().signal }), /outside the current workspace/);
+    await assert.rejects(() => listTool.execute({ path: path.join(dir, 'note.txt') }, { signal: new AbortController().signal }), /not a directory/);
+    const rendered = listTool.output.render({}, listed);
+    assert.ok(rendered[0].text.includes('[dir] sub') && rendered[0].text.includes('[file] note.txt'));
     const full = sections['whale-voice-call:companion'].text();
     assert.match(full, /WHALE VOICE CALL MODE/);
     assert.ok(full.includes(DEFAULT_PERSONA_PROMPT.slice(0, 24)));
     assert.match(full, /PRIORITY ORDER/);
     assert.match(full, /像人类一样说口语化的短句/);
-    assert.match(full, /short replies of one to three sentences, usually two or three/);
-    assert.match(full, /warm and responsive, with short replies of one to three sentences/);
+    assert.match(full, /short replies of two or three units most of the time/);
+    assert.match(full, /HARD LIMIT: 4 units/);
+    assert.match(full, /every comma/);
+    assert.match(full, /read-only read and list_dir tools/);
     assert.match(full, /THIS IS A COMPANION CHAT, NOT A TASK-EXECUTION SESSION/);
     assert.match(full, /depthinker-deliberation/);
     assert.ok(!/You are an AI agent powered by DeepSeek Harness/.test(full), 'generic agent identity is not part of the companion prompt');
@@ -389,8 +416,10 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.deepEqual(await preStep({ modelSelection: { ...selection, reasoningEffort: 'high' } }, () => 'allowed'), { kind: 'reject' }); assert.equal(selection.reasoningEffort, 'off');
     assert.equal(await preStep({ modelSelection: { ...selection, reasoningEffort: 'off' } }, () => 'allowed'), 'allowed');
     assert.equal(guardFn({ name: 'web_search', arguments: {} }), undefined);
-    assert.match(guardFn({ name: 'bash', arguments: {} }), /only read \(read-only file access\), web_search/);
+    assert.match(guardFn({ name: 'bash', arguments: {} }), /only read and list_dir \(read-only file access\), web_search/);
     assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined);
+    assert.equal(guardFn({ name: 'list_dir', arguments: {} }), undefined);
+    assert.match(guardFn({ name: 'list_dir', arguments: { path: path.join(path.dirname(dir), 'outside-list') } }), /outside the current workspace/);
     assert.match(guardFn({ name: 'read', arguments: { file_path: path.join(path.dirname(dir), 'outside-wvc.txt') } }), /outside the current workspace/);
     await host.saveSettings({ allowSearch: false, persona: { prompt: '编号 07 的鲸鱼娘' }, nickname: '阿澄' });
     assert.match(guardFn({ name: 'web_search', arguments: {} }), /web lookup is disabled/);
@@ -402,11 +431,17 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     await host.saveSettings({ fileReadMode: 'deny' });
     assert.match(guardFn({ name: 'bash', arguments: {} }), /ALL tools are disabled/);
     assert.match(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), /reading files is disabled/);
+    assert.match(guardFn({ name: 'list_dir', arguments: {} }), /listing files is disabled/);
+    assert.equal(registeredTools.has('list_dir'), false, 'deny removes the list_dir registration');
     assert.deepEqual(allowLists[allowLists.length - 1], ['web_fetch', 'web_search'], 'deny hides read from the visible tool list');
     assert.ok(restrictDisposals >= 1, 'changing read availability replaces the previous tool restriction');
-    assert.match(sections['whale-voice-call:companion'].text(), /File reading is disabled/);
+    assert.match(sections['whale-voice-call:companion'].text(), /File reading and directory listing are disabled/);
     await host.saveSettings({ fileReadMode: 'folder', fileReadFolder: dir });
     assert.equal(guardFn({ name: 'read', arguments: { file_path: path.join(dir, 'note.txt') } }), undefined);
+    assert.ok(registeredTools.has('list_dir'), 're-enabling file reading registers list_dir again');
+    assert.equal(guardFn({ name: 'list_dir', arguments: {} }), undefined);
+    const folderListing = await registeredTools.get('list_dir').execute({}, { signal: new AbortController().signal });
+    assert.equal(folderListing.path, dir, 'folder mode defaults list_dir to the allowed folder');
     assert.deepEqual(allowLists[allowLists.length - 1], ['read', 'web_fetch', 'web_search']);
     assert.ok(sections['whale-voice-call:companion'].text().includes('FILE READING — ONE FOLDER ONLY'));
     assert.ok(sections['whale-voice-call:companion'].text().includes(dir));
@@ -417,7 +452,7 @@ test('whale mode keeps identity and memory sections, guards tools, enforces off 
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
     await host.saveSettings({ persona: { colloquial: false } });
     assert.match(sections['whale-voice-call:companion'].text(), /is OFF/);
-    assert.ok(!sections['whale-voice-call:companion'].text().includes('short replies of one to three sentences'));
+    assert.ok(!sections['whale-voice-call:companion'].text().includes('HARD LIMIT: 4 units'));
     assert.equal(host.state.settings.persona.prompt, '编号 07 的鲸鱼娘', 'toggling keeps the custom persona');
     await host.saveSettings({ persona: { colloquial: true } });
     assert.match(sections['whale-voice-call:companion'].text(), /is ON/);
@@ -836,12 +871,51 @@ test('call system prompt stays frozen while memory updates, then returns to live
     const initial = host.buildCompanionPrompt(agent);
     host.activeCall = { id: 'c1', sessionId: 'agent-1', status: 'active', frozenPrompt: initial };
     assert.equal(host.companionPromptFor(agent), initial);
-    const live = initial + '\n用户刚记住的新事实';
+    const live = '用户刚记住的新事实';
     host.memoryCache = { path: host.state.settings.memoryPath, content: live, exists: true };
     assert.equal(host.companionPromptFor(agent), initial, 'memory changes do not alter the in-call system prompt');
     host.activeCall = null;
     assert.notEqual(host.companionPromptFor(agent), initial, 'after the call the next prompt sees the updated memory');
     assert.ok(host.companionPromptFor(agent).includes('用户刚记住的新事实'));
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('whale replies stay within four comma-counted units in speech and streams', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    const marker = "[wvc-stage]: <> '{\"emotion\":\"shy\",\"intensity\":0.5}'";
+    const raw = '第一，第二，第三，第四，第五，第六。\n\n' + marker;
+    const reply = await host.finalizeSpokenReply({ model: { provider: 'p', model: 'm' } }, raw);
+    assert.equal(reply.speech, '第一，第二，第三，第四。');
+    assert.equal(reply.stage.emotion, 'shy', 'the hidden stage marker survives the spoken cap');
+    const fullText = '第一，第二，第三，第四，第五，第六。\n\n' + marker;
+    const chunks = [
+      { type: 'text-delta', index: 0, text: '第一，第二，' },
+      { type: 'text-delta', index: 0, text: '第三，第四，第五，第六。' },
+      { type: 'text-delta', index: 0, text: '\n\n[wvc-stage]: <> \'{\"emotion\":\"shy\",' },
+      { type: 'text-delta', index: 0, text: '"intensity":0.5}\'' },
+      { type: 'block-end', index: 0, block: { type: 'text', text: fullText } },
+      { type: 'block-end', index: 1, block: { type: 'tool-call', id: 'c1', name: 'list_dir', arguments: '{}' } },
+      { type: 'finish', reason: { kind: 'stop' } },
+    ];
+    const source = (async function* () { for (const chunk of chunks) yield chunk; })();
+    const out = []; for await (const chunk of host.limitReplyStream(source)) out.push(chunk);
+    const expected = '第一，第二，第三，第四。\n' + marker;
+    assert.equal(out.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), expected);
+    const textEnd = out.find(chunk => chunk.type === 'block-end' && chunk.block.type === 'text');
+    assert.equal(textEnd.block.text, expected, 'the final text block matches the streamed text');
+    assert.ok(out.some(chunk => chunk.type === 'block-end' && chunk.block.type === 'tool-call' && chunk.block.name === 'list_dir'), 'tool-call blocks pass through untouched');
+    assert.ok(out.some(chunk => chunk.type === 'finish'));
+    const sentinel = { passthrough: true };
+    assert.equal(host.handleReplyLimitStream({ messages: [{ role: 'user', content: '普通对话' }] }, () => sentinel), sentinel, 'non-whale requests are untouched');
+    assert.equal(host.handleReplyLimitStream({ purpose: 'compaction', system: 'WHALE VOICE CALL — STABLE IDENTITY', messages: [{ role: 'user', content: [{ type: 'text', text: 'Create a handoff summary' }] }] }, () => sentinel), sentinel, 'auxiliary compaction requests are never truncated');
+    const wrapped = host.handleReplyLimitStream({ messages: [{ role: 'system', content: [{ type: 'text', text: 'WHALE VOICE CALL — STABLE IDENTITY' }] }] }, () => (async function* () { yield { type: 'text-delta', index: 0, text: '一，二，三，四，五。' }; yield { type: 'finish', reason: { kind: 'stop' } }; })());
+    const got = []; for await (const chunk of wrapped) got.push(chunk);
+    assert.equal(got.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '一，二，三，四。');
+    const systemOnly = host.handleReplyLimitStream({ system: 'WHALE VOICE CALL — STABLE IDENTITY', messages: [] }, () => (async function* () { yield { type: 'text-delta', index: 0, text: '甲，乙，丙，丁，戊。' }; yield { type: 'finish', reason: { kind: 'stop' } }; })());
+    const sysGot = []; for await (const chunk of systemOnly) sysGot.push(chunk);
+    assert.equal(sysGot.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), '甲，乙，丙，丁。', 'identity in the system field also enables the limit');
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
@@ -970,13 +1044,13 @@ test('chat optimization detects dsh-purge, gates the warning text, picks a fast 
     const fetchImpl = async (url, init = {}) => {
       const method = String(init.method || 'GET').toUpperCase();
       if (url === 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/latest') return { ok: true, status: 200, json: async () => release };
-      if (url.includes('/whale-voice-call/latest')) { await delay(url.startsWith('https://registry.npmmirror.com/') ? 5 : 30); return { ok: true, status: 200, json: async () => ({ version: '0.1.6' }) }; }
+      if (url.includes('/whale-voice-call/latest')) { await delay(url.startsWith('https://registry.npmmirror.com/') ? 10 : 90); return { ok: true, status: 200, json: async () => ({ version: '0.1.6' }) }; }
       if (method === 'HEAD') {
-        if (url === official) { await delay(35); return headRes(bytes.length); }
-        if (url === 'https://gh-proxy.com/' + official) { await delay(5); return headRes(bytes.length); }
-        if (url === 'https://ghproxy.net/' + official) { await delay(15); return headRes(bytes.length); }
+        if (url === official) { await delay(140); return headRes(bytes.length); }
+        if (url === 'https://gh-proxy.com/' + official) { await delay(10); return headRes(bytes.length); }
+        if (url === 'https://ghproxy.net/' + official) { await delay(60); return headRes(bytes.length); }
         if (url === 'https://ghfast.top/' + official) throw new Error('blocked');
-        if (url === 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/assets/1') { await delay(45); return headRes(bytes.length); }
+        if (url === 'https://api.github.com/repos/kingcharleslzy-ai/dsh-purge/releases/assets/1') { await delay(160); return headRes(bytes.length); }
         throw new Error('unexpected HEAD ' + url);
       }
       downloadUrls.push(url);

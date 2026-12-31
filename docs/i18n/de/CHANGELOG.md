@@ -2,6 +2,15 @@
 
 # Änderungsprotokoll
 
+## 0.1.8 — 2026-12-31
+
+### Korrekturen und Verbesserungen
+
+- Antwortlänge: Als „Abschnitte“ werden durch Komma oder Satzschlusszeichen abgegrenzte Teile gezählt; standardmäßig 2–3 Abschnitte, harte Obergrenze 4 Abschnitte. Prompt, Beispiele und Ausgabestrom begrenzen dies gleichzeitig auf drei Ebenen, sodass lange Antworten mit 4–6 Abschnitten weder im Textchat noch bei der Sprachausgabe im Anruf mehr vorkommen, während der warme, natürliche Antwortton erhalten bleibt.
+- Download des lokalen Spracherkennungsmodells: Die Einstellungsseite aktualisiert den Fortschritt nur alle 900 ms, solange die Seite sichtbar ist; beim Wechsel in den Hintergrund oder beim Verlassen der Einstellungsseite wird das Abfragen beendet, während der DSH-Host den Download im Hintergrund fortsetzt. Es werden keine modalen Dialoge eingeblendet, kein Fokus gestohlen und keine Systemfenster geöffnet.
+- Schreibgeschütztes Auflisten von Verzeichnissen: Der Modus Whale Voice Call bietet mit `list_dir` ein neues Tool, mit dem die KI innerhalb des jeweils erlaubten Zugriffsbereichs eigenständig Dateinamen und -typen in einem Verzeichnis auflisten kann (optional mit Tiefe 1–3 sowie wahlweise mit oder ohne versteckte Einträge); es nutzt dieselben schreibgeschützten Grenzen und dieselbe Prüfung anhand des realen Pfads wie `read` und kann keine Dateien ändern.
+- Version auf `0.1.8` angehoben.
+
 ## 0.1.7 — 2026-12-31
 
 ### Neu und verbessert

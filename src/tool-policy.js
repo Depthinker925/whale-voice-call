@@ -1,9 +1,9 @@
 /** Voice-call tool policy helpers. Keeps arbitrary run_code programs from bypassing the read-only whitelist. */
-import { checkFileReadAccess, effectiveFileReadMode, fileReadAvailable, FILE_READ_TOOL } from './file-access.js';
+import { checkFileReadAccess, effectiveFileReadMode, fileReadAvailable, FILE_READ_TOOL, LIST_DIR_TOOL } from './file-access.js';
 
 export const SEARCH_TOOL_NAMES = Object.freeze(['web_search', 'web_fetch']);
 export const READ_TOOL_NAMES = Object.freeze([FILE_READ_TOOL]);
-export const ALLOWED_TOOL_NAMES = Object.freeze([FILE_READ_TOOL, ...SEARCH_TOOL_NAMES]);
+export const ALLOWED_TOOL_NAMES = Object.freeze([FILE_READ_TOOL, LIST_DIR_TOOL, ...SEARCH_TOOL_NAMES]);
 const PROGRAM_RE = /^\s*return\s+await\s+tools\.(web_search|web_fetch)\(\s*(\{[\s\S]*\})\s*\)\s*;?\s*$/;
 
 /**
@@ -32,6 +32,13 @@ export function checkCallTool({ name, args, allowSearch, fileAccess } = {}) {
     const verdict = checkFileReadAccess({ mode: fileMode, folder: fileAccess.folder || '', workspaceRoot: fileAccess.workspaceRoot || '', filePath: args && args.file_path, cwd: fileAccess.cwd || fileAccess.workspaceRoot || '' });
     return verdict.allowed ? undefined : verdict.message;
   }
+  if (name === LIST_DIR_TOOL) {
+    if (!fileAccess || !readAllowed) return 'During this live voice call, listing files is disabled by the user. Do not try to list directories through any other tool.';
+    const requested = args && typeof args.path === 'string' && args.path.trim() ? args.path : (fileMode === 'folder' ? (fileAccess.folder || '') : (fileAccess.workspaceRoot || fileAccess.cwd || fileAccess.folder || ''));
+    if (!requested) return 'list_dir needs a path because the allowed location is not configured.';
+    const verdict = checkFileReadAccess({ mode: fileMode, folder: fileAccess.folder || '', workspaceRoot: fileAccess.workspaceRoot || '', filePath: requested, cwd: fileAccess.cwd || fileAccess.workspaceRoot || '' });
+    return verdict.allowed ? undefined : verdict.message;
+  }
   if (name === 'web_search' || name === 'web_fetch') {
     return searchAllowed ? undefined : 'During this live voice call, web lookup is disabled by the user. Do not call web_search or web_fetch.';
   }
@@ -40,9 +47,9 @@ export function checkCallTool({ name, args, allowSearch, fileAccess } = {}) {
     if (isAllowedSearchProgram(args?.code)) return undefined;
     return 'During this live voice call only one search/fetch expression is allowed inside run_code: return await tools.web_search({ "queries": ["..."] }) or return await tools.web_fetch({ "url": "https://..." }). Other programs, imports and tool calls are blocked.';
   }
-  if (searchAllowed && readAllowed) return 'During this live voice call only read (read-only file access), web_search and web_fetch (or one safe search/fetch run_code expression) are allowed. All other tools and any file modification are blocked.';
+  if (searchAllowed && readAllowed) return 'During this live voice call only read and list_dir (read-only file access), web_search and web_fetch (or one safe search/fetch run_code expression) are allowed. All other tools and any file modification are blocked.';
   if (searchAllowed) return 'During this live voice call only web_search and web_fetch (or one safe search/fetch run_code expression) are allowed. All other tools are blocked.';
-  if (readAllowed) return 'During this live voice call only the read tool (read-only file access) is allowed. Web lookup, file modification and all other tools are blocked.';
+  if (readAllowed) return 'During this live voice call only the read and list_dir tools (read-only file access) are allowed. Web lookup, file modification and all other tools are blocked.';
   return 'During this live voice call, ALL tools are disabled by the user. Answer from the conversation only.';
 }
 

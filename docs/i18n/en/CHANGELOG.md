@@ -2,6 +2,15 @@
 
 # Changelog
 
+## 0.1.8 — 2026-12-31
+
+### Fixed and Improved
+
+- Reply length: clauses are counted at commas or sentence-ending punctuation, with a default of 2–3 clauses and a hard cap of 4; the prompt, examples, and output stream all enforce this at the same time, so neither text chat nor spoken replies in calls produce 4–6-clause replies anymore, while the warm, natural tone of the responses is preserved.
+- Local speech recognition model download: the settings page refreshes progress at 900 ms intervals only while the page is visible; polling stops when the page is moved to the background or you leave the settings page, and the model keeps downloading in the background under the DSH host; no modal dialogs, no focus stealing, and no system windows.
+- Read-only directory browsing: Whale Voice Call mode gains a `list_dir` tool, letting the AI list file names and types in a directory within the currently allowed access scope on its own (with optional depth 1–3 and whether to include hidden entries); it uses the same read-only boundaries and real-path validation as `read`, and cannot modify any file.
+- Bumped the version to `0.1.8`.
+
 ## 0.1.7 — 2026-12-31
 
 ### Added and Improved

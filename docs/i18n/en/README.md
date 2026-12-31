@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Whale Voice Call is a phone-style real-time voice plugin for DeepSeek Harness: speech is recognized locally by SenseVoice and synthesized in the DeepSeek cloud, a whale girl Live2D character is displayed in the session, and the plugin supports custom personas, layered memory, daily call diary cards, and read-only file access.
+Whale Voice Call is a phone-style real-time voice plugin for DeepSeek Harness: speech is recognized locally by SenseVoice and synthesized in the DeepSeek cloud, a whale girl Live2D character is displayed in the session, and the plugin supports custom personas, layered memory, daily call diary cards, read-only file access, and directory browsing.
 
 [简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
@@ -12,7 +12,7 @@ Whale Voice Call is a phone-style real-time voice plugin for DeepSeek Harness: s
 ## Plugin Features
 
 - **Phone-style voice conversation**: automatic hands-free and tap-to-talk, local real-time recognition, cloud-synthesized playback, optional hiding of conversation text, a call timer, and a hang-up sound
-- **AI File Reading**: four read-only file access levels: Disabled, Workspace only (default), Selected folder, and Everything allowed; the AI decides on its own whether to read files as needed and cannot create, modify, or delete files
+- **AI File Reading**: four read-only file access levels: Disabled, Workspace only (default), Selected folder, and Everything allowed; the AI decides on its own whether to read files or list file names in a directory as needed and cannot create, modify, or delete files
 - **Chat Boost**: a "Chat Boost" red/green light at the top of the settings page checks whether dsh-purge is installed on this machine; if it is not installed, you must enter "我清楚我在做什么" in the warning dialog to confirm, after which the plugin chooses the official GitHub channel or a mirror according to your network environment to download the release tgz and install it; once installed, it prompts you to enable the "Whale Voice Call" preset under "Presets - Scope" in Purge
 - **Persona and memory**: built-in "Dafeiyu" default persona, persona editing, colloquial-style toggle, automatic memory, and one-click restore
 - **Live2D stage**: embedded Dafeiyu Live2D model; breathing, listening, speaking mouth shapes, and expressions change with the call
@@ -51,10 +51,10 @@ Whale Voice Call is a phone-style real-time voice plugin for DeepSeek Harness: s
 - **Follow-up after hanging up**: after hanging up, the AI can decide on its own whether to send a short text message in the selected session to continue the conversation
 ### AI File Reading
 - Settings provides four access levels: **Disabled → Workspace only (default) → Selected folder → Everything allowed**
-- Only the read-only `read` tool is exposed (UTF-8 text, subject to line-count, single-line-length, and byte-size limits); write, edit, patch, terminal, code execution, desktop control, browser operation, subagents, and other plugin tools are always unavailable
-- The AI decides on its own whether to read files and does not require the user to confirm each time; it reads only when genuinely needed and not for unrelated small talk
-- Workspace mode is bounded by the current session's working directory; Selected folder mode requires an existing absolute path (a leading `~` is supported) and allows only files inside that folder; file paths are resolved to their real paths, preventing escapes via symbolic links or `..`; Everything allowed mode can read any text file that the DSH process has permission to access
-- File reading is performed by DSH on the local machine, and the content enters the selected model's context; the plugin does not modify files and does not keep copies of what was read
+- Only the read-only `read` and `list_dir` tools are exposed (`read` reads UTF-8 text, subject to line-count, single-line-length, and byte-size limits; `list_dir` returns only file names and types in a directory, optionally to a depth of 1–3, skipping hidden entries by default); write, edit, patch, terminal, code execution, desktop control, browser operation, subagents, and other plugin tools are always unavailable
+- The AI decides on its own whether to read files or list directories and does not require the user to confirm each call; it does so only when genuinely needed and not for unrelated small talk
+- Workspace mode is bounded by the current session's working directory; Selected folder mode requires an existing absolute path (a leading `~` is supported) and allows only files and directories inside that folder; paths are resolved to their real paths, preventing escapes via symbolic links or `..`, and directory listing never follows symbolic links; Everything allowed mode can read any text file or directory that the DSH process has permission to access
+- File reading and directory listing are performed by DSH on the local machine, and the read content enters the selected model's context; the plugin does not modify files and does not keep copies of what was read
 ### Persona, Memory, Colloquial Style
 - **Default persona**: compiled from community-created AI-girl designs; you can freely rewrite it on the "Persona" page
 - **Colloquial-style toggle**: on by default; when turned off, replies are closer to an ordinary AI assistant

@@ -6,6 +6,7 @@ import os from 'node:os';
 export const FILE_READ_MODES = Object.freeze(['deny', 'workspace', 'folder', 'all']);
 export const DEFAULT_FILE_READ_MODE = 'workspace';
 export const FILE_READ_TOOL = 'read';
+export const LIST_DIR_TOOL = 'list_dir';
 
 export function isFileReadMode(value) { return typeof value === 'string' && FILE_READ_MODES.includes(value); }
 /** Unknown/legacy values default to the safe workspace mode; anything unrecognized at runtime is treated as deny. */

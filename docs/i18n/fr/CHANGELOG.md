@@ -2,6 +2,15 @@
 
 # Journal des modifications
 
+## 0.1.8 — 2026-12-31
+
+### Corrections et améliorations
+
+- Longueur des réponses : les « segments » sont comptés aux virgules et aux ponctuations de fin de phrase, avec 2 à 3 segments par défaut et un plafond absolu de 4 segments ; les trois niveaux (invite, exemples et flux de sortie) agissent simultanément, de sorte que le chat texte comme la lecture en appel ne produisent plus de longues réponses de 4 à 6 segments, tout en conservant une réponse chaleureuse et naturelle.
+- Téléchargement du modèle de reconnaissance vocale local : la page des paramètres ne rafraîchit la progression qu’à intervalles de 900 ms et seulement pendant que la page est visible ; le sondage s’arrête dès qu’elle passe en arrière-plan ou qu’on la quitte, et l’hôte DSH poursuit le téléchargement du modèle en arrière-plan ; aucune fenêtre modale, aucune prise de focus et aucune ouverture de fenêtre système.
+- Parcours de répertoires en lecture seule : le mode Whale Voice Call ajoute l’outil `list_dir`, avec lequel l’IA peut lister elle-même les noms et types des fichiers d’un répertoire dans la limite d’accès actuellement autorisée (profondeur optionnelle de 1 à 3, inclure ou non les entrées masquées) ; il applique avec `read` les mêmes frontières en lecture seule et la même vérification du chemin réel, sans jamais pouvoir modifier de fichier.
+- Version portée à `0.1.8`.
+
 ## 0.1.7 — 2026-12-31
 
 ### Nouveautés et améliorations

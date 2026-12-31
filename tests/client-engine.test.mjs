@@ -418,6 +418,8 @@ test('plugin registers all DSH locale dictionaries and switches UI copy without 
   for (const key of ['AI 文件读取', '禁止', '仅工作区', '指定文件夹', '完全允许', '指定文件夹路径', '隐藏', 'npm 官方源', 'npmmirror 镜像', '正在后台更新到 {target}，你可以继续使用 DSH；隐藏提示不会中断更新。', '更新渠道：{channel}', '聊天优化', '局域网访问', '公网访问', '一键下载', '我清楚我在做什么', '检测到本机已安装"dsh-purge Community"']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'translated key: ' + key);
   active = 'en'; assert.equal(mod.__test.tr('隐藏'), 'Hide'); assert.equal(mod.__test.tr('npm 官方源'), 'npm official registry'); assert.equal(mod.__test.tr('npmmirror 镜像'), 'npmmirror mirror'); assert.equal(mod.__test.tr('聊天优化'), 'Chat Boost'); assert.equal(mod.__test.tr('局域网访问'), 'LAN access'); assert.match(mod.__test.tr('若需继续，请在下方输入“我清楚我在做什么”。'), /我清楚我在做什么/);
   active = 'en'; assert.equal(mod.__test.tr('AI 文件读取'), 'AI file reading'); assert.equal(mod.__test.tr('仅工作区'), 'Workspace only');
+  assert.match(mod.__test.tr('允许 AI 在需要时自主调用只读文件工具查看文本；不能创建、修改或删除任何文件。默认仅可读取当前会话的工作区。'), /list file names in a directory/);
+  assert.match(mod.__test.tr('仅可读取该文件夹内的文件，请填写绝对路径（可以使用 ~ 开头）。保存前会检查文件夹是否存在。'), /files and directories/);
   active = 'ja'; assert.equal(mod.__test.tr('指定文件夹'), '指定フォルダー');
   active = 'zh';
 });
@@ -429,6 +431,14 @@ test('client version comparison understands stable and prerelease versions', () 
   assert.equal(mod.__test.compareClientVersions('0.1.3', '0.1.4'), -1);
   assert.equal(mod.__test.compareClientVersions('0.4.0', '0.4.0-rc.1'), 1);
   assert.equal(mod.__test.compareClientVersions('0.4.0-alpha.1', '0.4.0-alpha.2'), -1);
+});
+
+test('deploy polling pauses while the page is hidden and uses a throttled interval', () => {
+  const { mod } = makeHarness();
+  assert.equal(mod.__test.DEPLOY_POLL_INTERVAL_MS, 900);
+  assert.equal(mod.__test.deployPollingPaused({ visibilityState: 'hidden' }), true);
+  assert.equal(mod.__test.deployPollingPaused({ visibilityState: 'visible' }), false);
+  assert.equal(mod.__test.deployPollingPaused(null), false);
 });
 
 test('phone access link prefers HTTPS and falls back to the dsh-pocket LAN URL', () => {

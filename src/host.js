@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { randomUUID, createHash } from 'node:crypto';
 import tls from 'node:tls';
 import net from 'node:net';
-import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage } from './languages.js';
+import { LANGUAGES, VOICES, cleanSpeechText, splitSpeechSegments, auditLanguage, limitReplyUnits, REPLY_UNIT_LIMIT } from './languages.js';
 import { defaultSettings, mergeSettings, SettingsError, resolveMemoryPath, publicSettings, DEFAULT_PERSONA_PROMPT } from './settings.js';
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, normalizeMemoryLayout, extractMemoryTiers, detailsForDate, dailySummariesForMonth, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression } from './memory.js';
 import { TIME_ZONE, dateKeyOf, timeOf, nextCardTime, scheduledAtForDate, aggregateDay, buildCardData, renderCardSvg, renderCardPng, formatDuration, CARD_STYLES, normalizeCardStyle, sampleCardData } from './cards.js';
@@ -16,7 +16,7 @@ import { parseStageMarker, inferStage, parseSilenceDecision } from './stage.js';
 import { ensureDir, readJsonFile, writeJsonAtomic, writeTextAtomic, writeBytesAtomic, readTextLimited, sha256, newId, SerialQueue } from './files.js';
 import { pcm16ToWav, decodeBase64Pcm, pcmBytesToMs, STT_SAMPLE_RATE } from './audio.js';
 import { checkCallTool, visibleSearchAllowList, visibleToolAllowList, SEARCH_TOOL_NAMES } from './tool-policy.js';
-import { fileReadAvailable } from './file-access.js';
+import { fileReadAvailable, checkFileReadAccess, LIST_DIR_TOOL } from './file-access.js';
 import { Live2DHostService } from './live2d.js';
 import { createSelfSignedCertificate, validateLocalCertificate } from './local-cert.js';
 
@@ -33,6 +33,7 @@ const PURGE_PACKAGE = 'dsh-purge-community';
 const PURGE_CONFIRM_TEXT = '我清楚我在做什么';
 const PURGE_MIRRORS = Object.freeze(['https://gh-proxy.com/', 'https://ghproxy.net/', 'https://ghfast.top/']);
 const STT_PROVIDER = 'sensevoice-local';
+const LIST_DIR_MAX_ENTRIES = 200;
 const TTS_PROVIDER = 'deepseek-tts';
 export const MODE_PRESET = 'whale-voice-call';
 export const MODE_PRESET_NAME = '鲸语来电';
@@ -405,7 +406,7 @@ export class VoiceCallHost {
     if (existing && existing.agent === agent) return;
     if (existing) this.dropModeAgent(agent.id);
     if (!this.isModeAgent(agent)) return;
-    const entry = { agent, disposePrompt: null, disposeReasoningGuard: null, disposeGuard: null, disposeRestrict: null };
+    const entry = { agent, disposePrompt: null, disposeReasoningGuard: null, disposeGuard: null, disposeRestrict: null, disposeListTool: null };
     try {
       const systemPrompt = agent.ctx && agent.ctx.systemPrompt;
       if (systemPrompt && typeof systemPrompt.section === 'function') {
@@ -431,11 +432,94 @@ export class VoiceCallHost {
     this.forceModeReasoning(agent);
     this.modeAgents.set(agent.id, entry);
   }
+  /** Read-only directory listing tool registered only on a whale-mode agent scope. */
+  buildListDirTool(agent) {
+    const host = this;
+    const signalOf = (exec) => exec && exec.signal;
+    const checkAbort = (signal) => { if (!signal || !signal.aborted) return; if (typeof signal.throwIfAborted === 'function') signal.throwIfAborted(); const error = new Error('list_dir was aborted'); error.name = 'AbortError'; throw error; };
+    const maxEntries = LIST_DIR_MAX_ENTRIES;
+    return {
+      name: LIST_DIR_TOOL,
+      description: 'List file and directory names under a directory allowed by the current read-only file access setting. Returns names and types only; it never reads file contents and never modifies anything. Symlinks are listed but never followed.',
+      parameters: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', description: 'Directory to list. Absolute path, or relative to the session working directory or workspace root. Defaults to the allowed workspace root, or to the allowed folder in folder mode.' },
+          depth: { type: 'integer', description: 'Directory depth to list: 1 = direct children only (default), 2 = one nested level, 3 = two nested levels.' },
+          includeHidden: { type: 'boolean', description: 'Include dotfiles and dot-directories. Defaults to false.' },
+        },
+        additionalProperties: false,
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            path: { type: 'string' },
+            entries: { type: 'array', items: { type: 'object', properties: { path: { type: 'string' }, type: { type: 'string', enum: ['file', 'directory', 'symlink', 'other'] } }, required: ['path', 'type'], additionalProperties: false } },
+            truncated: { type: 'boolean' },
+          },
+          required: ['path', 'entries', 'truncated'],
+          additionalProperties: false,
+        },
+        render: (_args, value) => {
+          const lines = ['Directory: ' + value.path, 'Entries: ' + value.entries.length + (value.truncated ? ' (truncated at ' + maxEntries + ')' : '')];
+          if (!value.entries.length) lines.push('(empty)');
+          for (const entry of value.entries) lines.push((entry.type === 'directory' ? '[dir] ' : entry.type === 'file' ? '[file] ' : '[' + entry.type + '] ') + entry.path);
+          if (value.truncated) lines.push('Output truncated at ' + maxEntries + ' entries; list a subdirectory to see more.');
+          return [{ type: 'text', text: lines.join('\n') }];
+        },
+      },
+      async execute(args, exec) {
+        const raw = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
+        const signal = signalOf(exec);
+        checkAbort(signal);
+        if (raw.path !== undefined && typeof raw.path !== 'string') throw new Error('list_dir path must be a string.');
+        if (raw.depth !== undefined && (!Number.isInteger(raw.depth) || raw.depth < 1 || raw.depth > 3)) throw new Error('list_dir depth must be an integer from 1 to 3.');
+        if (raw.includeHidden !== undefined && typeof raw.includeHidden !== 'boolean') throw new Error('list_dir includeHidden must be a boolean.');
+        const access = host.fileAccessFor(agent);
+        const base = access.cwd || access.workspaceRoot || '';
+        const defaultPath = access.mode === 'folder' ? (access.folder || base) : (access.workspaceRoot || base || access.folder || '');
+        const requested = raw.path !== undefined && raw.path.trim() ? raw.path.trim() : defaultPath;
+        if (!requested) throw new Error('list_dir needs a path because the allowed location is not configured.');
+        const verdict = checkFileReadAccess({ mode: access.mode, folder: access.folder || '', workspaceRoot: access.workspaceRoot || '', filePath: requested, cwd: base });
+        if (!verdict.allowed) throw new Error(verdict.message);
+        const root = verdict.resolved;
+        let stat; try { stat = await fs.stat(root); } catch (error) { throw new Error(error && error.code === 'ENOENT' ? 'Directory not found: ' + root : 'Could not open directory: ' + (error && error.message || error)); }
+        if (!stat.isDirectory()) throw new Error('The path is not a directory: ' + root);
+        const depth = raw.depth === undefined ? 1 : raw.depth;
+        const includeHidden = raw.includeHidden === true;
+        const entries = []; let truncated = false;
+        const queue = [{ dir: root, level: 1 }];
+        while (queue.length && !truncated) {
+          const current = queue.shift();
+          checkAbort(signal);
+          let dirents;
+          try { dirents = await fs.readdir(current.dir, { withFileTypes: true }); }
+          catch (error) { if (current.level === 1) throw new Error('Could not list directory: ' + (error && error.message || error)); continue; }
+          dirents.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+          for (const dirent of dirents) {
+            checkAbort(signal);
+            if (!includeHidden && dirent.name.startsWith('.')) continue;
+            if (entries.length >= maxEntries) { truncated = true; break; }
+            const child = path.join(current.dir, dirent.name);
+            const type = dirent.isDirectory() ? 'directory' : dirent.isFile() ? 'file' : dirent.isSymbolicLink() ? 'symlink' : 'other';
+            entries.push({ path: path.relative(root, child).split(path.sep).join('/'), type });
+            if (type === 'directory' && current.level < depth) {
+              const childAccess = checkFileReadAccess({ mode: access.mode, folder: access.folder || '', workspaceRoot: access.workspaceRoot || '', filePath: child, cwd: base });
+              if (childAccess.allowed) queue.push({ dir: child, level: current.level + 1 });
+            }
+          }
+        }
+        return { path: root, entries, truncated };
+      },
+    };
+  }
   /** (Re)install the visible tool list and monotonic guard for a text-mode agent. */
   installModeTools(agent, entry, tools) {
     try { if (typeof entry.disposeRestrict === 'function') entry.disposeRestrict(); } catch {}
     try { if (typeof entry.disposeGuard === 'function') entry.disposeGuard(); } catch {}
-    entry.disposeRestrict = null; entry.disposeGuard = null;
+    try { if (typeof entry.disposeListTool === 'function') entry.disposeListTool(); } catch {}
+    entry.disposeRestrict = null; entry.disposeGuard = null; entry.disposeListTool = null;
     const names = visibleToolAllowList(name => { try { return Boolean(tools.getRegistration(name, agent)); } catch { return false; } }, { includeRead: fileReadAvailable(this.state.settings.fileReadMode) });
     if (typeof tools.restrict === 'function') {
       try { entry.disposeRestrict = tools.restrict({ allow: names }); } catch (error) { this.warn('mode tool restriction could not be installed', error.message); }
@@ -443,11 +527,14 @@ export class VoiceCallHost {
     if (typeof tools.guard === 'function') {
       entry.disposeGuard = tools.guard((exec) => checkCallTool({ name: exec.name, args: exec.arguments, allowSearch: this.state.settings.allowSearch === true, fileAccess: this.fileAccessFor(agent) }));
     }
+    if (fileReadAvailable(this.state.settings.fileReadMode) && typeof tools.register === 'function') {
+      try { entry.disposeListTool = tools.register(this.buildListDirTool(agent)); } catch (error) { this.warn('list_dir tool could not be registered', error.message); }
+    }
   }
   dropModeAgent(id) {
     const entry = this.modeAgents.get(id); if (!entry) return;
     this.modeAgents.delete(id);
-    for (const key of ['disposePrompt', 'disposeReasoningGuard', 'disposeRestrict', 'disposeGuard']) {
+    for (const key of ['disposePrompt', 'disposeReasoningGuard', 'disposeRestrict', 'disposeGuard', 'disposeListTool']) {
       const dispose = entry[key];
       try { if (typeof dispose === 'function') dispose(); else if (dispose && typeof dispose.dispose === 'function') dispose.dispose(); } catch (error) { this.warn('mode cleanup warning', error.message); }
     }
@@ -469,6 +556,7 @@ export class VoiceCallHost {
         this.modeEventDisposers.push(this.ctx.on('agent/disposed', ({ agent }) => { this.dropModeAgent(agent.id); }));
         this.modeEventDisposers.push(this.ctx.on('session/event', (session, event) => { this.onModeSessionEvent(session, event); }));
         try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleCallLlmStream(options, next))); } catch {}
+        try { this.modeEventDisposers.push(this.ctx.on('llm/stream', (options, next) => this.handleReplyLimitStream(options, next))); } catch {}
       }
       const current = this.ctx.agents && typeof this.ctx.agents.list === 'function' ? this.ctx.agents.list() : [];
       for (const agent of current) this.ensureModeAgent(agent);
@@ -545,6 +633,46 @@ export class VoiceCallHost {
             if (!active.generation) active.generation = { llmChars: 0, ttsBytes: 0, ttsExpectedBytes: 0, updatedAt: Date.now() };
             active.generation.llmChars += chunk.text.length; active.generation.updatedAt = Date.now();
           }
+        }
+        yield chunk;
+      }
+    })();
+  }
+  /** Wrap whale-mode LLM streams so visible replies never exceed the comma-counted unit limit. */
+  handleReplyLimitStream(options, next) {
+    if (!options || !Array.isArray(options.messages)) return next();
+    if (options.purpose !== undefined) return next();
+    let isWhale = typeof options.system === 'string' && options.system.includes('WHALE VOICE CALL — STABLE IDENTITY');
+    if (!isWhale) for (const item of options.messages) {
+      if (!item || typeof item !== 'object') continue;
+      if (this.messageTextForFastPath(item).includes('WHALE VOICE CALL — STABLE IDENTITY')) { isWhale = true; break; }
+    }
+    if (!isWhale) return next();
+    const stream = next();
+    if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') return stream;
+    return this.limitReplyStream(stream);
+  }
+  limitReplyStream(stream) {
+    return (async function* limitReplyChunks() {
+      const states = new Map();
+      for await (const chunk of stream) {
+        if (chunk && chunk.type === 'text-delta' && typeof chunk.text === 'string') {
+          const index = Number.isInteger(chunk.index) ? chunk.index : 0;
+          const state = states.get(index) || { buffer: '', emitted: '' };
+          state.buffer += chunk.text;
+          const limited = limitReplyUnits(state.buffer, REPLY_UNIT_LIMIT, { preserveStageMarker: true });
+          let out = '';
+          if (limited.startsWith(state.emitted)) { out = limited.slice(state.emitted.length); state.emitted = limited; }
+          states.set(index, state);
+          if (out) yield Object.assign({}, chunk, { text: out });
+          continue;
+        }
+        if (chunk && chunk.type === 'block-end' && chunk.block && chunk.block.type === 'text' && typeof chunk.block.text === 'string') {
+          const index = Number.isInteger(chunk.index) ? chunk.index : 0;
+          const limited = limitReplyUnits(chunk.block.text, REPLY_UNIT_LIMIT, { preserveStageMarker: true });
+          states.delete(index);
+          yield Object.assign({}, chunk, { block: Object.assign({}, chunk.block, { text: limited }) });
+          continue;
         }
         yield chunk;
       }
@@ -1586,12 +1714,14 @@ export class VoiceCallHost {
 
   async finalizeSpokenReply(call, raw, options = {}) {
     const parsed = parseStageMarker(raw);
-    const cleaned = cleanSpeechText(parsed.text);
+    const cleaned = limitReplyUnits(cleanSpeechText(parsed.text), REPLY_UNIT_LIMIT);
     if (!cleaned) throw new AppError('EMPTY_REPLY', '我这次没组织出可朗读的回答，请再说一次。');
     const normalized = await this.normalizeSpeechLanguage(call, cleaned);
+    // Keep the spoken cap even if the language fallback had to rewrite the text.
+    const speech = limitReplyUnits(normalized.speech, REPLY_UNIT_LIMIT);
     // The reply model may self-direct its avatar via a hidden wvc-stage comment; otherwise fall back to the local inferrer.
-    const stage = parsed.stage ? Object.assign({ source: 'model' }, parsed.stage) : Object.assign({ source: 'infer' }, inferStage(normalized.speech));
-    return { speech: normalized.speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
+    const stage = parsed.stage ? Object.assign({ source: 'model' }, parsed.stage) : Object.assign({ source: 'infer' }, inferStage(speech));
+    return { speech, language: normalized.language, languageFallback: normalized.languageFallback, stage };
   }
 
   async callTurn(payload = {}) {

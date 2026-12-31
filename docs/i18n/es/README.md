@@ -2,7 +2,7 @@
 ---
 ## Whale Voice Call
 
-Whale Voice Call es un plugin de voz en tiempo real tipo llamada telefónica para DeepSeek Harness: reconoce la voz con SenseVoice en el equipo, sintetiza la voz en la nube de DeepSeek, muestra a la chica ballena Live2D en la sesión y admite persona personalizable, memoria por capas, tarjetas diarias de diario de llamada y acceso de solo lectura a archivos
+Whale Voice Call es un plugin de voz en tiempo real tipo llamada telefónica para DeepSeek Harness: reconoce la voz con SenseVoice en el equipo, sintetiza la voz en la nube de DeepSeek, muestra a la chica ballena Live2D en la sesión y admite persona personalizable, memoria por capas, tarjetas diarias de diario de llamada y acceso de solo lectura a archivos y exploración de directorios
 
 [简体中文](../../../README.md) | [English](../en/README.md) | [日本語](../ja/README.md) | [Español](../es/README.md) | [Français](../fr/README.md) | [Deutsch](../de/README.md) | [Русский](../ru/README.md) | [Português (Brasil)](../pt/README.md)
 
@@ -12,7 +12,7 @@ Whale Voice Call es un plugin de voz en tiempo real tipo llamada telefónica par
 ## Funciones del plugin
 
 - **Conversación de voz tipo llamada telefónica**: manos libres automático o pulsar para hablar, reconocimiento local en tiempo real, reproducción del audio sintetizado en la nube, mostrar u ocultar la conversación libremente, con temporizador de llamada y sonido al colgar
-- **Lectura de archivos por la IA**: acceso de solo lectura a archivos en cuatro niveles: deshabilitada, solo el espacio de trabajo (predeterminado), carpeta seleccionada y todo permitido; la IA decide por sí misma si leer cuando lo necesita y no puede crear, modificar ni eliminar archivos
+- **Lectura de archivos por la IA**: acceso de solo lectura a archivos en cuatro niveles: deshabilitada, solo el espacio de trabajo (predeterminado), carpeta seleccionada y todo permitido; la IA decide por sí misma, según lo necesite, si leer archivos o listar los nombres de archivo de un directorio, y no puede crear, modificar ni eliminar archivos
 - **Optimización del chat**: en la parte superior de la página de ajustes hay un semáforo «Optimizar chat» que detecta si dsh-purge está instalado en el equipo; si no lo está, es necesario escribir «我清楚我在做什么» en el diálogo de advertencia para confirmar, y después el plugin elige, según el entorno de red, el canal oficial de GitHub o un espejo para descargar el tgz de releases e instalarlo; una vez instalado, se avisa de que hay que activar el preajuste «Whale Voice Call» en «Preajuste - Ámbito de aplicación» de Purge
 - **Persona y memoria**: persona predeterminada «大肥鱼» (Dafeiyu) integrada, edición de la persona, interruptor de estilo coloquial, memoria automática y restauración con un solo clic
 - **Escenario Live2D**: modelo Live2D de Dafeiyu integrado; la respiración, la escucha, las formas de la boca al hablar y las expresiones cambian con la llamada
@@ -51,10 +51,10 @@ Whale Voice Call es un plugin de voz en tiempo real tipo llamada telefónica par
 - **Continuación tras colgar**: tras colgar, la IA puede decidir por sí misma si envía un breve mensaje de texto en tu sesión para continuar la conversación
 ### Lectura de archivos por la IA
 - Los ajustes ofrecen cuatro niveles de alcance de acceso: **deshabilitada → solo el espacio de trabajo (predeterminado) → carpeta seleccionada → todo permitido**
-- Solo se habilita la herramienta `read` de solo lectura (texto UTF-8, sujeta a límites de número de líneas, longitud por línea y bytes); escritura, edición, parches, terminal, ejecución de código, control del escritorio, manejo del navegador, subagentes y otras herramientas de plugins permanecen siempre deshabilitadas
-- La IA decide por sí misma si leer archivos, sin necesidad de confirmación del usuario en cada caso; solo lee cuando realmente lo necesita y no lo emplea en charlas sin relación con el tema
-- El modo de espacio de trabajo toma como límite el directorio de trabajo de la sesión actual; el modo de carpeta seleccionada exige una ruta absoluta existente (se admite el prefijo `~`) y solo permite archivos dentro de esa carpeta; las rutas de archivo se resuelven por ruta real, lo que evita salirse de los límites a través de enlaces simbólicos o `..`; el modo todo permitido puede leer cualquier archivo de texto al que el proceso de DSH tenga permiso de acceso
-- La lectura de archivos la ejecuta DSH en el equipo y el contenido entra en el contexto del modelo seleccionado; el plugin no modifica archivos ni guarda copias de lo leído
+- Solo se habilitan las herramientas de solo lectura `read` y `list_dir` (`read` lee texto UTF-8, sujeto a límites de número de líneas, longitud por línea y bytes; `list_dir` solo devuelve los nombres y tipos de archivo de un directorio, con profundidad opcional de 1 a 3 y omite los elementos ocultos de forma predeterminada); escritura, edición, parches, terminal, ejecución de código, control del escritorio, manejo del navegador, subagentes y otras herramientas de plugins permanecen siempre deshabilitadas
+- La IA decide por sí misma si leer archivos o listar directorios, sin necesidad de confirmación del usuario en cada caso; solo lo hace cuando realmente lo necesita y no en charlas sin relación con el tema
+- El modo de espacio de trabajo toma como límite el directorio de trabajo de la sesión actual; el modo de carpeta seleccionada exige una ruta absoluta existente (se admite el prefijo `~`) y solo permite archivos y directorios dentro de esa carpeta; las rutas se resuelven por ruta real, lo que evita salirse de los límites a través de enlaces simbólicos o `..`, y al listar un directorio nunca se siguen enlaces simbólicos; el modo todo permitido puede leer cualquier archivo de texto o directorio al que el proceso de DSH tenga permiso de acceso
+- La lectura de archivos y la exploración de directorios las ejecuta DSH en el equipo, y el contenido leído entra en el contexto del modelo seleccionado; el plugin no modifica archivos ni guarda copias de lo leído
 ### Persona, memoria y estilo coloquial
 - **Persona predeterminada**: recopilada a partir de diseños de chicas IA creados por la comunidad; puedes reescribirla libremente en la página «Persona»
 - **Interruptor de estilo coloquial**: activado por defecto; al desactivarlo se acerca más a la forma de expresarse de un asistente de IA normal
