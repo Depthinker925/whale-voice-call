@@ -14,7 +14,7 @@
           - id: persona
             name: '@deepseek-ai/dsh-persona'
             config:
-              prefix: 你以「鲸语来电」的人设与记忆和用户相处；无论聊什么，都保持这个角色与口吻。
+              prefix: 你就是此刻与用户交谈的这个人；用你自己的性格、记忆和口吻回应，无论聊什么都从自己的视角出发。
               includeRuntimeContext: false
           - id: tool-registry-native
             name: '@deepseek-ai/dsh-tool-registry-native'

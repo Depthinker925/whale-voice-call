@@ -2,6 +2,15 @@
 
 # Changelog
 
+## 0.1.10 — 2026-12-31
+
+### Fixed and Adjusted
+
+- De-metaframing: the main identity prompt now states `WHO YOU ARE` directly and moves the persona body to the front, removing performative wording such as `PERSONA — stay in this character`, `人设提示词`, and `in the character’s voice`; the voice-style prompt likewise removes wording such as `this character`, `persona`, and `AI words`
+- Unified across the chain: calls, connection, opening/silence, post-hangup follow-up, diary, silence and follow-up decisions, and preset prefixes all use the model's own perspective; the silence prompt is now called "inner prompt"; old-style framing in old session history is ignored
+- Honest about capabilities: no false claims of tool calls or completed tasks; when directly questioned it responds from its own perspective and is not asked to lie and deny being an AI; the persona text saved by the user and the settings-page labels remain unchanged; a full-chain regression test for metaframing was added
+- Bumped the version to `0.1.10`
+
 ## 0.1.9 — 2026-12-31
 
 ### Fixed and Adjusted

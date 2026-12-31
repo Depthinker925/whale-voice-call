@@ -2,6 +2,15 @@
 
 # Registro de cambios
 
+## 0.1.10 — 2026-12-31
+
+### Correcciones y ajustes
+
+- Eliminación del meta-marco: la indicación de identidad principal pasa a enunciarse directamente como «WHO YOU ARE» y el texto de la persona se coloca al principio; se eliminan expresiones de actuación como `PERSONA — stay in this character`, `人设提示词` y `in the character’s voice`; las indicaciones de estilo de voz eliminan del mismo modo `this character`, `persona` y `AI words`
+- Unificación en todo el flujo: llamada, conexión, apertura/silencio, continuación tras colgar, diario, decisiones de silencio y continuación y prefijos de preajustes pasan a la perspectiva propia; la indicación de silencio pasa a ser «indicación interior»; el marco antiguo del historial de sesiones antiguas se ignora
+- Honestidad sobre las capacidades: no se informa falsamente de llamadas a herramientas ni de tareas ya realizadas; cuando se le pregunta directamente responde desde su propia perspectiva, sin que se le pida mentir para negar ser una IA; el texto de la persona guardado por el usuario y las etiquetas de la página de ajustes no cambian; se añaden pruebas de regresión del meta-marco en todo el flujo
+- Versión actualizada a `0.1.10`.
+
 ## 0.1.9 — 2026-12-31
 
 ### Correcciones y ajustes

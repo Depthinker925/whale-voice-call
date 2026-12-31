@@ -2,6 +2,15 @@
 
 # Änderungsprotokoll
 
+## 0.1.10 — 2026-12-31
+
+### Korrekturen und Anpassungen
+
+- Meta-Rahmen entfernt: Der Hauptidentitäts-Prompt wird jetzt direkt mit „WHO YOU ARE“ formuliert und der Persona-Text vorangestellt; Rollenspiel-Formulierungen wie `PERSONA — stay in this character`, `人设提示词` und `in the character’s voice` wurden entfernt; auch die Sprachstil-Hinweise verzichten auf `this character`, `persona`, `AI words` und ähnliche Ausdrücke.
+- Durchgängig vereinheitlicht: Anruf, Verbinden, Gesprächsbeginn/Stille, Fortsetzung nach dem Auflegen, Tagebuch, Stille- und Fortsetzungsentscheidungen sowie Preset-Präfixe sind nun aus der eigenen Perspektive formuliert; der Stille-Hinweis heißt jetzt „innerer Hinweis“ (内心提示); alte Framework-Formulierungen in alten Sitzungsverläufen werden ignoriert.
+- Fähigkeiten ehrlich bleiben: Tool-Aufrufe oder erledigte Aufgaben werden nicht vorgetäuscht; bei direkter Nachfrage antwortet TA aus der eigenen Perspektive, ohne zu verlangen, die KI zu leugnen; der vom Nutzer gespeicherte Persona-Text und die Beschriftungen der Einstellungsseite bleiben unverändert; neue Regressionstests für den Meta-Rahmen in der gesamten Kette.
+- Version auf `0.1.10` angehoben.
+
 ## 0.1.9 — 2026-12-31
 
 ### Korrekturen und Anpassungen

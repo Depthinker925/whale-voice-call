@@ -642,10 +642,11 @@ export class VoiceCallHost {
   handleStageMarkerStream(options, next) {
     if (!options || !Array.isArray(options.messages)) return next();
     if (options.purpose !== undefined) return next();
-    let isWhale = typeof options.system === 'string' && options.system.includes('WHALE VOICE CALL — STABLE IDENTITY');
+    const isWhalePrompt = (text) => typeof text === 'string' && (text.includes('WHALE VOICE CALL — WHO YOU ARE') || text.includes('WHALE VOICE CALL — STABLE IDENTITY'));
+    let isWhale = isWhalePrompt(options.system);
     if (!isWhale) for (const item of options.messages) {
       if (!item || typeof item !== 'object') continue;
-      if (this.messageTextForFastPath(item).includes('WHALE VOICE CALL — STABLE IDENTITY')) { isWhale = true; break; }
+      if (isWhalePrompt(this.messageTextForFastPath(item))) { isWhale = true; break; }
     }
     if (!isWhale) return next();
     const stream = next();

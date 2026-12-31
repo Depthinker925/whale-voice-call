@@ -2,6 +2,15 @@
 
 # Registro de alterações
 
+## 0.1.10 — 2026-12-31
+
+### Correções e ajustes
+
+- Remoção do metaenquadramento: o prompt de identidade principal passou a declarar diretamente “WHO YOU ARE” e posiciona o texto da persona no início, removendo formulações performáticas como `PERSONA — stay in this character`, `人设提示词` e `in the character’s voice`; o prompt de estilo de voz também removeu expressões como `this character`, `persona` e `AI words`
+- Unificação em toda a cadeia: chamada, atendimento, abertura/silêncio, continuação após desligar, diário, decisões de silêncio e continuação e prefixos de predefinições passaram a usar a própria perspectiva; o prompt de silêncio virou “dica interior”; o enquadramento antigo em históricos de sessões antigas é ignorado
+- Honestidade sobre capacidades preservada: sem relatar falsamente chamadas de ferramentas ou itens concluídos; quando questionada diretamente, responde a partir da própria perspectiva, sem exigir que minta ou negue ser uma IA; o texto de persona salvo pelo usuário e os rótulos da página de configurações permanecem inalterados; foram adicionados testes de regressão do metaenquadramento em toda a cadeia
+- Versão atualizada para `0.1.10`
+
 ## 0.1.9 — 2026-12-31
 
 ### Correções e ajustes

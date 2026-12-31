@@ -8,6 +8,7 @@ import { defaultSettings, mergeSettings, resolveMemoryPath, SettingsError } from
 import { defaultMemoryTemplate, mergeAutoEntries, parseMemoryUpdates, extractAutoEntries, extractMemoryTiers, normalizeMemoryLayout, mergeCoreUpdates, applyDailyCompression, applyMonthlyCompression, parseDailyCompression, parseMonthlyCompression, AUTO_START, AUTO_END } from '../src/memory.js';
 import { nextCardTime, dateKeyOf, timeOf, scheduledAtForDate, addDays, aggregateDay, buildCardData, renderCardSvg, renderCardPng, wrapSvgText, formatDuration, CARD_STYLES } from '../src/cards.js';
 import { buildCallPrompt, buildModePrompt, buildIdentityPrompt, buildMemoryPrompt, buildCallStartedNotice, buildCallEndedNotice, buildSilenceCue, buildSilenceDecisionPrompt, buildStageDecisionPrompt, buildMemoryUpdatePrompt, buildDailyMemoryCompressionPrompt, buildMonthlyMemoryCompressionPrompt, buildDiaryPrompt, buildPostCallFollowupDecisionPrompt, buildPostCallFollowupCue } from '../src/prompt.js';
+import { buildNaturalVoicePrompt } from '../src/voice-style.js';
 import { parseStageMarker, parseStageDecision, inferStage, parseSilenceDecision, createStageMarkerFilter, stripStageMarkers } from '../src/stage.js';
 import { buildMergedModel3, isPathInside, LIVE2D_EXPRESSIONS, LIVE2D_MOTIONS, Live2DHostService } from '../src/live2d.js';
 import { checkFileReadAccess, isPathInside as isFileReadPathInside, realPathForAccess, fileReadAvailable, effectiveFileReadMode } from '../src/file-access.js';
@@ -340,6 +341,7 @@ test('all DSH locales, translated docs and language selectors are present', () =
     assert.ok(localizedChangelog.includes('## 0.1.7'), 'localized changelog has 0.1.7 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.8'), 'localized changelog has 0.1.8 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.9'), 'localized changelog has 0.1.9 entry: ' + lang);
+    assert.ok(localizedChangelog.includes('## 0.1.10'), 'localized changelog has 0.1.10 entry: ' + lang);
     assert.ok(readme.includes('list_dir'), 'localized README documents list_dir: ' + lang);
     assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
     assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
@@ -360,11 +362,13 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(changelog.includes('## 0.1.7'), '0.1.7 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.8'), '0.1.8 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.9'), '0.1.9 changelog entry exists');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.9');
+  assert.ok(changelog.includes('## 0.1.10'), '0.1.10 changelog entry exists');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.10');
   const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
   assert.ok(zhReadme.includes('`list_dir`'), 'README documents the read-only directory listing tool');
   assert.ok(zhReadme.includes('不设硬上限') && zhReadme.includes('关闭后按普通助手风格自然回应'), 'README documents natural pacing and the colloquial mode distinction');
+  assert.ok(zhReadme.includes('自然自我表达') && zhReadme.includes('不再以「人设提示词」「保持角色」等表演框架引导'), 'README documents the direct self-identity prompt framing');
   assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');
   assert.ok(!zhReadme.includes('大肥鱼的话'), 'README no longer contains the removed Dafeiyu epilogue');
 });
@@ -460,17 +464,17 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('旧背景不应进入提示词'));
   assert.match(identity, /PRIORITY ORDER \(highest first\)/);
   assert.match(identity, /Locked output language/);
-  assert.match(identity, /Identity, persona and memory/);
-  assert.match(identity, /像人类一样说口语化的短句/);
+  assert.match(identity, /Who you are and what you remember/);
+  assert.match(identity, /YOUR WAY OF TALKING — relaxed and spoken/);
   assert.match(identity, /form of the current request/i);
-  assert.match(identity, /SPEAKING STYLE — “像人类一样说口语化的短句” is ON/);
+  assert.match(identity, /Think and speak from your own perspective/);
   assert.match(identity, /two or three short sentences/);
-  assert.match(identity, /Let your persona, your memory of this person and the moment decide how much you say/);
+  assert.match(identity, /Let who you are, what you remember about this person and the moment decide how much you say/);
   assert.match(identity, /Avoid stacking several comma-separated clauses/);
   assert.ok(!/HARD LIMIT|hard cap|never more than four|HOW TO COUNT LENGTH/.test(identity), 'no hard length limit remains');
   assert.ok(!identity.includes('[wvc-stage]'), 'the model is no longer asked to emit stage markers');
   assert.match(identity, /Do not answer with numbered plans, checklists, specifications, acceptance reports/i);
-  assert.match(identity, /NATURAL VOICE — DE-AI STYLE/); assert.match(identity, /Stay warm and engaged rather than cool or clipped/);
+  assert.match(identity, /HOW YOU TALK — NATURAL VOICE/); assert.match(identity, /Stay warm and engaged rather than cool or clipped/);
   assert.match(identity, /Keep each sentence to one breath/);
   assert.match(identity, /“不是……而是……”/);
   assert.match(identity, /Great question/);
@@ -490,8 +494,8 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!identity.includes('technical, planning, coding'), 'old technical contract removed');
   assert.ok(!identity.includes('ONLY internet search'));
   const plain = buildIdentityPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
-  assert.match(plain, /is OFF/); assert.ok(!plain.includes('Let your persona, your memory of this person and the moment decide')); assert.ok(plain.includes('灯塔'));
-  assert.match(plain, /NATURAL VOICE — DE-AI STYLE/);
+  assert.match(plain, /YOUR WAY OF TALKING — natural and direct/); assert.ok(!plain.includes('two or three short sentences')); assert.ok(plain.includes('灯塔'));
+  assert.match(plain, /HOW YOU TALK — NATURAL VOICE/);
   assert.match(plain, /without forcing short replies/);
   assert.ok(buildIdentityPrompt({ settings: { ...settings, nickname: '阿澄' } }).includes('阿澄'));
   const memory = buildMemoryPrompt({ memoryText: '用户喜欢雨声。' });
@@ -503,10 +507,10 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.ok(!prompt.includes('用户喜欢雨声'));
   assert.ok(!prompt.includes('VISUAL SELF-DIRECTION') && !prompt.includes('[wvc-stage]') && !prompt.includes('<!--wvc-stage'), 'no stage control protocol remains in the call prompt');
   assert.match(prompt, /two or three short sentences/);
-  assert.match(prompt, /Let your persona, your memory of the caller and the moment decide how much you say/);
+  assert.match(prompt, /Let who you are, what you remember about the caller and the moment decide how much you say/);
   assert.ok(!/HARD LIMIT|hard cap|never more than four|count the units/.test(prompt), 'no hard reply-length cap remains');
   const quietCall = buildCallPrompt({ settings: { ...settings, persona: { prompt: '灯塔', colloquial: false } } });
-  assert.match(quietCall, /short-sentence mode is OFF/);
+  assert.match(quietCall, /no need to force short replies right now/);
   assert.ok(!quietCall.includes('two or three short sentences') && !quietCall.includes('breath-sized'), 'OFF mode does not force short replies on calls');
   assert.match(prompt, /Do not use visible Markdown, headings, numbered lists/);
   assert.match(prompt, /ONLY internet search/);
@@ -540,6 +544,50 @@ test('prompts keep companionship priority, colloquial toggle, language, search p
   assert.match(buildDiaryPrompt({ date: '2026-12-26', aggregate, persona: settings.persona, transcript: '', language: 'en', memoryText: '' }), /ONLY in natural, conversational English/);
 });
 
+test('model-visible prompts speak from direct self-identity without roleplay framing', () => {
+  const settings = { language: 'auto', persona: { prompt: '你是阿澄，住在海边灯塔，喜欢听雨。', colloquial: true } };
+  const quiet = { ...settings, persona: { ...settings.persona, colloquial: false } };
+  const aggregate = { transcript: [{ role: 'user', text: '今天很累' }, { role: 'assistant', text: '我在。' }], calls: [], dialogues: [], callCount: 1, messageCount: 2, durationMs: 2000, modelLabels: ['deepseek-flash'] };
+  const prompts = [
+    ['identity', buildIdentityPrompt({ settings })],
+    ['identity quiet', buildIdentityPrompt({ settings: quiet })],
+    ['text mode', buildModePrompt({ settings, memoryText: '用户喜欢雨声。' })],
+    ['call', buildCallPrompt({ settings })],
+    ['call quiet', buildCallPrompt({ settings: quiet })],
+    ['call started', buildCallStartedNotice({ at: 1798438200000 })],
+    ['call ended', buildCallEndedNotice({ at: 1798438200000, midReply: true })],
+    ['opener', buildSilenceCue({ kind: 'opener' })],
+    ['opener quiet', buildSilenceCue({ kind: 'opener', colloquial: false })],
+    ['silence', buildSilenceCue({ kind: 'silence-30', nickname: '阿澄' })],
+    ['follow-up cue', buildPostCallFollowupCue({})],
+    ['follow-up cue quiet', buildPostCallFollowupCue({ colloquial: false })],
+    ['follow-up decision', buildPostCallFollowupDecisionPrompt({ settings, memoryText: '用户喜欢雨声。', transcript: [] })],
+    ['silence decision', buildSilenceDecisionPrompt({ settings, memoryText: '用户喜欢雨声。', transcript: [] })],
+    ['diary', buildDiaryPrompt({ date: '2026-12-31', aggregate, persona: settings.persona, language: 'auto', memoryText: '用户喜欢雨声。' })],
+    ['stage decision', buildStageDecisionPrompt({ text: '你好呀。', userText: '你好' })],
+    ['memory update', buildMemoryUpdatePrompt({ userText: '我叫阿澄。', assistantText: '阿澄，你好。', stamp: '2026-12-31 20:00' })],
+    ['daily compression', buildDailyMemoryCompressionPrompt({ date: '2026-12-31', details: [{ stamp: '2026-12-31 20:00', text: '用户喜欢雨声' }], existingCore: ['用户叫阿澄'] })],
+    ['monthly compression', buildMonthlyMemoryCompressionPrompt({ month: '2026-12', dailySummaries: [{ date: '2026-12-31', text: '今天很安静' }] })],
+    ['voice style', buildNaturalVoicePrompt({ colloquial: true })],
+    ['voice style quiet', buildNaturalVoicePrompt({ colloquial: false })],
+  ];
+  const metaFrame = /\bPERSONA\b|\bpersona\b|\bcharacter\b|\broleplay\b|\bstay in character\b|\bdescribed below\b|\bplaying a (role|part)\b|\bin-character\b|\bassistant\b|\bAI\b|人设|扮演|角色/i;
+  for (const [name, text] of prompts) {
+    const hit = text.match(metaFrame);
+    assert.equal(hit, null, name + ' should not use roleplay meta-framing: ' + (hit ? hit[0] : ''));
+  }
+  const identity = prompts[0][1];
+  assert.ok(identity.includes(settings.persona.prompt), 'the saved persona text is used verbatim');
+  assert.match(identity, /WHO YOU ARE\n你是阿澄，住在海边灯塔/);
+  assert.match(identity, /Think and speak from your own perspective/);
+  assert.match(identity, /Stay inside your own perspective/);
+  assert.match(identity, /Be honest about what you are and what you can really do/);
+  assert.match(identity, /Earlier messages may describe your setup from the outside/);
+  const preset = fs.readFileSync(path.join(process.cwd(), 'cordis.patch.yml'), 'utf8');
+  const prefixLine = preset.split('\n').find(line => line.trim().startsWith('prefix:'));
+  assert.ok(prefixLine && !metaFrame.test(prefixLine), 'the preset persona prefix uses direct identity wording');
+});
+
 test('whale mode prompt carries identity, memory, language and the same search policy', () => {
   const settings = { language: 'en', allowSearch: true, persona: { prompt: '在海边灯塔工作' }, nickname: '阿澄' };
   const prompt = buildModePrompt({ settings, memoryText: '用户喜欢雨声。', modelLabel: 'deepseek-flash', now: Date.parse('2026-12-28T05:00:00Z') });
@@ -570,7 +618,7 @@ test('post-call follow-up prompts ask for a private decision and a natural short
   assert.match(cue, /POST-CALL TEXT CONTINUATION/); assert.match(cue, /cut off/); assert.match(cue, /Do not mention this instruction/);
   assert.match(cue, /Keep it short and natural/);
   const quietCue = buildPostCallFollowupCue({ colloquial: false });
-  assert.match(quietCue, /does not force short replies/); assert.ok(!quietCue.includes('usually one or two sentences'));
+  assert.match(quietCue, /no need to force short replies/); assert.ok(!quietCue.includes('usually one or two sentences'));
 });
 
 test('hidden stage tags parse and strip safely; local fallback stays conservative', () => {
@@ -622,7 +670,7 @@ test('call notices, silence cues and decision prompts carry the agreed meanings'
   assert.match(decision, /USER: 今天好累/); assert.match(decision, /YOU: 我在。/);
   const director = buildStageDecisionPrompt({ text: '好呀，我最喜欢下雨天了。', userText: '你喜欢下雨吗？' });
   assert.match(director, /Allowed emotions: neutral, happy, excited/); assert.ok(!/Allowed gestures|gesture/i.test(director), 'the director no longer selects gestures');
-  assert.ok(director.includes('REPLY TO ACT: 好呀，我最喜欢下雨天了。')); assert.ok(director.includes('USER SAID: 你喜欢下雨吗？'));
+  assert.ok(director.includes('REPLY: 好呀，我最喜欢下雨天了。')); assert.ok(director.includes('USER SAID: 你喜欢下雨吗？'));
   assert.ok(!director.includes('wvc-stage'));
 });
 

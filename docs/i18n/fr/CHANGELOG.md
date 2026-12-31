@@ -2,6 +2,15 @@
 
 # Journal des modifications
 
+## 0.1.10 — 2026-12-31
+
+### Corrections et ajustements
+
+- Suppression du méta-cadre : l’invite d’identité principale s’énonce désormais directement sous la forme `WHO YOU ARE`, avec le texte de la persona placé en tête ; les formulations de jeu de rôle telles que `PERSONA — stay in this character`, `人设提示词` et `in the character’s voice` sont retirées ; l’invite de style vocal retire elle aussi `this character`, `persona`, `AI words` et les formulations similaires
+- Unification sur toute la chaîne : l’appel, la connexion, l’ouverture / le silence, le prolongement après raccrochage, le journal, les décisions de silence et de prolongement ainsi que les préfixes des préréglages adoptent tous le point de vue de l’IA elle-même ; l’invite de silence devient « invite intérieure » ; les anciens cadres présents dans l’historique des sessions passées sont ignorés
+- Honnêteté sur les capacités conservée : aucun appel d’outil ni aucune tâche accomplie n’est inventé ; lorsqu’on l’interroge directement, elle répond de son propre point de vue, sans être obligée de mentir pour nier être une IA ; le texte de persona enregistré par l’utilisateur et les libellés de la page des paramètres restent inchangés ; ajout de tests de non-régression du méta-cadre sur toute la chaîne
+- Version portée à `0.1.10`.
+
 ## 0.1.9 — 2026-12-31
 
 ### Corrections et ajustements
