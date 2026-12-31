@@ -2,6 +2,15 @@
 
 # Journal des modifications
 
+## 0.1.6 — 2026-12-31
+
+### Corrections et améliorations
+
+- Mise à jour en arrière-plan : les mises à jour s’exécutent désormais comme une tâche d’arrière-plan de l’hôte ; l’avis de progression devient une petite notification dans un coin, masquable, sans bloquer ni recouvrir DSH, et reprend depuis l’état enregistré après un rechargement de la page.
+- Canal de mise à jour adaptatif : avant la mise à jour, le registre officiel npm, le miroir npmmirror et les registres configurés sont sondés en parallèle, puis le registre le plus rapide contenant la version cible est choisi, afin qu’une source lente ne bloque plus la mise à jour.
+- État de la mise à jour : `update.apply` renvoie immédiatement une tâche ; le nouvel endpoint `update.status` fournit le suivi et les phases (choix du canal, vérification, désinstallation, installation, restauration, confirmation). La progression survit au rechargement à chaud du plugin et la version affichée se met à jour à la fin.
+- Version portée à `0.1.6`.
+
 ## 0.1.5 — 2026-12-31
 
 ### Nouveautés et améliorations

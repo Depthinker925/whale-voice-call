@@ -2,6 +2,15 @@
 
 # Änderungsprotokoll
 
+## 0.1.6 — 2026-12-31
+
+### Korrekturen und Verbesserungen
+
+- Hintergrund-Updates: Updates laufen jetzt als Hintergrundaufgabe des Hosts; der Fortschrittshinweis wird zu einer kleinen, ausblendbaren Ecke-Benachrichtigung, die DSH weder blockiert noch verdeckt, und wird nach einem Seitenneuladen aus dem gespeicherten Status fortgesetzt.
+- Angepasster Update-Kanal: Vor dem Aktualisieren werden die offizielle npm-Registry, der npmmirror-Spiegel und konfigurierte Registries parallel geprüft; gewählt wird die schnellste Registry mit der Zielversion, damit eine langsame Quelle das Update nicht mehr blockiert.
+- Update-Status: `update.apply` liefert sofort einen Auftrag; das neue `update.status` ermöglicht Abfragen und Phasenanzeigen (Kanalauswahl, Prüfung, Deinstallation, Installation, Wiederherstellung, Bestätigung). Der Fortschritt übersteht einen Hot-Reload des Plugins, und die Versionsanzeige aktualisiert sich nach Abschluss des Updates.
+- Version auf `0.1.6` angehoben.
+
 ## 0.1.5 — 2026-12-31
 
 ### Neu und verbessert

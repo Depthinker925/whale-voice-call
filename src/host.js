@@ -2,7 +2,7 @@
 import path from 'node:path';
 import os from 'node:os';
 import fs from 'node:fs/promises';
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync, readdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import tls from 'node:tls';
@@ -23,6 +23,11 @@ import { createSelfSignedCertificate, validateLocalCertificate } from './local-c
 export const API_PREFIX = '/whale-voice-call/api';
 const MAX_HTTP_BODY = 16 * 1024 * 1024;
 const MAX_MEMORY_UI_BYTES = 262144;
+const UPDATE_PROBE_TIMEOUT_MS = 3500;
+const UPDATE_CHECK_TIMEOUT_MS = 15000;
+const UPDATE_JOB_ACTIVE = new Set(['starting', 'checking', 'removing', 'installing', 'restoring', 'confirming']);
+const UPDATE_JOB_TERMINAL = new Set(['success', 'failure']);
+const PUBLIC_UPDATE_REGISTRIES = Object.freeze(['https://registry.npmjs.org/', 'https://registry.npmmirror.com/']);
 const STT_PROVIDER = 'sensevoice-local';
 const TTS_PROVIDER = 'deepseek-tts';
 export const MODE_PRESET = 'whale-voice-call';
@@ -78,6 +83,14 @@ function messageText(message) {
   return content.filter(block => block && block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('').trim();
 }
 function stampOf(ms) { return dateKeyOf(ms) + ' ' + timeOf(ms); }
+function normalizeRegistryUrl(value) {
+  try {
+    const parsed = new URL(String(value || ''));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.pathname.endsWith('/')) parsed.pathname += '/';
+    return parsed.href;
+  } catch { return ''; }
+}
 function memoryStampOf(ms = Date.now()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(ms));
   const get = type => (parts.find(part => part.type === type) || {}).value || '';
@@ -182,6 +195,11 @@ export class VoiceCallHost {
     this.modeAgents = new Map();
     this.modeTurns = new Map();
     this.modeEventDisposers = [];
+    this.updateJob = null;
+    this.updateJobPromise = null;
+    this.updateRestoreChecked = false;
+    this.updateStateFile = path.join(this.dataDir, 'update-state.json');
+    this.updateEventDisposers = [];
     this.state = this.emptyState();
     this.ready = this.init();
     this.ready.catch(() => undefined);
@@ -225,6 +243,7 @@ export class VoiceCallHost {
     await this.refreshMemoryCache({ createDefault: true });
     await this.migrateMemoryLayout();
     this.installModeRuntime();
+    this.installUpdateRuntime();
     if (this.options.enablePhoneHttps) this.phoneHttpsPromise = this.startPhoneHttpsPortal().catch(error => { this.warn('phone HTTPS portal unavailable', error.message); return ''; });
     if (!this.options.disableScheduler) {
       this.scheduleNextCardTimer();
@@ -239,6 +258,8 @@ export class VoiceCallHost {
     if (this.phoneHttpsServer) { try { this.phoneHttpsServer.close(); } catch {} this.phoneHttpsServer = null; }
     this.cancelPostCallFollowup('dispose');
     this.disposeModeRuntime();
+    for (const dispose of this.updateEventDisposers) { try { if (typeof dispose === 'function') dispose(); else if (dispose && typeof dispose.dispose === 'function') dispose.dispose(); } catch {} }
+    this.updateEventDisposers = [];
     const call = this.activeCall;
     if (call) {
       try { call.pendingTurn?.abort(new AppError('CALL_ENDED', '通话已结束。')); } catch {}
@@ -1529,63 +1550,210 @@ export class VoiceCallHost {
     return { ended: true, midReply, call: this.serializeCall(call), durationText: formatDuration(call.durationMs) };
   }
 
+  pluginManagerService() { try { return typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager') : this.ctx.pluginManager; } catch { return undefined; } }
   async currentVersion() {
     try { const pkg = JSON.parse(await fs.readFile(path.join(this.pluginRoot, 'package.json'), 'utf8')); return String(pkg && pkg.version || '0.1.0'); } catch { return '0.1.0'; }
   }
-  async fetchLatestPublished() {
+  installUpdateRuntime() {
+    if (this.updateEventDisposers.length || !this.ctx || typeof this.ctx.on !== 'function') return;
+    try {
+      this.updateEventDisposers.push(this.ctx.on('plugin-manager/update-state', (payload) => {
+        const job = this.updateJob; if (!job || !payload || payload.requestId !== job.requestId) return;
+        const step = String(payload.step || '');
+        if (['checking', 'removing', 'installing', 'restoring'].includes(step)) { job.phase = step; job.updatedAt = Date.now(); }
+      }));
+    } catch (error) { this.warn('update progress listener could not be installed', error.message); }
+  }
+  updateProbeTimeout() { return Math.max(100, Number(this.options.updateProbeTimeoutMs) || UPDATE_PROBE_TIMEOUT_MS); }
+  updateCheckTimeout() { return Math.max(100, Number(this.options.updateCheckTimeoutMs) || UPDATE_CHECK_TIMEOUT_MS); }
+  async updateRegistryCandidates(pm) {
+    const candidates = [];
+    const add = (url) => { const normalized = normalizeRegistryUrl(url); if (normalized && !candidates.includes(normalized)) candidates.push(normalized); };
+    if (pm && typeof pm.registries === 'function') {
+      try {
+        const configured = await Promise.race([pm.registries(), new Promise(resolve => { const timer = setTimeout(() => resolve(null), 3000); if (timer && typeof timer.unref === 'function') timer.unref(); })]);
+        if (configured && typeof configured === 'object') {
+          add(configured.resolved); add(configured.registry);
+          if (Array.isArray(configured.fallbackRegistries)) for (const fallback of configured.fallbackRegistries) add(fallback);
+        }
+      } catch (error) { this.warn('plugin registries could not be read', error.message); }
+    }
+    for (const registry of PUBLIC_UPDATE_REGISTRIES) add(registry);
+    return candidates;
+  }
+  async probeRegistry(registry, { timeoutMs } = {}) {
+    const fetchImpl = this.options.fetchImpl || globalThis.fetch;
+    if (typeof fetchImpl !== 'function') return { registry, ok: false, latencyMs: 0, error: 'fetch unavailable' };
+    const limit = Math.max(50, Number(timeoutMs) || this.updateProbeTimeout());
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), limit); if (timer && typeof timer.unref === 'function') timer.unref();
+    const startedAt = Date.now();
+    try {
+      const response = await fetchImpl(registry + 'whale-voice-call/latest', { headers: { 'user-agent': 'whale-voice-call', accept: 'application/json' }, signal: controller.signal });
+      const latencyMs = Date.now() - startedAt;
+      if (!response || !response.ok) return { registry, ok: false, latencyMs, error: 'HTTP ' + (response && response.status || 0) };
+      let data; try { data = await response.json(); } catch { return { registry, ok: false, latencyMs, error: 'invalid json' }; }
+      const version = data && typeof data.version === 'string' ? data.version : '';
+      if (!parseSemver(version)) return { registry, ok: false, latencyMs, error: 'invalid version' };
+      return { registry, ok: true, latencyMs, version };
+    } catch (error) {
+      return { registry, ok: false, latencyMs: Date.now() - startedAt, error: error && error.message || String(error) };
+    } finally { clearTimeout(timer); }
+  }
+  /** Probe every candidate registry in parallel and choose the fastest one that carries the newest (or target) version. */
+  async selectUpdateRegistry(candidates, { targetVersion = '', timeoutMs } = {}) {
+    const list = Array.isArray(candidates) ? candidates : [];
+    if (!list.length) return null;
+    const results = await Promise.all(list.map(registry => this.probeRegistry(registry, { timeoutMs: timeoutMs || this.updateProbeTimeout() })));
+    let eligible = results.filter(item => item.ok && item.version);
+    if (!eligible.length) return null;
+    const target = String(targetVersion || '');
+    if (target) {
+      const withTarget = eligible.filter(item => compareSemver(item.version, target) >= 0);
+      if (withTarget.length) eligible = withTarget;
+    }
+    let maxVersion = '';
+    for (const item of eligible) if (!maxVersion || compareSemver(item.version, maxVersion) > 0) maxVersion = item.version;
+    const newest = eligible.filter(item => compareSemver(item.version, maxVersion) === 0).sort((a, b) => a.latencyMs - b.latencyMs);
+    const best = newest[0];
+    return {
+      registry: best.registry, latest: maxVersion, latencyMs: best.latencyMs,
+      candidates: results.map(item => ({ registry: item.registry, ok: Boolean(item.ok), latencyMs: item.latencyMs || 0, version: item.version || '', error: item.error || '' })),
+    };
+  }
+  async fetchWithTimeout(url, timeoutMs) {
     const fetchImpl = this.options.fetchImpl || globalThis.fetch;
     if (typeof fetchImpl !== 'function') return null;
-    const attempt = async (url, headers) => {
-      const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 6000); if (timer.unref) timer.unref();
-      try { const response = await fetchImpl(url, { headers: { 'user-agent': 'whale-voice-call', accept: 'application/json', ...(headers || {}) }, signal: controller.signal }); if (!response.ok) return null; return await response.json(); }
-      catch { return null; } finally { clearTimeout(timer); }
-    };
-    const npm = await attempt('https://registry.npmjs.org/whale-voice-call/latest');
-    if (npm && typeof npm.version === 'string' && parseSemver(npm.version)) return { latest: npm.version, source: 'npm', url: 'https://www.npmjs.com/package/whale-voice-call' };
-    const gh = await attempt('https://api.github.com/repos/Depthinker925/whale-voice-call/releases/latest');
+    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), Math.max(100, Number(timeoutMs) || 6000)); if (timer && typeof timer.unref === 'function') timer.unref();
+    try {
+      const response = await fetchImpl(url, { headers: { 'user-agent': 'whale-voice-call', accept: 'application/json' }, signal: controller.signal });
+      if (!response || !response.ok) return null;
+      return await response.json();
+    } catch { return null; } finally { clearTimeout(timer); }
+  }
+  async fetchLatestPublished() {
+    const picked = await this.selectUpdateRegistry([...PUBLIC_UPDATE_REGISTRIES], { timeoutMs: this.updateProbeTimeout() });
+    if (picked) return { latest: picked.latest, source: 'npm', registry: picked.registry, url: 'https://www.npmjs.com/package/whale-voice-call' };
+    const gh = await this.fetchWithTimeout('https://api.github.com/repos/Depthinker925/whale-voice-call/releases/latest', 6000);
     if (gh && typeof gh.tag_name === 'string' && parseSemver(gh.tag_name)) return { latest: gh.tag_name.replace(/^v/i, ''), source: 'github', url: gh.html_url || 'https://github.com/Depthinker925/whale-voice-call' };
     return null;
   }
-  /** Check for plugin updates through DSH's plugin manager first, then public registries for display. */
+  /** Check for plugin updates; probe network channels first and let DSH list versions from the fastest healthy one. */
   async checkForUpdate() {
     await this.ready;
+    await this.ensureUpdateJobRestored();
     const current = await this.currentVersion();
-    let pm = null; try { pm = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager') : this.ctx.pluginManager; } catch {}
-    let pmReason = ''; let pmSource = ''; let pmRegistry = ''; let latest = current;
+    const pm = this.pluginManagerService();
+    let pmReason = ''; let latest = current; let chosen = null; let refused = false;
     if (pm && typeof pm.listVersions === 'function') {
+      const canProbe = Boolean(this.options.fetchImpl) || typeof pm.registries === 'function';
+      if (canProbe) {
+        try { chosen = await this.selectUpdateRegistry(await this.updateRegistryCandidates(pm), { timeoutMs: this.updateProbeTimeout() }); } catch (error) { this.warn('update channel probe failed', error.message); }
+      }
       try {
-        const info = await pm.listVersions('whale-voice-call', {});
+        const signal = typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(this.updateCheckTimeout()) : undefined;
+        const info = await pm.listVersions('whale-voice-call', chosen ? { registry: chosen.registry } : {}, signal);
         if (info && info.status === 'listed' && Array.isArray(info.versions)) {
-          pmSource = 'dsh'; pmRegistry = info.registry || '';
           for (const item of info.versions) { const version = String(item && item.version || ''); if (parseSemver(version) && compareSemver(version, latest) > 0) latest = version; }
-          return { current, latest, updateAvailable: compareSemver(latest, current) > 0, updatable: true, source: 'dsh', registry: pmRegistry, reason: '' };
+          if (chosen && compareSemver(chosen.latest, latest) > 0) latest = chosen.latest;
+          const registry = normalizeRegistryUrl(info.registry) || (chosen && chosen.registry) || '';
+          return { current, latest, updateAvailable: compareSemver(latest, current) > 0, updatable: true, source: 'dsh', registry, reason: '' };
         }
-        if (info && info.status === 'refused') pmReason = String(info.reason || info.problem || '当前安装方式不支持自动更新');
+        if (info && info.status === 'refused') { refused = true; pmReason = String(info.reason || info.problem || '当前安装方式不支持自动更新'); }
       } catch (error) { pmReason = error && error.message || String(error); }
+      if (!refused && chosen && compareSemver(chosen.latest, current) > 0 && typeof pm.updateBundle === 'function') {
+        return { current, latest: chosen.latest, updateAvailable: true, updatable: true, source: 'dsh', registry: chosen.registry, reason: '' };
+      }
     }
     const published = await this.fetchLatestPublished();
     if (published) {
       latest = published.latest;
-      return { current, latest, updateAvailable: compareSemver(latest, current) > 0, updatable: false, source: published.source, url: published.url, reason: pmReason || '当前为本地或非插件市场安装，检测到新版本后请发布为 npm 包后通过 DSH 更新，或手动更新本地文件。' };
+      return { current, latest, updateAvailable: compareSemver(latest, current) > 0, updatable: false, source: published.source, registry: published.registry || '', url: published.url, reason: pmReason || '当前为本地或非插件市场安装，检测到新版本后请发布为 npm 包后通过 DSH 更新，或手动更新本地文件。' };
     }
-    return { current, latest: current, updateAvailable: false, updatable: false, source: '', reason: pmReason || '暂未在 npm 或 GitHub 查询到已发布版本' };
+    return { current, latest: current, updateAvailable: false, updatable: false, source: '', registry: '', reason: pmReason || '暂未在 npm 或 GitHub 查询到已发布版本' };
   }
-  async applyUpdate(payload = {}) {
-    await this.ready;
-    let pm = null; try { pm = typeof this.ctx.get === 'function' ? this.ctx.get('pluginManager') : this.ctx.pluginManager; } catch {}
-    if (!pm || typeof pm.updateBundle !== 'function' || typeof pm.listVersions !== 'function') throw new AppError('UPDATE_UNAVAILABLE', '当前 DSH 插件管理接口不可用，无法自动更新。');
-    let info;
-    try { info = await pm.listVersions('whale-voice-call', {}); } catch (error) { throw new AppError('UPDATE_CHECK_FAILED', '检查更新失败：' + (error && error.message || String(error))); }
-    if (!info || info.status !== 'listed' || !Array.isArray(info.versions)) throw new AppError('NOT_UPDATABLE', '当前插件不是通过插件市场安装的版本，无法由 DSH 自动更新。' + (info && info.reason ? '（' + info.reason + '）' : ''));
-    const target = String(payload.version || '');
-    let latest = '';
-    for (const item of info.versions) { const version = String(item && item.version || ''); if (parseSemver(version) && !target && compareSemver(version, latest || '0.0.0') > 0) latest = version; }
-    const version = target || latest;
-    const current = await this.currentVersion();
-    if (!parseSemver(version) || compareSemver(version, current) <= 0) throw new AppError('UP_TO_DATE', '当前已经是最新版本。');
-    const requestId = randomUUID();
+  setUpdateJobPhase(job, phase) { if (!job || UPDATE_JOB_TERMINAL.has(job.phase)) return; job.phase = phase; job.updatedAt = Date.now(); }
+  publicUpdateJob(job = this.updateJob) {
+    if (!job) return null;
+    return { id: job.id, target: job.target, phase: job.phase, registry: job.registry || '', active: UPDATE_JOB_ACTIVE.has(job.phase), startedAt: job.startedAt, updatedAt: job.updatedAt || job.startedAt, finishedAt: job.finishedAt || null, error: job.error || '', errorCode: job.errorCode || '', installed: job.installed || '' };
+  }
+  async persistUpdateJob(job) {
+    if (!job || this.closed) return;
+    try { await writeJsonAtomic(this.updateStateFile, { id: job.id, target: job.target, requestId: job.requestId, registry: job.registry || '', startedAt: job.startedAt, updatedAt: Date.now() }); }
+    catch (error) { this.warn('update state could not be persisted', error.message); }
+  }
+  clearPersistedUpdateJob() { try { rmSync(this.updateStateFile, { force: true }); } catch {} }
+  finishUpdateJob(job, phase, fields = {}) {
+    if (!job) return;
+    if (this.closed) return;
+    job.phase = phase; job.finishedAt = Date.now(); job.updatedAt = job.finishedAt;
+    if (fields.error !== undefined) job.error = fields.error;
+    if (fields.errorCode !== undefined) job.errorCode = fields.errorCode;
+    if (fields.installed !== undefined) job.installed = fields.installed;
+    this.clearPersistedUpdateJob();
+  }
+  async ensureUpdateJobRestored() {
+    if (this.updateRestoreChecked) return;
+    this.updateRestoreChecked = true;
     try {
-      const result = await pm.updateBundle('whale-voice-call', version, { registry: info.registry || undefined, requestId });
+      const saved = await readJsonFile(this.updateStateFile, null);
+      if (!saved || typeof saved !== 'object' || !saved.target || !saved.requestId) return;
+      const startedAt = Number(saved.startedAt) || 0;
+      if (!startedAt || Date.now() - startedAt > 30 * 60 * 1000) { this.clearPersistedUpdateJob(); return; }
+      if (this.updateJob && UPDATE_JOB_ACTIVE.has(this.updateJob.phase)) return;
+      const registry = normalizeRegistryUrl(saved.registry) || '';
+      const job = { id: String(saved.id || newId('upd')), target: String(saved.target), requestId: String(saved.requestId), requestedRegistry: registry, registry, phase: 'confirming', startedAt, updatedAt: Date.now(), finishedAt: null, error: '', errorCode: '', installed: '' };
+      this.updateJob = job;
+      this.updateJobPromise = this.confirmRestoredUpdate(job).catch(error => { if (!this.closed) this.finishUpdateJob(job, 'failure', { error: error && error.message || String(error), errorCode: 'UPDATE_FAILED' }); });
+    } catch (error) { this.warn('saved update state could not be restored', error.message); }
+  }
+  async confirmRestoredUpdate(job) {
+    const pm = this.pluginManagerService();
+    try { if (pm && typeof pm.waitForInstall === 'function') await pm.waitForInstall(job.requestId); } catch (error) { this.warn('waiting for restored update failed', error.message); }
+    if (this.closed) return;
+    const current = await this.currentVersion();
+    if (compareSemver(current, job.target) >= 0) { this.finishUpdateJob(job, 'success', { installed: current }); return; }
+    this.finishUpdateJob(job, 'failure', { error: '更新没有完成，旧版本仍在使用。请重试或手动下载最新版本。', errorCode: 'UPDATE_FAILED' });
+  }
+  async updateStatus() {
+    await this.ready;
+    await this.ensureUpdateJobRestored();
+    return { job: this.publicUpdateJob(), current: await this.currentVersion(), serverNow: Date.now() };
+  }
+  async runUpdateJob(job, pm) {
+    try {
+      await this.persistUpdateJob(job);
+      let target = job.target;
+      let picked = null;
+      try { picked = await this.selectUpdateRegistry(await this.updateRegistryCandidates(pm), { targetVersion: target, timeoutMs: this.updateProbeTimeout() }); } catch (error) { this.warn('update channel probe failed', error.message); }
+      if (!target) {
+        if (picked && picked.latest) target = picked.latest;
+        else if (typeof pm.listVersions === 'function') {
+          let info = null;
+          try { info = await pm.listVersions('whale-voice-call', {}, typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(this.updateCheckTimeout()) : undefined); } catch {}
+          if (info && info.status === 'listed' && Array.isArray(info.versions)) {
+            for (const item of info.versions) { const version = String(item && item.version || ''); if (parseSemver(version) && (!target || compareSemver(version, target) > 0)) target = version; }
+            const infoRegistry = normalizeRegistryUrl(info.registry); if (infoRegistry && !job.registry) job.registry = infoRegistry;
+          } else {
+            const reason = info && (info.reason || info.problem) || '未能读取可用版本';
+            throw new AppError('NOT_UPDATABLE', '当前插件无法自动更新：' + reason + '。' + (info && info.reason ? '' : '请手动下载最新版本。'));
+          }
+        }
+        if (!target) throw new AppError('NO_UPDATE_VERSION', '没有找到可用的新版本。');
+        job.target = target; job.updatedAt = Date.now();
+      }
+      const current = await this.currentVersion();
+      if (!parseSemver(target) || compareSemver(target, current) <= 0) throw new AppError('UP_TO_DATE', '当前已经是最新版本。');
+      let registry = job.requestedRegistry || (picked && picked.registry) || job.registry || '';
+      if (picked) {
+        const withTarget = (picked.candidates || []).filter(item => item.ok && item.version && compareSemver(item.version, target) >= 0).sort((a, b) => a.latencyMs - b.latencyMs)[0];
+        if (withTarget) registry = withTarget.registry; else if (picked.registry) registry = picked.registry;
+      }
+      job.registry = registry; job.updatedAt = Date.now();
+      this.setUpdateJobPhase(job, 'checking');
+      await this.persistUpdateJob(job);
+      const result = await pm.updateBundle('whale-voice-call', target, { ...(registry ? { registry } : {}), requestId: job.requestId });
+      if (this.closed) return { updated: false, version: '', error: 'plugin reloaded during update' };
       const change = result && result.result;
       const failed = result && Object.prototype.hasOwnProperty.call(result, 'step')
         ? result.step !== 'install' || !change || change.application === 'failed' || change.application === 'cancelled'
@@ -1593,11 +1761,36 @@ export class VoiceCallHost {
       if (failed) {
         const detail = change && change.error && (change.error.message || change.error.diagnostic) || (result && result.step ? '停在步骤 ' + result.step : '没有拿到更新结果');
         const restored = result && result.restore && result.restore.application !== 'failed' && result.restore.application !== 'cancelled' ? '（已恢复旧版本）' : '';
-        throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + detail + restored + '。请手动下载最新版本。');
+        const at = change && change.failedAt ? '（失败位置：' + String(change.failedAt) + '）' : '';
+        throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + detail + restored + at + '。请手动下载最新版本。');
       }
-      return { updated: true, version, result };
-    } catch (error) { if (error instanceof AppError) throw error; throw new AppError('UPDATE_FAILED', 'DSH 自动更新失败：' + (error && error.message || String(error))); }
+      this.finishUpdateJob(job, 'success', { installed: target });
+      return { updated: true, version: target, result };
+    } catch (error) {
+      if (this.closed) return { updated: false, version: '', error: 'plugin reloaded during update' };
+      const code = error instanceof AppError ? error.code : 'UPDATE_FAILED';
+      const message = error instanceof AppError ? error.message : 'DSH 自动更新失败：' + (error && error.message || String(error));
+      this.finishUpdateJob(job, 'failure', { error: message, errorCode: code });
+      return { updated: false, version: '', error: message };
+    }
   }
+  /** Start a background update job and return at once; poll update.status for progress. */
+  async applyUpdate(payload = {}) {
+    await this.ready;
+    await this.ensureUpdateJobRestored();
+    const pm = this.pluginManagerService();
+    if (!pm || typeof pm.updateBundle !== 'function') throw new AppError('UPDATE_UNAVAILABLE', '当前 DSH 插件管理接口不可用，无法自动更新。');
+    if (this.updateJob && UPDATE_JOB_ACTIVE.has(this.updateJob.phase)) return { accepted: true, reused: true, job: this.publicUpdateJob(this.updateJob) };
+    const target = String(payload.version || '').trim();
+    if (target && !parseSemver(target)) throw new AppError('BAD_UPDATE_VERSION', '更新版本号格式不正确。');
+    const requestedRegistry = normalizeRegistryUrl(payload.registry || '');
+    const job = { id: newId('upd'), target, requestId: randomUUID(), requestedRegistry, registry: requestedRegistry, phase: 'starting', startedAt: Date.now(), updatedAt: Date.now(), finishedAt: null, error: '', errorCode: '', installed: '' };
+    this.updateJob = job;
+    this.installUpdateRuntime();
+    this.updateJobPromise = this.runUpdateJob(job, pm).catch(error => { if (!this.closed) this.finishUpdateJob(job, 'failure', { error: error && error.message || String(error), errorCode: 'UPDATE_FAILED' }); });
+    return { accepted: true, reused: false, job: this.publicUpdateJob(job) };
+  }
+
   async bootstrap(payload = {}) {
     await this.ready;
     if (this.phoneHttpsPromise) { try { await this.phoneHttpsPromise; } catch {} }
@@ -1768,6 +1961,7 @@ export class VoiceCallHost {
       case 'settings.save': return this.saveSettings(payload);
       case 'update.check': return this.checkForUpdate();
       case 'update.apply': return this.applyUpdate(payload);
+      case 'update.status': return this.updateStatus();
       case 'memory.read': return this.memoryRead(payload);
       case 'memory.save': return this.memorySave(payload);
       case 'memory.undo': return this.memoryUndo(payload);

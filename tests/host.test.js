@@ -650,34 +650,117 @@ test('post-call follow-up decides privately, sends at most one text, cancels on 
 });
 
 
-test('update check and DSH update apply are wired through pluginManager', async () => {
-  const dir = await makeDir(); const updates = [];
+test('update check picks the fastest healthy registry and update runs as a background job', async () => {
+  const dir = await makeDir(); const updates = []; const listCalls = []; let probeMode = 'same';
+  const jsonResponse = (data, ok = true, status = 200) => ({ ok, status, json: async () => data });
+  const fetchImpl = async (url) => {
+    if (url.startsWith('https://registry.npmjs.org/')) {
+      await new Promise(resolve => setTimeout(resolve, probeMode === 'lag' ? 5 : 40));
+      return jsonResponse({ version: probeMode === 'lag' ? '0.2.1' : '0.2.0' });
+    }
+    if (url.startsWith('https://registry.npmmirror.com/')) {
+      await new Promise(resolve => setTimeout(resolve, probeMode === 'lag' ? 30 : 5));
+      return jsonResponse({ version: '0.2.0' });
+    }
+    if (url.includes('api.github.com')) return jsonResponse({}, false, 404);
+    throw new Error('unexpected fetch ' + url);
+  };
   const pluginManager = {
-    listVersions: async (name, options) => ({ status: 'listed', installed: '0.1.0', registry: 'https://registry.example/', versions: [{ version: '0.1.0' }, { version: '0.2.0' }] }),
+    registries: async () => ({ registry: null, fallbackRegistries: ['https://registry.npmmirror.com/'], resolved: 'https://registry.npmjs.org/' }),
+    listVersions: async (name, options) => { listCalls.push(options || {}); return { status: 'listed', installed: '0.1.0', registry: (options && options.registry) || 'https://registry.npmjs.org/', versions: [{ version: '0.1.0' }, { version: '0.2.0' }] }; },
     updateBundle: async (name, version, options) => { updates.push({ name, version, options }); return { from: '0.1.0', to: version, step: 'install', result: { ok: true } }; },
   };
   const ctx = { get: (name) => name === 'pluginManager' ? pluginManager : undefined };
-  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true, fetchImpl, updateProbeTimeoutMs: 250, updateCheckTimeoutMs: 500 });
   try {
     await host.ready;
     const packageVersion = JSON.parse(await fs.readFile(path.join(process.cwd(), 'package.json'), 'utf8')).version;
+    probeMode = 'same';
+    const chosen = await host.selectUpdateRegistry(['https://registry.npmjs.org/', 'https://registry.npmmirror.com/'], { timeoutMs: 250 });
+    assert.equal(chosen.registry, 'https://registry.npmmirror.com/', 'the faster healthy registry wins when versions match');
+    probeMode = 'lag';
+    const lagged = await host.selectUpdateRegistry(['https://registry.npmjs.org/', 'https://registry.npmmirror.com/'], { timeoutMs: 250 });
+    assert.equal(lagged.registry, 'https://registry.npmjs.org/', 'a registry carrying a newer version wins even when the mirror is faster');
+    assert.equal(lagged.latest, '0.2.1');
+    probeMode = 'same';
     const checked = await host.dispatch('update.check', {});
-    assert.equal(checked.current, packageVersion); assert.equal(checked.latest, '0.2.0'); assert.equal(checked.updateAvailable, true); assert.equal(checked.updatable, true);
+    assert.equal(checked.current, packageVersion); assert.equal(checked.latest, '0.2.0'); assert.equal(checked.updateAvailable, true); assert.equal(checked.updatable, true); assert.equal(checked.source, 'dsh');
+    assert.equal(checked.registry, 'https://registry.npmmirror.com/');
+    assert.equal(listCalls[listCalls.length - 1].registry, 'https://registry.npmmirror.com/', 'DSH checks versions against the probed registry');
     const current = await host.dispatch('update.current', {});
     assert.equal(current.version, packageVersion);
+    const startedAt = Date.now();
     const applied = await host.dispatch('update.apply', { version: '0.2.0' });
-    assert.equal(applied.updated, true); assert.equal(updates.length, 1); assert.equal(updates[0].version, '0.2.0');
+    assert.equal(applied.accepted, true); assert.ok(applied.job && applied.job.phase, 'dispatch returns immediately with a job');
+    assert.ok(Date.now() - startedAt < 300, 'update.apply does not wait for the install');
+    await host.updateJobPromise;
+    const status = await host.dispatch('update.status', {});
+    assert.equal(status.job.phase, 'success'); assert.equal(status.job.active, false); assert.equal(status.job.installed, '0.2.0');
+    assert.equal(updates.length, 1); assert.equal(updates[0].version, '0.2.0');
+    assert.equal(updates[0].options.registry, 'https://registry.npmmirror.com/');
     assert.match(updates[0].options.requestId, /^[0-9a-f-]{36}$/);
-    pluginManager.updateBundle = async () => ({ from: packageVersion, to: '0.2.0', step: 'install', result: { application: 'failed', error: { code: 'operation-error', diagnostic: 'registry exploded' } }, restore: { application: 'applied' } });
-    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_FAILED' && /registry exploded/.test(error.message) && /请手动下载/.test(error.message) && /已恢复旧版本/.test(error.message));
+    pluginManager.updateBundle = async (name, version, options) => { updates.push({ name, version, options }); return { from: '0.1.0', to: version, step: 'install', result: { application: 'failed', error: { code: 'operation-error', diagnostic: 'registry exploded' } }, restore: { application: 'applied' } }; };
+    const failedDispatch = await host.dispatch('update.apply', { version: '0.2.0' });
+    assert.equal(failedDispatch.accepted, true);
+    await host.updateJobPromise;
+    const failedStatus = await host.dispatch('update.status', {});
+    assert.equal(failedStatus.job.phase, 'failure'); assert.match(failedStatus.job.error, /registry exploded/); assert.match(failedStatus.job.error, /请手动下载/); assert.match(failedStatus.job.error, /已恢复旧版本/);
+    assert.equal(failedStatus.job.errorCode, 'UPDATE_FAILED');
+    assert.equal(failedStatus.job.registry, 'https://registry.npmmirror.com/');
     pluginManager.updateBundle = async () => ({ from: packageVersion, to: '0.2.0', step: 'remove', result: { application: 'failed', error: { message: 'remove failed' } } });
-    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_FAILED' && /remove failed/.test(error.message));
+    await host.dispatch('update.apply', { version: '0.2.0' }); await host.updateJobPromise;
+    assert.match((await host.dispatch('update.status', {})).job.error, /remove failed/);
     pluginManager.updateBundle = async () => { throw new Error('network down'); };
-    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_FAILED' && /network down/.test(error.message));
+    await host.dispatch('update.apply', { version: '0.2.0' }); await host.updateJobPromise;
+    const thrown = (await host.dispatch('update.status', {})).job;
+    assert.equal(thrown.phase, 'failure'); assert.match(thrown.error, /network down/);
+    host.options.fetchImpl = async () => { throw new Error('offline'); };
+    pluginManager.listVersions = async (name, options) => { listCalls.push(options || {}); return { status: 'listed', installed: '0.1.0', registry: 'https://registry.npmjs.org/', versions: [{ version: '0.1.0' }, { version: '0.2.0' }] }; };
+    const fallback = await host.dispatch('update.check', {});
+    assert.equal(fallback.updatable, true); assert.equal(fallback.latest, '0.2.0');
+    assert.equal(listCalls[listCalls.length - 1].registry, undefined, 'no registry is forced when every probe fails');
     pluginManager.listVersions = async () => ({ status: 'refused', problem: 'not-updatable', reason: '本地安装' });
+    host.options.fetchImpl = fetchImpl;
     const local = await host.dispatch('update.check', {});
     assert.equal(local.updatable, false); assert.match(local.reason, /本地|插件市场|非/);
-    await assert.rejects(() => host.dispatch('update.apply', {}), error => error.code === 'NOT_UPDATABLE');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('an interrupted update job is restored from disk and confirmed after the plugin reloads', async () => {
+  const dir = await makeDir();
+  const stateFile = path.join(dir, 'update-state.json');
+  await fs.writeFile(stateFile, JSON.stringify({ id: 'upd-restore', target: '0.2.0', requestId: 'req-restore', registry: 'https://registry.npmmirror.com/', startedAt: Date.now() }), 'utf8');
+  let waited = '';
+  const pluginManager = { waitForInstall: async (requestId) => { waited = requestId; await new Promise(resolve => setTimeout(resolve, 25)); return null; } };
+  const host = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? pluginManager : undefined }, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    host.currentVersion = async () => '0.2.0';
+    const status = await host.updateStatus();
+    assert.equal(status.job.phase, 'confirming'); assert.equal(status.job.target, '0.2.0'); assert.equal(status.job.registry, 'https://registry.npmmirror.com/');
+    await host.updateJobPromise;
+    const done = await host.updateStatus();
+    assert.equal(done.job.phase, 'success'); assert.equal(done.job.installed, '0.2.0'); assert.equal(waited, 'req-restore');
+    await assert.rejects(() => fs.access(stateFile), 'persisted update state is cleared once confirmed');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+  const dir2 = await makeDir();
+  const stateFile2 = path.join(dir2, 'update-state.json');
+  await fs.writeFile(stateFile2, JSON.stringify({ id: 'upd-restore-fail', target: '9.9.9', requestId: 'req-restore-fail', registry: '', startedAt: Date.now() }), 'utf8');
+  const host2 = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? { waitForInstall: async () => null } : undefined }, { dataDir: dir2, disableScheduler: true });
+  try {
+    await host2.ready;
+    await host2.updateStatus();
+    await host2.updateJobPromise;
+    const failed = await host2.updateStatus();
+    assert.equal(failed.job.phase, 'failure'); assert.match(failed.job.error, /旧版本仍在使用/);
+  } finally { host2.dispose(); await fs.rm(dir2, { recursive: true, force: true }); }
+});
+
+test('update.apply reports an unavailable plugin manager cleanly', async () => {
+  const dir = await makeDir(); const host = new VoiceCallHost({}, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    await assert.rejects(() => host.dispatch('update.apply', { version: '0.2.0' }), error => error.code === 'UPDATE_UNAVAILABLE');
   } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

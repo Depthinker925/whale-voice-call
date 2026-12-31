@@ -2,6 +2,15 @@
 
 # Registro de alterações
 
+## 0.1.6 — 2026-12-31
+
+### Correções e melhorias
+
+- Atualização em segundo plano: as atualizações agora rodam como uma tarefa em segundo plano do host; o aviso de progresso vira uma pequena notificação de canto que pode ser ocultada sem bloquear nem cobrir o DSH, e é retomada do estado salvo após recarregar a página.
+- Canal de atualização adaptativo: antes de atualizar, o registro oficial do npm, o espelho npmmirror e os registros configurados são sondados em paralelo; escolhe-se o registro mais rápido que contém a versão de destino, evitando que uma fonte lenta trave a atualização.
+- Status da atualização: `update.apply` retorna uma tarefa imediatamente; o novo `update.status` fornece consultas de progresso e fases (seleção de canal, verificação, desinstalação, instalação, restauração e confirmação). O progresso sobrevive ao recarregamento a quente do plugin e a versão exibida é atualizada ao concluir.
+- Versão elevada para `0.1.6`.
+
 ## 0.1.5 — 2026-12-31
 
 ### Novidades e melhorias

@@ -2,6 +2,15 @@
 
 # Changelog
 
+## 0.1.6 — 2026-12-31
+
+### Fixed and Improved
+
+- Background updates: updates now run as a background host job; the progress notice shrinks to a corner toast that can be hidden without blocking or covering DSH, and resumes from persisted state after a page reload.
+- Adaptive update channel: before updating, npm’s official registry, the npmmirror mirror and configured registries are probed in parallel, and the fastest registry carrying the target version is chosen, so a slow source no longer stalls the update.
+- Update status: `update.apply` returns a job immediately; a new `update.status` endpoint provides polling and phase progress (channel selection, check, remove, install, restore, confirm). Progress survives a hot plugin reload, and the version display refreshes when the update completes.
+- Bumped the version to `0.1.6`.
+
 ## 0.1.5 — 2026-12-31
 
 ### Added and Improved

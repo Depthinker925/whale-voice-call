@@ -267,10 +267,16 @@ test('cards cover calls and text dialogues, exclude blank calls and use six orig
   assert.ok(wrapSvgText('今天天气很好，我们聊了很久。', 10).every(line => line.length <= 11));
 });
 
-test('version display and update dialog use the live plugin version and explicit failure guidance', () => {
+test('update UI runs in the background without blocking, polls status and shows the chosen channel', () => {
   const source = fs.readFileSync(path.join(process.cwd(), 'src', 'client.js'), 'utf8');
   assert.ok(source.includes("api('update.current')") && !source.includes("current: '0.1.0'") && !source.includes("|| '0.1.0'"), 'settings version comes from the live plugin version rather than a hardcoded fallback');
-  assert.ok(source.includes('wvc-update-overlay') && source.includes("showUpdateOverlay({ phase: 'running'") && source.includes("showUpdateOverlay({ phase: 'success'") && source.includes("showUpdateOverlay({ phase: 'failure'"), 'update opens a persistent progress overlay and reports success and failure');
+  assert.ok(source.includes("updateOverlay.id = 'wvc-update-toast'") && source.includes("setAttribute('role', 'status')") && source.includes("setAttribute('aria-live', 'polite')") && source.includes('pointer-events:none') && source.includes('pointer-events:auto'), 'update notice is a non-blocking corner toast');
+  const updateBlock = source.slice(source.indexOf('function ensureUpdateOverlay'), source.indexOf('function VersionStatus'));
+  assert.ok(updateBlock.length > 1000 && !updateBlock.includes('aria-modal') && !updateBlock.includes('position:fixed;inset:0;z-index:99999;display:flex'), 'no full-screen modal or blocking backdrop remains');
+  assert.ok(source.includes("api('update.status')") && source.includes('followUpdateJob') && source.includes('resumeUpdateJob'), 'update progress is polled and resumes after a reload');
+  assert.ok(source.includes('hideUpdateToast') && source.includes("tr('隐藏')") && source.includes('正在后台更新到 {target}，你可以继续使用 DSH；隐藏提示不会中断更新。'), 'background updates can be hidden without interrupting them');
+  assert.ok(source.includes("tr('npm 官方源')") && source.includes("tr('npmmirror 镜像')") && source.includes('更新渠道：{channel}'), 'the auto-selected update channel is shown to the user');
+  assert.ok(source.includes("showUpdateOverlay({ phase: 'success'") && source.includes("showUpdateOverlay({ phase: 'failure'"), 'success and failure are reported');
   assert.ok(source.includes("tr('请手动下载最新版本')") && source.includes("tr('手动下载')"), 'failed updates additionally tell the user to download manually');
 });
 
@@ -300,6 +306,7 @@ test('all DSH locales, translated docs and language selectors are present', () =
     assert.ok(readme.includes('space.bilibili.com/3546624609486931') && readme.includes('github.com/Depthinker925'), 'localized README keeps the author links: ' + lang);
     const localizedChangelog = fs.readFileSync(path.join(root, 'CHANGELOG.' + lang + '.md'), 'utf8');
     assert.ok(localizedChangelog.includes('## 0.1.5'), 'localized changelog has 0.1.5 entry: ' + lang);
+    assert.ok(localizedChangelog.includes('## 0.1.6'), 'localized changelog has 0.1.6 entry: ' + lang);
     assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
     assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
     for (const kind of ['NOTICE', 'CHANGELOG']) {
@@ -313,6 +320,7 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(changelog.startsWith('[简体中文](CHANGELOG.md)'), 'CHANGELOG opens with its language selector');
   assert.ok(changelog.includes('## 0.1.4'), '0.1.4 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.5'), '0.1.5 changelog entry exists');
+  assert.ok(changelog.includes('## 0.1.6'), '0.1.6 changelog entry exists');
   const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
   assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');

@@ -406,7 +406,8 @@ test('plugin registers all DSH locale dictionaries and switches UI copy without 
   const baseKeys = Object.keys(dicts[namespace].zh).sort();
   assert.ok(baseKeys.length >= 397, 'new file-reading copy is included');
   for (const language of Object.keys(dicts[namespace])) assert.deepEqual(Object.keys(dicts[namespace][language]).sort(), baseKeys, 'complete dictionary for ' + language);
-  for (const key of ['AI 文件读取', '禁止', '仅工作区', '指定文件夹', '完全允许', '指定文件夹路径']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'translated key: ' + key);
+  for (const key of ['AI 文件读取', '禁止', '仅工作区', '指定文件夹', '完全允许', '指定文件夹路径', '隐藏', 'npm 官方源', 'npmmirror 镜像', '正在后台更新到 {target}，你可以继续使用 DSH；隐藏提示不会中断更新。', '更新渠道：{channel}']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'translated key: ' + key);
+  active = 'en'; assert.equal(mod.__test.tr('隐藏'), 'Hide'); assert.equal(mod.__test.tr('npm 官方源'), 'npm official registry'); assert.equal(mod.__test.tr('npmmirror 镜像'), 'npmmirror mirror');
   active = 'en'; assert.equal(mod.__test.tr('AI 文件读取'), 'AI file reading'); assert.equal(mod.__test.tr('仅工作区'), 'Workspace only');
   active = 'ja'; assert.equal(mod.__test.tr('指定文件夹'), '指定フォルダー');
   active = 'zh';
