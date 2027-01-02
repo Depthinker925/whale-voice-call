@@ -5,6 +5,8 @@
 
 ## 0. 本项目许可（Apache-2.0）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - 本仓库中由 Depthinker 创作的插件源代码（`index.js`、`src/`、`tests/`、`scripts/`、`docs/` 等）采用 **Apache License 2.0**，全文见根目录 `LICENSE`。Copyright 2026 Depthinker。
 - **不在 Apache-2.0 授权范围内的资产**：
   - `assets/live2d/dafeiyu/` 内的大肥鱼 Live2D 模型（原画及拆分：神宫凉子；Live2D 建模：霓虹猫_NeonNeko）仍归原作者/权利人所有，适用作者的许可与署名要求；见第 4 节。
@@ -21,6 +23,8 @@
 - `scripts/build-live2d-vendor.mjs`：可重复构建脚本（仅开发/构建时使用）。
 
 ## 1. 已打包进 `vendor/live2d-vendor.js` 的第三方组件
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 | 组件 | 版本 | 许可 | 版权声明 | 角色 |
 | --- | --- | --- | --- | --- |
@@ -44,11 +48,15 @@
 
 ## 2. 仅构建期使用（不进入 vendor 运行时）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 | 组件 | 版本 | 许可 | 版权声明 | 说明 |
 | --- | --- | --- | --- | --- |
 | [esbuild](https://github.com/evanw/esbuild) | 0.28.2 | MIT | Copyright (c) 2020 Evan Wallace | 仅作为 devDependency 用于把入口打包压缩为单文件 IIFE；不进入 `vendor/live2d-vendor.js`，插件运行时不需要 esbuild。其平台二进制包（如 `@esbuild/win32-x64@0.28.2`）同样仅在构建期使用 |
 
 ## 3. Live2D Cubism Core（不随插件分发）
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 - **未打包、未存入本仓库**：`vendor/live2d-vendor.js` 不包含 Live2D Cubism Core 的代码，仓库中也没有 `live2dcubismcore.min.js`。
 - **加载顺序**：浏览器必须先加载官方 Live2D Cubism Core，使 `window.Live2DCubismCore` 存在，然后再加载本 vendor；否则引擎在模块求值时会抛出 `Could not find Cubism runtime. This plugin requires live2dcubismcore.js to be loaded.`。
@@ -60,6 +68,8 @@
 
 ## 4. Live2D 模型「大肥鱼」（经作者许可随仓库附带）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - **模型位置**：`assets/live2d/dafeiyu/`，随本仓库与本插件包附带；仅保留插件运行所需文件（`.model3.json`、`.moc3`、物理与显示配置、5 张纹理、表情、动作与静态预览图）。
 - **许可更新**：模型原作者的使用须知禁止擅自重新分发完整模型文件。2026-12-29，模型作者**神宫凉子**通过 B 站私信确认，允许在 `whale-voice-call` 开源仓库中附带该模型；作者同时说明，大肥鱼模型上架于 **B 站工房橱窗**，并非 B 站会员购。此前“模型不随插件分发”的说明由本轮起更新为本节。
 - **模型署名**：模型名称 DeepSeek-chan（大肥鱼）；**原画及拆分：神宫凉子；Live2D 建模：霓虹猫_NeonNeko；模型来源：神宫凉子免费配布模型**。
@@ -67,6 +77,8 @@
 - Live2D Cubism Core 仍不随仓库分发，插件运行时只从 Live2D 官方站点获取并缓存到最后一次下载位置；见第 3 节。
 
 ## 5. 构建与校验方式
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ```bash
 # 安装依赖（devDependencies 已在 package.json 中精确锁定）
@@ -92,6 +104,8 @@ node scripts/build-live2d-vendor.mjs
 ```
 
 ## 6. 许可全文
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### MIT License
 
@@ -175,11 +189,11 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## 7. 去 AI 味技能来源（MIT）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 `src/voice-style.js` 把以下两个技能包提炼为适合日常聊天与电话短回复的风格约束，随系统提示生效：
 
 - **Humanizer-zh**，2026-09-23 修订，Copyright (c) 2026 歸藏，MIT License。
 - **Humanizer 5.0.2**，Copyright (c) 2025 Siqi Chen，MIT License。
 
 两篇完整原文与各自的许可副本保存在仓库的 `docs/humanizer/`；两者均使用上文第 6 节列出的 MIT License 条款。运行时不发送完整原文，只使用 `src/voice-style.js` 中的精简规则。
-
-- **以上内容由DeepSeek-V4.1-Flash-1214代写**

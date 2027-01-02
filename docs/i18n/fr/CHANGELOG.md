@@ -2,7 +2,21 @@
 
 # Journal des modifications
 
+## 0.1.11 — 2027-01-02
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
+### Nouveautés et corrections
+
+- Mode de restauration : dans Paramètres → Appels et son, ajout d’un « Mode de restauration » ; il identifie automatiquement les modes disponibles du DSH actuel (mode agent, mode chat, mode hérité/standard, mode minimal et autres préréglages de plugins) et permet, en choisissant une session Whale Voice Call existante, de revenir en un clic au mode sélectionné ; compatible avec la liaison de préréglage des sessions déjà commencées, il retire au passage l’invite du mode Whale Voice Call, les restrictions d’outils et le garde-fou du niveau de raisonnement, lève le verrou du niveau de raisonnement et rétablit Max selon la valeur par défaut du modèle (Max pour DeepSeek) ; le mode Whale Voice Call reste fixé sur off
+- Nouvelle tentative de mise à jour : le message d’échec de mise à jour ajoute le bouton « Réessayer », qui sonde à nouveau les lignes réseau et choisit automatiquement le canal optimal ; le téléchargement manuel et la fermeture restent disponibles
+- Nettoyage des rappels de sécurité : les restrictions de type sécurité/confidentialité injectées dans l’invite ainsi que les rappels de sécurité de l’extraction de mémoire sont retirés ; la vérification est laissée au modèle lui-même et aux stratégies d’outils à l’exécution
+- Confirmation du listage de répertoires : la capacité de navigation en lecture seule `list_dir` existe déjà et est conservée ; elle permet de lister les noms et types des fichiers d’un répertoire spécifié dans la portée de répertoires autorisée (espace de travail, dossier choisi ou tout autoriser)
+- Version portée à `0.1.11`.
+
 ## 0.1.10 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Corrections et ajustements
 
@@ -12,6 +26,8 @@
 - Version portée à `0.1.10`.
 
 ## 0.1.9 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Corrections et ajustements
 
@@ -23,6 +39,8 @@
 
 ## 0.1.8 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Corrections et améliorations
 
 - Longueur des réponses : les « segments » sont comptés aux virgules et aux ponctuations de fin de phrase, avec 2 à 3 segments par défaut et un plafond absolu de 4 segments ; les trois niveaux (invite, exemples et flux de sortie) agissent simultanément, de sorte que le chat texte comme la lecture en appel ne produisent plus de longues réponses de 4 à 6 segments, tout en conservant une réponse chaleureuse et naturelle.
@@ -31,6 +49,8 @@
 - Version portée à `0.1.8`.
 
 ## 0.1.7 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Nouveautés et améliorations
 
@@ -43,6 +63,8 @@
 
 ## 0.1.6 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Corrections et améliorations
 
 - Mise à jour en arrière-plan : les mises à jour s’exécutent désormais comme une tâche d’arrière-plan de l’hôte ; l’avis de progression devient une petite notification dans un coin, masquable, sans bloquer ni recouvrir DSH, et reprend depuis l’état enregistré après un rechargement de la page.
@@ -52,6 +74,8 @@
 
 ## 0.1.5 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Nouveautés et améliorations
 
 - Lecture de fichiers par l'IA : ajout de quatre niveaux d'accès en lecture seule aux fichiers (Désactivée / Espace de travail uniquement (par défaut) / Dossier choisi / Tout autoriser) ; l'IA peut décider elle-même s'il faut lire, seul l'outil `read` en lecture seule est exposé, et les outils d'écriture, d'édition, de patch, de terminal et d'exécution de code restent toujours désactivés.
@@ -60,6 +84,8 @@
 - README : formulation condensée et passage à un style encyclopédique rigoureux, avec ajout des explications sur la lecture de fichiers par l'IA, la confidentialité et les frontières d'accès ; mise à jour synchronisée des README multilingues, du journal des modifications et de la description des métadonnées du plugin.
 
 ## 0.1.4 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Nouveautés et améliorations
 
@@ -71,6 +97,8 @@
 
 ## 0.1.3 — 2026-12-30
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Nouveautés et améliorations
 
 - Accès depuis le téléphone : le badge vert devient « Accès téléphone - cliquer pour copier le lien » ; un clic copie la passerelle HTTPS locale, et si elle n'est pas prête, le lien réseau local de dsh-pocket est copié à la place ; l'entrée vers la fenêtre d'explication est conservée.
@@ -80,6 +108,8 @@
 - README synchronisé avec les ports d'accès mobile, la multiplateforme et la compatibilité DSH, et la section « Le mot de Dafeiyu » (大肥鱼的话) a été mise à jour.
 
 ## 0.1.2 — 2026-12-30
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Corrections et améliorations
 
@@ -93,6 +123,8 @@
 
 ## 0.1.1 — 2026-12-30
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Corrections
 
 - Correction de l'affichage des six cartes de style dans la section « Interface réelle » du README : les barres obliques inverses `\` des chemins d'image sont remplacées par des barres obliques `/`.
@@ -103,6 +135,8 @@
 - Ajout de ce fichier de journal des modifications.
 
 ## 0.1.0 — 2026-12-30
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 Première version publique.
 

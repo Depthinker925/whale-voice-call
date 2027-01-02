@@ -2,7 +2,21 @@
 
 # Changelog
 
+## 0.1.11 — 2027-01-02
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
+### Added and Fixed
+
+- Restore mode: a new "Restore mode" in Settings → Calls & Sound automatically detects the modes available in the current DSH (Agent mode, Chat mode, Traditional/Standard mode, Minimal mode, and other plugin presets) and lets you choose an existing Whale Voice Call session to switch back to the selected mode in one click; it is compatible with the preset binding of sessions that have already started, removes the Whale Voice Call mode's prompt, tool restrictions, and thinking-level guard in sync, lifts the thinking-level lock, and resets the thinking level to the model default, Max (Max for DeepSeek); within Whale Voice Call mode it stays fixed at off
+- Update retry: the update failure notice gains a "Retry" button, which probes the routes again and automatically selects the best channel; manual download and close are kept
+- Safety-prompt cleanup: removed the safety/confidentiality-style restrictions injected into the prompt and the safety hints in memory extraction, leaving this to the model's own review and runtime tool policy constraints
+- Directory listing confirmation: the read-only directory browsing capability of `list_dir` already exists and is retained; it can list the file names and types of a specified directory within the allowed directory scope (workspace, selected folder, or everything allowed)
+- Bumped the version to `0.1.11`
+
 ## 0.1.10 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Fixed and Adjusted
 
@@ -12,6 +26,8 @@
 - Bumped the version to `0.1.10`
 
 ## 0.1.9 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Fixed and Adjusted
 
@@ -23,6 +39,8 @@
 
 ## 0.1.8 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Fixed and Improved
 
 - Reply length: clauses are counted at commas or sentence-ending punctuation, with a default of 2–3 clauses and a hard cap of 4; the prompt, examples, and output stream all enforce this at the same time, so neither text chat nor spoken replies in calls produce 4–6-clause replies anymore, while the warm, natural tone of the responses is preserved.
@@ -31,6 +49,8 @@
 - Bumped the version to `0.1.8`.
 
 ## 0.1.7 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Added and Improved
 
@@ -43,6 +63,8 @@
 
 ## 0.1.6 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Fixed and Improved
 
 - Background updates: updates now run as a background host job; the progress notice shrinks to a corner toast that can be hidden without blocking or covering DSH, and resumes from persisted state after a page reload.
@@ -52,6 +74,8 @@
 
 ## 0.1.5 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Added and Improved
 
 - AI File Reading: added four permission-based read-only file access levels (Disabled / Workspace only (default) / Selected folder / Everything allowed); the AI can decide on its own whether to read, and only the read-only `read` tool is exposed, while tools for writing, editing, patching, terminal access, and code execution are always disabled.
@@ -60,6 +84,8 @@
 - README: tightened the wording and moved to a rigorous encyclopedic style, with explanations of AI file reading, privacy, and access boundaries added; the multilingual READMEs, changelog, and plugin metadata description were updated in sync.
 
 ## 0.1.4 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Added and Improved
 
@@ -71,6 +97,8 @@
 
 ## 0.1.3 — 2026-12-30
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Added and Improved
 
 - Mobile access: the green-light badge changed to "Mobile Access - Click to Copy Link"; clicking it copies the local HTTPS entry, and if the entry is not ready it falls back to copying the dsh-pocket LAN link; the instructions dialog entry is retained.
@@ -80,6 +108,8 @@
 - README updated in sync with the mobile access port, cross-platform, and DSH compatibility notes, and "A Word from Dafeiyu" was updated.
 
 ## 0.1.2 — 2026-12-30
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Fixed and Improved
 
@@ -93,6 +123,8 @@
 
 ## 0.1.1 — 2026-12-30
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Fixed
 
 - Fixed the issue where the six style cards in the README "Real Interface" card display area could not be shown: backslashes `\` in image paths are changed to forward slashes `/`.
@@ -103,6 +135,8 @@
 - Added this changelog file.
 
 ## 0.1.0 — 2026-12-30
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 First public release.
 

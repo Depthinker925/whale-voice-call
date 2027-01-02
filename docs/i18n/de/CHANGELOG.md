@@ -2,7 +2,21 @@
 
 # Änderungsprotokoll
 
+## 0.1.11 — 2027-01-02
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
+### Neu und korrigiert
+
+- Wiederherstellungsmodus: Unter Einstellungen → Anrufe & Stimme gibt es nun einen „Wiederherstellungsmodus“, der automatisch die aktuell in DSH verfügbaren Modi (Agent-Modus, Chat-Modus, klassischer/Standard-Modus, Minimal-Modus und weitere Plugin-Presets) erkennt und es erlaubt, eine bestehende Whale-Voice-Call-Sitzung auszuwählen und mit einem Klick in den gewählten Modus zurückzuschalten; er ist mit der Preset-Bindung bereits begonnener Sitzungen kompatibel, entfernt zugleich die Prompts, Tool-Beschränkungen und den Denkstufen-Wächter des Whale-Voice-Call-Modus, hebt die Denkstufen-Sperre auf und setzt die Denkstufe gemäß Modellstandard wieder auf Max (bei DeepSeek Max); im Whale-Voice-Call-Modus bleibt sie weiterhin fest auf off
+- Update-Wiederholung: Der Fehlerhinweis bei einem fehlgeschlagenen Update enthält nun die Schaltfläche „Erneut versuchen“; der erneute Versuch prüft die Quellen erneut und wählt automatisch den optimalen Kanal; manuelles Herunterladen und Schließen bleiben erhalten
+- Sicherheitshinweise bereinigt: Die in die Prompts injizierten Sicherheits-/Geheimhaltungsbeschränkungen sowie die Sicherheitshinweise bei der Gedächtnisextraktion wurden entfernt; die Prüfung erfolgt durch das Modell selbst und die Tool-Strategie zur Laufzeit
+- Verzeichnisauflistung bestätigt: Die schreibgeschützte Verzeichnisanzeige mit `list_dir` ist bereits vorhanden und bleibt erhalten; sie unterstützt das Auflisten von Dateinamen und -typen eines angegebenen Verzeichnisses innerhalb des erlaubten Verzeichnisbereichs (Arbeitsbereich, ausgewählter Ordner oder alles erlaubt)
+- Version auf `0.1.11` angehoben.
+
 ## 0.1.10 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Korrekturen und Anpassungen
 
@@ -12,6 +26,8 @@
 - Version auf `0.1.10` angehoben.
 
 ## 0.1.9 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Korrekturen und Anpassungen
 
@@ -23,6 +39,8 @@
 
 ## 0.1.8 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Korrekturen und Verbesserungen
 
 - Antwortlänge: Als „Abschnitte“ werden durch Komma oder Satzschlusszeichen abgegrenzte Teile gezählt; standardmäßig 2–3 Abschnitte, harte Obergrenze 4 Abschnitte. Prompt, Beispiele und Ausgabestrom begrenzen dies gleichzeitig auf drei Ebenen, sodass lange Antworten mit 4–6 Abschnitten weder im Textchat noch bei der Sprachausgabe im Anruf mehr vorkommen, während der warme, natürliche Antwortton erhalten bleibt.
@@ -31,6 +49,8 @@
 - Version auf `0.1.8` angehoben.
 
 ## 0.1.7 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Neu und verbessert
 
@@ -43,6 +63,8 @@
 
 ## 0.1.6 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Korrekturen und Verbesserungen
 
 - Hintergrund-Updates: Updates laufen jetzt als Hintergrundaufgabe des Hosts; der Fortschrittshinweis wird zu einer kleinen, ausblendbaren Ecke-Benachrichtigung, die DSH weder blockiert noch verdeckt, und wird nach einem Seitenneuladen aus dem gespeicherten Status fortgesetzt.
@@ -52,6 +74,8 @@
 
 ## 0.1.5 — 2026-12-31
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Neu und verbessert
 
 - KI-Dateizugriff: Neue schreibgeschützte Dateizugriffe in vier Stufen (Verboten / Nur Arbeitsbereich (Standard) / Ausgewählter Ordner / Alles erlaubt); die KI kann selbst entscheiden, ob sie liest, freigegeben ist ausschließlich das schreibgeschützte Tool `read`; Tools zum Schreiben, Bearbeiten, Patchen, Terminal und Codeausführung usw. sind stets deaktiviert.
@@ -60,6 +84,8 @@
 - README: Formulierungen gestrafft und auf einen präzisen enzyklopädischen Stil umgestellt, Erläuterungen zu KI-Dateizugriff, Datenschutz und Zugriffsgrenzen ergänzt; mehrsprachige READMEs, Änderungsprotokoll und Plugin-Metadatenbeschreibung synchron aktualisiert.
 
 ## 0.1.4 — 2026-12-31
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Neu und verbessert
 
@@ -71,6 +97,8 @@
 
 ## 0.1.3 — 2026-12-30
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Neu und verbessert
 
 - Handy-Zugriff: Das grüne Badge zeigt nun „Handy-Zugriff – zum Kopieren des Links klicken“; ein Klick kopiert den lokalen HTTPS-Eingang, ist der Eingang nicht bereit, wird stattdessen der LAN-Link von dsh-pocket kopiert; der Einstieg zum Anleitungsdialog bleibt erhalten.
@@ -80,6 +108,8 @@
 - README synchron auf Handy-Zugriffsport, Plattformübergreifendheit und DSH-Kompatibilität aktualisiert und „Worte von 大肥鱼“ aktualisiert.
 
 ## 0.1.2 — 2026-12-30
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### Behoben und verbessert
 
@@ -93,6 +123,8 @@
 
 ## 0.1.1 — 2026-12-30
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 ### Behoben
 
 - Behebt das Problem, dass die sechs Stilkarten im Kartenbereich „Echte Oberfläche“ der README nicht angezeigt werden konnten: Backslashes `\` in den Bildpfaden wurden durch Schrägstriche `/` ersetzt.
@@ -103,6 +135,8 @@
 - Diese Änderungsprotokolldatei neu hinzugefügt.
 
 ## 0.1.0 — 2026-12-30
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 Erste öffentliche Version.
 

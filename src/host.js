@@ -305,6 +305,39 @@ export class VoiceCallHost {
     try { return typeof this.ctx.get === 'function' ? this.ctx.get('agentPresets') : this.ctx.agentPresets; }
     catch { return undefined; }
   }
+  /** All session modes currently available on this DSH install (including legacy and plugin presets), excluding this plugin. */
+  async availableModes() {
+    const presets = this.presetService();
+    if (!presets || typeof presets.list !== 'function') return [];
+    let rows = [];
+    try { rows = await presets.list(); } catch (error) { this.warn('preset list failed', error.message); return []; }
+    let defaultId = '';
+    try { if (typeof presets.defaultId === 'string') defaultId = presets.defaultId; } catch {}
+    return (Array.isArray(rows) ? rows : [])
+      .filter(row => row && typeof row.id === 'string' && row.id && row.id !== MODE_PRESET && !row.broken)
+      .map(row => ({ id: row.id, name: typeof row.name === 'string' ? row.name : '', description: typeof row.description === 'string' ? row.description : '', isDefault: row.id === defaultId }));
+  }
+  /** Pick the highest reasoning level a model advertises; prefer Max, then High, else the last available level. */
+  async reasoningEffortForRestore(provider, model, currentEffort = '') {
+    let resolved = false;
+    try {
+      const llm = typeof this.ctx.get === 'function' ? this.ctx.get('llm') : this.ctx.llm;
+      if (llm && typeof llm.resolveModelInfo === 'function') {
+        const info = await llm.resolveModelInfo(provider, model);
+        const reasons = info && info.reasoning && Array.isArray(info.reasoning.efforts) ? info.reasoning.efforts : [];
+        const ids = reasons.map(item => typeof item === 'string' ? item : item && item.id).filter(id => typeof id === 'string' && id);
+        resolved = true;
+        if (ids.includes('max')) return 'max';
+        if (ids.includes('high')) return 'high';
+        const nonOff = ids.filter(id => id !== 'off');
+        if (nonOff.length) return nonOff[nonOff.length - 1];
+        if (ids.includes('off')) return 'off';
+        return '';
+      }
+    } catch (error) { this.warn('could not read model reasoning levels for restored mode', error.message); }
+    if (!resolved && currentEffort && currentEffort !== 'off') return currentEffort;
+    return resolved ? '' : 'max';
+  }
   workspaceService() {
     try { return typeof this.ctx.get === 'function' ? this.ctx.get('workspaceRegistry') : this.ctx.workspaceRegistry; }
     catch { return undefined; }
@@ -696,7 +729,7 @@ export class VoiceCallHost {
       return;
     }
     if (event.type === 'model/selection') {
-      if (this.isModeSession(session)) {
+      if (this.isModeSession(session) && this.modeAgents.has(sessionId)) {
         let agent; try { agent = this.ctx.agents && this.ctx.agents.get(sessionId); } catch {}
         if (agent) queueMicrotask(() => { try { this.forceModeReasoning(agent); } catch (error) { this.warn('mode reasoning correction failed', error.message); } });
       }
@@ -815,6 +848,101 @@ export class VoiceCallHost {
       this.ensureModeAgent(agent);
       return agent;
     }
+  }
+  /**
+   * Restore one started Whale Voice Call session to another available mode, remove our reasoning/tool/prompt lock,
+   * and reset the reasoning level to the highest level the model supports (Max for DeepSeek).
+   */
+  async restoreMode(payload = {}) {
+    await this.ready;
+    const sessionId = String(payload.sessionId || '').trim();
+    const targetPresetRaw = String(payload.agentPreset || '').trim();
+    if (!sessionId) throw new AppError('NO_SESSION', '请选择要恢复的鲸语来电会话。');
+    if (!targetPresetRaw) throw new AppError('NO_TARGET_PRESET', '请选择要恢复到的会话模式。');
+    if (this.activeCall && this.activeCall.sessionId === sessionId) throw new AppError('CALL_ACTIVE', '这个会话正在通话中，请先挂断后再恢复模式。');
+    const presets = this.presetService();
+    if (!presets || typeof presets.select !== 'function' || !this.ctx.sessionController || typeof this.ctx.sessionController.resolveAgent !== 'function') {
+      throw new AppError('PRESET_UNAVAILABLE', '当前 DSH 没有提供会话模式服务，无法恢复模式。');
+    }
+    let rows = [];
+    if (typeof presets.list === 'function') {
+      try { rows = await presets.list(); } catch (error) { throw new AppError('PRESET_LIST_FAILED', '读取可用会话模式失败：' + (error && error.message || String(error))); }
+    }
+    const targetRow = (Array.isArray(rows) ? rows : []).find(row => row && row.id === targetPresetRaw);
+    if (!targetRow) throw new AppError('PRESET_NOT_FOUND', '要恢复到的模式不存在或还没有加载：“' + targetPresetRaw + '”。');
+    if (targetRow.broken) throw new AppError('PRESET_BROKEN', '要恢复到的模式加载失败，暂时不能切换：' + targetRow.broken);
+    const targetPreset = targetRow.id;
+    if (targetPreset === MODE_PRESET) throw new AppError('SAME_PRESET', '请选择鲸语来电以外的会话模式进行恢复。');
+    let resolved;
+    try { resolved = await this.ctx.sessionController.resolveAgent(sessionId); }
+    catch (error) { throw new AppError('SESSION_RESUME_FAILED', '无法打开所选会话：' + (error && error.message || '未知原因')); }
+    if (!resolved || resolved.error) throw new AppError('SESSION_RESUME_FAILED', '无法打开所选会话：' + (resolved && resolved.error && (resolved.error.message || resolved.error) || '未知原因'));
+    const agent = resolved.agent;
+    if (!agent) throw new AppError('SESSION_RESUME_FAILED', '无法打开所选会话。');
+    if (!this.isAgentIdle(agent)) throw new AppError('SESSION_BUSY', '这个会话正在运行，请等它空闲后再恢复模式。');
+    const recorded = typeof presets.presetForSession === 'function' ? presets.presetForSession(agent.session) : null;
+    let composed = null; try { if (typeof presets.composedPreset === 'function') composed = presets.composedPreset(agent.ctx); } catch {}
+    if (recorded !== MODE_PRESET && composed !== MODE_PRESET) throw new AppError('NOT_MODE_SESSION', '这个会话当前不是鲸语来电模式，无需恢复。');
+    const previous = recorded === MODE_PRESET ? MODE_PRESET : (composed || recorded || '');
+    if (this.postCallFollowup && this.postCallFollowup.sessionId === sessionId) this.cancelPostCallFollowup('mode-restore', sessionId);
+    const hadModeAgent = this.modeAgents.has(sessionId);
+    let finalPreset = targetPreset; let via = ''; let switched = false;
+    try {
+      finalPreset = await presets.select(agent, targetPreset);
+      switched = true; via = 'select';
+    } catch (error) {
+      const code = error && error.code;
+      const locked = code === 'agent-preset/locked' || /already started|agent-preset\/locked/i.test(String(error && error.message || error));
+      if (!locked) {
+        if (code === 'agent-preset/not-found') throw new AppError('PRESET_NOT_FOUND', '要恢复到的模式不存在或还没有加载：“' + targetPreset + '”。');
+        throw new AppError('PRESET_SWITCH_FAILED', '恢复模式失败：' + (error && error.message || String(error)));
+      }
+      try {
+        // DSH locks select() once a session has started. Rebind the live Agent to the target preset revision directly,
+        // mirroring select()'s post-mount work (tools/change + recorded agent-preset/selected event).
+        if (typeof presets.mount === 'function') {
+          const mounted = await presets.mount(agent.ctx, targetPreset);
+          if (mounted && typeof mounted.id === 'string' && mounted.id) finalPreset = mounted.id;
+          via = 'mount';
+        } else if (typeof presets.recompose === 'function') {
+          const recomposed = await presets.recompose(agent.ctx, targetPreset);
+          if (recomposed && typeof recomposed === 'object' && typeof recomposed.id === 'string') finalPreset = recomposed.id;
+          else if (typeof recomposed === 'string' && recomposed) finalPreset = recomposed;
+          via = 'recompose';
+        } else {
+          throw new Error('当前 DSH 没有提供已开始会话的预设切换接口');
+        }
+        // Remove our runtime before writing the selected preset so no queued model/selection event re-locks reasoning.
+        this.dropModeAgent(sessionId);
+        try { if (typeof this.ctx.emit === 'function') this.ctx.emit('tools/change'); } catch (error) { this.warn('tools/change after mode restore failed', error.message); }
+        agent.session.append('agent-preset/selected', { agentPreset: finalPreset });
+        switched = true;
+      } catch (forceError) {
+        try {
+          if (typeof presets.mount === 'function' && composed && composed !== finalPreset) await presets.mount(agent.ctx, composed);
+          else if (typeof presets.recompose === 'function' && composed) await presets.recompose(agent.ctx, composed);
+        } catch (rollbackError) { this.warn('mode preset rollback failed', rollbackError.message); }
+        if (hadModeAgent) { try { this.ensureModeAgent(agent); } catch {} }
+        throw new AppError('PRESET_SWITCH_FAILED', '恢复模式失败：' + (forceError && forceError.message || String(forceError)));
+      }
+    }
+    if (!switched) throw new AppError('PRESET_SWITCH_FAILED', '恢复模式失败。');
+    // Always retire our mode prompt, tool restrictions and reasoning guard for this session.
+    this.dropModeAgent(sessionId);
+    let effort = ''; let current = null;
+    try { current = agent.model && typeof agent.model.current === 'function' ? agent.model.current() : null; } catch (error) { this.warn('could not read session model after mode restore', error.message); }
+    if (current && typeof current.provider === 'string' && typeof current.model === 'string') {
+      effort = await this.reasoningEffortForRestore(current.provider, current.model, current.reasoningEffort);
+      try {
+        if (agent.model && typeof agent.model.select === 'function') {
+          const next = { provider: current.provider, model: current.model };
+          if (effort) next.reasoningEffort = effort;
+          agent.model.select(next);
+        }
+      } catch (error) { this.warn('could not reset the reasoning level after restoring mode', error.message); }
+    }
+    if (this.postCallFollowup && this.postCallFollowup.sessionId === sessionId) this.cancelPostCallFollowup('mode-restore', sessionId);
+    return { ok: true, sessionId, fromPreset: previous || MODE_PRESET, preset: finalPreset, reasoningEffort: effort, reasoningUnlocked: true, via };
   }
   speechStatus() {
     try {
@@ -2222,6 +2350,8 @@ export class VoiceCallHost {
       case 'state': return this.stateSnapshot(payload);
       case 'update.current': return { version: await this.currentVersion() };
       case 'sessions.list': return this.sessions();
+      case 'modes.list': return { items: await this.availableModes() };
+      case 'mode.restore': return this.restoreMode(payload);
       case 'workspaces.list': return this.workspacesList();
       case 'sessions.createWhale': return this.createWhaleSession(payload);
       case 'deploy.status': return this.deployStatus();

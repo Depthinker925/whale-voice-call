@@ -7,6 +7,8 @@
 
 ## 0. Project License (Apache-2.0)
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - The plugin source code created by Depthinker in this repository (`index.js`, `src/`, `tests/`, `scripts/`, `docs/`, etc.) is licensed under the **Apache License 2.0**; the full text is in `LICENSE` at the repository root. Copyright 2026 Depthinker.
 - **Assets not covered by the Apache-2.0 license**:
   - The Dafeiyu Live2D model in `assets/live2d/dafeiyu/` (original art and layering: 神宫凉子; Live2D modeling: 霓虹猫_NeonNeko) remains the property of the original author/rights holder and is subject to the author's licensing and attribution requirements; see Section 4.
@@ -23,6 +25,8 @@ This file applies to the browser-side Live2D vendor runtime in the `whale-voice-
 - `scripts/build-live2d-vendor.mjs`: a reproducible build script (used only during development/build).
 
 ## 1. Third-Party Components Bundled into `vendor/live2d-vendor.js`
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 | Component | Version | License | Copyright notice | Role |
 | --- | --- | --- | --- | --- |
@@ -46,11 +50,15 @@ Notes:
 
 ## 2. Build-time Only (Not Included in the Vendor Runtime)
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 | Component | Version | License | Copyright notice | Notes |
 | --- | --- | --- | --- | --- |
 | [esbuild](https://github.com/evanw/esbuild) | 0.28.2 | MIT | Copyright (c) 2020 Evan Wallace | Used only as a devDependency to bundle and minify the entry into a single-file IIFE; it does not enter `vendor/live2d-vendor.js`, and the plugin runtime does not need esbuild. Its platform binary packages (such as `@esbuild/win32-x64@0.28.2`) are likewise used only at build time |
 
 ## 3. Live2D Cubism Core (Not Distributed with the Plugin)
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 - **Not bundled, not stored in this repository**: `vendor/live2d-vendor.js` does not contain Live2D Cubism Core code, and there is no `live2dcubismcore.min.js` in the repository.
 - **Load order**: the browser must first load the official Live2D Cubism Core so that `window.Live2DCubismCore` exists, and then load this vendor; otherwise the engine throws `Could not find Cubism runtime. This plugin requires live2dcubismcore.js to be loaded.` during module evaluation.
@@ -62,6 +70,8 @@ Notes:
 
 ## 4. Live2D Model "Dafeiyu" (Included with the Repository by Permission of the Author)
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - **Model location**: `assets/live2d/dafeiyu/`, included with this repository and plugin package; only the files needed for the plugin to run are kept (`.model3.json`, `.moc3`, physics and display configuration, 5 textures, expressions, motions, and static preview images).
 - **License update**: the model author's usage notice prohibits redistributing the complete model files without permission. On 2026-12-29, the model author **神宫凉子** confirmed via a Bilibili direct message that the model may be included in the open-source `whale-voice-call` repository; the author also stated that the Dafeiyu model is listed in the **Bilibili Workshop showcase**, not Bilibili Member Purchase. The previous statement that "the model is not distributed with the plugin" is updated by this section as of this revision.
 - **Model attribution**: model name DeepSeek-chan (大肥鱼); **original art and layering: 神宫凉子; Live2D modeling: 霓虹猫_NeonNeko; model source: the free-distribution model by 神宫凉子**.
@@ -69,6 +79,8 @@ Notes:
 - Live2D Cubism Core is still not distributed with the repository; at runtime the plugin obtains it only from official Live2D sites and caches it at the last download location; see Section 3.
 
 ## 5. Build and Verification
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ```bash
 # 安装依赖（devDependencies 已在 package.json 中精确锁定）
@@ -94,6 +106,8 @@ node scripts/build-live2d-vendor.mjs
 ```
 
 ## 6. Full License Texts
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### MIT License
 
@@ -176,6 +190,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## 7. Sources of the De-AI-Flavor Skills (MIT)
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 `src/voice-style.js` distills the following two skill packages into style constraints suitable for everyday chat and short phone replies, which take effect in the system prompt:
 

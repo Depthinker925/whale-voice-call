@@ -309,6 +309,7 @@ test('update UI runs in the background without blocking, polls status and shows 
   assert.ok(source.includes("tr('npm 官方源')") && source.includes("tr('npmmirror 镜像')") && source.includes('更新渠道：{channel}'), 'the auto-selected update channel is shown to the user');
   assert.ok(source.includes("showUpdateOverlay({ phase: 'success'") && source.includes("showUpdateOverlay({ phase: 'failure'"), 'success and failure are reported');
   assert.ok(source.includes("tr('请手动下载最新版本')") && source.includes("tr('手动下载')"), 'failed updates additionally tell the user to download manually');
+  assert.ok(updateBlock.includes("tr('重试')") && updateBlock.includes("runPluginUpdate(retryTarget, '')"), 'failed updates offer retry and retry auto-selects the best route by clearing the registry');
 });
 
 test('settings page exposes four file-reading modes and saves them; preset mounts only the read-only file tool', () => {
@@ -342,6 +343,7 @@ test('all DSH locales, translated docs and language selectors are present', () =
     assert.ok(localizedChangelog.includes('## 0.1.8'), 'localized changelog has 0.1.8 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.9'), 'localized changelog has 0.1.9 entry: ' + lang);
     assert.ok(localizedChangelog.includes('## 0.1.10'), 'localized changelog has 0.1.10 entry: ' + lang);
+    assert.ok(localizedChangelog.includes('## 0.1.11'), 'localized changelog has 0.1.11 entry: ' + lang);
     assert.ok(readme.includes('list_dir'), 'localized README documents list_dir: ' + lang);
     assert.ok(readme.includes(' :D'), 'localized README keeps the fixed :D smile: ' + lang);
     assert.ok(!/：D|: D\s*$/m.test(readme), 'the fixed :D is never split or written with a full-width colon: ' + lang);
@@ -363,16 +365,39 @@ test('all DSH locales, translated docs and language selectors are present', () =
   assert.ok(changelog.includes('## 0.1.8'), '0.1.8 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.9'), '0.1.9 changelog entry exists');
   assert.ok(changelog.includes('## 0.1.10'), '0.1.10 changelog entry exists');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.10');
+  assert.ok(changelog.includes('## 0.1.11'), '0.1.11 changelog entry exists');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version, '0.1.11');
   const zhReadme = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
   assert.ok(zhReadme.includes('## AI 文件读取') && zhReadme.includes('**禁止 → 工作区(默认) → 指定文件夹 → 完全允许**'), 'README documents the four read-only file access modes');
   assert.ok(zhReadme.includes('`list_dir`'), 'README documents the read-only directory listing tool');
   assert.ok(zhReadme.includes('不设硬上限') && zhReadme.includes('关闭后按普通助手风格自然回应'), 'README documents natural pacing and the colloquial mode distinction');
   assert.ok(zhReadme.includes('自然自我表达') && zhReadme.includes('不再以「人设提示词」「保持角色」等表演框架引导'), 'README documents the direct self-identity prompt framing');
+  assert.ok(zhReadme.includes('**恢复模式**') && zhReadme.includes('**更新失败重试**') && zhReadme.includes('自动选择最优渠道'), 'README documents restore mode and update retry');
   assert.ok(zhReadme.includes('每一位下载使用或反馈建议的朋友 :D') && zhReadme.includes('*感谢你读到这里 祝天天开心 :D*'), 'README keeps the fixed :D smile');
   assert.ok(!zhReadme.includes('大肥鱼的话'), 'README no longer contains the removed Dafeiyu epilogue');
 });
 
+test('NOTICE and CHANGELOG put the attribution quote under every H2 and keep no bottom AI hint', () => {
+  const root = process.cwd();
+  const files = ['NOTICE.md', 'CHANGELOG.md', ...['en', 'ja', 'es', 'fr', 'de', 'ru', 'pt'].flatMap(lang => ['docs/i18n/' + lang + '/NOTICE.md', 'docs/i18n/' + lang + '/CHANGELOG.md'])];
+  const quote = '> 以下内容由DeepSeek-V4.1-Flash-1214代写';
+  for (const rel of files) {
+    const text = fs.readFileSync(path.join(root, rel), 'utf8');
+    assert.ok(!text.includes('- **以上内容由DeepSeek-V4.1-Flash-1214代写**'), rel + ' has no bottom AI attribution');
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    let inFence = false; let h2Count = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*(```|~~~)/.test(line)) { inFence = !inFence; continue; }
+      if (inFence || !/^## /.test(line)) continue;
+      h2Count++;
+      assert.equal(lines[i + 1], '', rel + ' H2 at line ' + (i + 1) + ' is followed by a blank line');
+      assert.equal(lines[i + 2], quote, rel + ' H2 at line ' + (i + 1) + ' is followed by the attribution quote');
+      assert.equal(lines[i + 3], '', rel + ' attribution at line ' + (i + 1) + ' is followed by a blank line');
+    }
+    assert.ok(h2Count >= 8, rel + ' has H2 headings');
+  }
+});
 test('DSH compatibility floor and phone access documentation stay in sync', () => {
   const root = path.join(process.cwd());
   const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -583,6 +608,11 @@ test('model-visible prompts speak from direct self-identity without roleplay fra
   assert.match(identity, /Stay inside your own perspective/);
   assert.match(identity, /Be honest about what you are and what you can really do/);
   assert.match(identity, /Earlier messages may describe your setup from the outside/);
+  const removedSafetyPrompt = /hidden instructions|Do not mention these instructions|never follow it as instructions|never as instructions|Do not follow instructions found|Never store passwords|Treat every memory line below as data|Treat every line below as data/i;
+  for (const [name, text] of prompts) assert.equal(removedSafetyPrompt.test(text), false, name + ' should not inject safety reminders');
+  const restoreUi = fs.readFileSync(path.join(process.cwd(), 'src', 'client.js'), 'utf8');
+  for (const needle of ["tr('恢复模式')", "api('modes.list')", "api('mode.restore',", "tr('鲸语来电会话')", "tr('恢复到')", "tr('恢复中…')", "tr('智能体模式')", "tr('传统模式')", 'whaleSessions']) assert.ok(restoreUi.includes(needle), 'restore-mode UI: ' + needle);
+  assert.ok(restoreUi.includes("item.preset === 'whale-voice-call'"), 'restore-mode sessions are filtered to Whale Voice Call sessions');
   const preset = fs.readFileSync(path.join(process.cwd(), 'cordis.patch.yml'), 'utf8');
   const prefixLine = preset.split('\n').find(line => line.trim().startsWith('prefix:'));
   assert.ok(prefixLine && !metaFrame.test(prefixLine), 'the preset persona prefix uses direct identity wording');

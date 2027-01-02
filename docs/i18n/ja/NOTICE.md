@@ -7,6 +7,8 @@
 
 ## 0. 本プロジェクトのライセンス（Apache-2.0）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - 本リポジトリで Depthinker が制作したプラグインのソースコード（`index.js`、`src/`、`tests/`、`scripts/`、`docs/` など）は **Apache License 2.0** の下で提供されます。全文はルートの `LICENSE` を参照してください。Copyright 2026 Depthinker。
 - **Apache-2.0 の許諾範囲に含まれないアセット**：
   - `assets/live2d/dafeiyu/` 内の大肥鱼 Live2D モデル（原画およびパーツ分割：神宫凉子、Live2D モデリング：霓虹猫_NeonNeko）は、引き続き原作者／権利者に帰属し、作者の許諾条件とクレジット表示の要件に従います。第 4 節を参照してください。
@@ -23,6 +25,8 @@
 - `scripts/build-live2d-vendor.mjs`：再現可能なビルドスクリプトです（開発／ビルド時にのみ使用）。
 
 ## 1. `vendor/live2d-vendor.js` にバンドルされているサードパーティコンポーネント
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 | コンポーネント | バージョン | ライセンス | 著作権表示 | 役割 |
 | --- | --- | --- | --- | --- |
@@ -46,11 +50,15 @@
 
 ## 2. ビルド時にのみ使用（vendor ランタイムには含まれない）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 | コンポーネント | バージョン | ライセンス | 著作権表示 | 説明 |
 | --- | --- | --- | --- | --- |
 | [esbuild](https://github.com/evanw/esbuild) | 0.28.2 | MIT | Copyright (c) 2020 Evan Wallace | devDependency として、エントリを単一ファイルの IIFE にバンドルし圧縮するためにのみ使用します。`vendor/live2d-vendor.js` には入らず、プラグインの実行時に esbuild は不要です。プラットフォーム別のバイナリパッケージ（例：`@esbuild/win32-x64@0.28.2`）も同様にビルド時にのみ使用します |
 
 ## 3. Live2D Cubism Core（プラグインには同梱されない）
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 - **バンドルなし、本リポジトリにも未格納**：`vendor/live2d-vendor.js` には Live2D Cubism Core のコードは含まれず、リポジトリにも `live2dcubismcore.min.js` は存在しません。
 - **読み込み順序**：ブラウザは先に公式の Live2D Cubism Core を読み込んで `window.Live2DCubismCore` を存在させ、その後に本 vendor を読み込む必要があります。そうしない場合、エンジンはモジュールの評価時に `Could not find Cubism runtime. This plugin requires live2dcubismcore.js to be loaded.` を投げます。
@@ -62,6 +70,8 @@
 
 ## 4. Live2D モデル「大肥鱼」（作者の許可を得てリポジトリに同梱）
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - **モデルの場所**：`assets/live2d/dafeiyu/`。本リポジトリと本プラグインパッケージに同梱されます。プラグインの実行に必要なファイルのみを残しています（`.model3.json`、`.moc3`、物理および表示の設定、5 枚のテクスチャ、表情、モーション、静止プレビュー画像）。
 - **ライセンスの更新**：モデル原作者の利用規約は、完全なモデルファイルを無断で再配布することを禁じています。2026-12-29、モデル作者の**神宫凉子**氏は B 站（ビリビリ）のダイレクトメッセージにて、`whale-voice-call` のオープンソースリポジトリに当該モデルを同梱することを許可すると確認しました。作者は同時に、大肥鱼モデルは **B 站工房のショーケース**で公開されており、B 站メンバー購入ではないと説明しています。これまでの「モデルはプラグインに同梱されない」という説明は、本改訂より本節の内容に更新されます。
 - **モデルのクレジット**：モデル名 DeepSeek-chan（大肥鱼）；**原画およびパーツ分割：神宫凉子；Live2D モデリング：霓虹猫_NeonNeko；モデルの出典：神宫凉子氏の無料配布モデル**。
@@ -69,6 +79,8 @@
 - Live2D Cubism Core は引き続きリポジトリに含めて配布されません。プラグインの実行時は Live2D 公式サイトからのみ取得し、最後にダウンロードした場所にキャッシュします。第 3 節を参照してください。
 
 ## 5. ビルドと検証の方法
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ```bash
 # 安装依赖（devDependencies 已在 package.json 中精确锁定）
@@ -94,6 +106,8 @@ node scripts/build-live2d-vendor.mjs
 ```
 
 ## 6. ライセンス全文
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### MIT License
 
@@ -176,6 +190,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## 7. 去 AI くささスキルの出典（MIT）
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 `src/voice-style.js` は以下の 2 つのスキルパッケージを、日常会話と電話の短い返答に適したスタイル制約へと凝縮し、システムプロンプトとして有効化します：
 

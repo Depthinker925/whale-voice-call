@@ -1173,3 +1173,102 @@ test('phone HTTPS portal proxies TLS traffic to dsh-pocket', async () => {
     assert.equal(body, 'pocket:/hello');
   } finally { host.dispose(); await new Promise(resolve => upstream.close(resolve)); await fs.rm(dir, { recursive: true, force: true }); await fs.rm(profileDir, { recursive: true, force: true }); await fs.rm(dshHome, { recursive: true, force: true }); }
 });
+
+test('restore mode lists available modes, rebinds a started whale session, unlocks reasoning and resets effort to Max', async () => {
+  const dir = await makeDir(); const recorded = new Map([['s-restore', 'whale-voice-call']]);
+  const sections = {}; const mounted = []; const appended = []; const disposed = { prompt: 0, guard: 0, restrict: 0, reasoning: 0, listTool: 0 };
+  let selection = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'off' }; let selectCalls = 0; let guardFn = null; let preStep = null;
+  const agent = {
+    id: 's-restore', status: 'idle',
+    session: { id: 's-restore', header: { cwd: dir }, append(type, data) { appended.push({ type, data }); if (type === 'agent-preset/selected') recorded.set('s-restore', data.agentPreset); } },
+    model: { current: () => ({ ...selection }), select(next) { selection = { ...next }; selectCalls++; } },
+    inbox: { nextTurn: [], nextStep: [] },
+    ctx: {
+      sessionId: 's-restore',
+      on(name, fn) { if (name === 'agent/pre-step') { preStep = fn; return () => { disposed.reasoning++; }; } return () => {}; },
+      systemPrompt: { section(def) { sections[def.name] = def; return () => { if (sections[def.name] === def) delete sections[def.name]; disposed.prompt++; }; } },
+      tools: {
+        getRegistration: (name) => ['read', 'web_search', 'web_fetch'].includes(name) ? { name } : undefined,
+        restrict: () => () => { disposed.restrict++; },
+        guard: (fn) => { guardFn = fn; return () => { disposed.guard++; guardFn = null; }; },
+        register: (tool) => { return () => { disposed.listTool++; }; },
+      },
+    },
+  };
+  const presets = {
+    defaultId: 'ptc',
+    list: async () => [
+      { id: 'whale-voice-call', name: '鲸语来电' },
+      { id: 'standard', name: 'Legacy' },
+      { id: 'ptc', order: 2 },
+      { id: 'custom-mode', name: 'Other Plugin Mode' },
+      { id: 'broken-mode', name: 'Broken', broken: 'missing service' },
+    ],
+    presetForSession: (session) => recorded.get(session.id) || null,
+    composedPreset: (agentCtx) => recorded.get(agentCtx.sessionId) || null,
+    select: async () => { const error = new Error('This session has already started'); error.code = 'agent-preset/locked'; throw error; },
+    mount: async (agentCtx, id) => { mounted.push({ sessionId: agentCtx.sessionId, id }); return { id }; },
+  };
+  const ctx = {
+    on: () => () => {},
+    get: (name) => name === 'agentPresets' ? presets : name === 'llm' ? ctx.llm : undefined,
+    agents: { list: () => [agent], get: (id) => id === 's-restore' ? agent : undefined, turnBoundaryOf: () => ({ openTurnStartSeq: null }) },
+    sessionController: { resolveAgent: async (id) => id === 's-restore' ? { agent } : { error: new Error('not found') } },
+    llm: { resolveModelInfo: async (provider, model) => ({ provider, model, reasoning: { efforts: [{ id: 'off' }, { id: 'low' }, { id: 'high' }, { id: 'max' }], defaultEffort: 'high' } }) },
+  };
+  const host = new VoiceCallHost(ctx, { dataDir: dir, disableScheduler: true });
+  try {
+    await host.ready;
+    assert.ok(sections['whale-voice-call:companion']); assert.ok(preStep); assert.ok(guardFn); assert.equal(selection.reasoningEffort, 'off');
+    const modes = await host.dispatch('modes.list', {});
+    assert.deepEqual(modes.items.map(item => item.id), ['standard', 'ptc', 'custom-mode']);
+    assert.equal(modes.items.find(item => item.id === 'ptc').isDefault, true);
+    assert.equal(modes.items.find(item => item.id === 'custom-mode').name, 'Other Plugin Mode');
+    await assert.rejects(() => host.dispatch('mode.restore', { sessionId: 's-restore', agentPreset: 'whale-voice-call' }), error => error.code === 'SAME_PRESET');
+    await assert.rejects(() => host.dispatch('mode.restore', { sessionId: 's-restore', agentPreset: 'broken-mode' }), error => error.code === 'PRESET_BROKEN');
+    await assert.rejects(() => host.dispatch('mode.restore', { sessionId: 's-restore', agentPreset: 'missing' }), error => error.code === 'PRESET_NOT_FOUND');
+    agent.status = 'running';
+    await assert.rejects(() => host.dispatch('mode.restore', { sessionId: 's-restore', agentPreset: 'ptc' }), error => error.code === 'SESSION_BUSY');
+    agent.status = 'idle'; host.activeCall = { sessionId: 's-restore' };
+    await assert.rejects(() => host.dispatch('mode.restore', { sessionId: 's-restore', agentPreset: 'ptc' }), error => error.code === 'CALL_ACTIVE');
+    host.activeCall = null;
+    const before = selectCalls;
+    const result = await host.dispatch('mode.restore', { sessionId: 's-restore', agentPreset: 'ptc' });
+    assert.equal(result.ok, true); assert.equal(result.preset, 'ptc'); assert.equal(result.via, 'mount'); assert.equal(result.fromPreset, 'whale-voice-call'); assert.equal(result.reasoningEffort, 'max');
+    assert.deepEqual(mounted, [{ sessionId: 's-restore', id: 'ptc' }]);
+    assert.equal(recorded.get('s-restore'), 'ptc');
+    assert.ok(appended.some(item => item.type === 'agent-preset/selected' && item.data.agentPreset === 'ptc'));
+    assert.equal(selection.reasoningEffort, 'max'); assert.equal(selection.provider, 'deepseek-account'); assert.equal(selection.model, 'deepseek-flash'); assert.equal(selectCalls, before + 1);
+    assert.equal(host.modeAgents.has('s-restore'), false, 'whale mode runtime is removed after restore');
+    assert.ok(disposed.prompt >= 1 && disposed.guard >= 1 && disposed.restrict >= 1 && disposed.reasoning >= 1 && disposed.listTool >= 1, 'prompt, tool restrictions, guards and reasoning lock are disposed');
+    assert.equal(sections['whale-voice-call:companion'], undefined); assert.equal(guardFn, null);
+    host.onModeSessionEvent(agent.session, { type: 'model/selection', data: { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'low' } });
+    await Promise.resolve(); await Promise.resolve();
+    assert.equal(selection.reasoningEffort, 'max', 'no whale reasoning lock re-applies after restore');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+test('retrying a failed update without a registry re-probes and picks the fastest healthy route', async () => {
+  const dir = await makeDir(); let slowSide = 'npm'; let attempts = 0; const calls = [];
+  const fetchImpl = async (url) => {
+    const delay = (url.startsWith('https://registry.npmjs.org/') ? slowSide === 'npm' : slowSide === 'mirror') ? 35 : 5;
+    await new Promise(resolve => setTimeout(resolve, delay));
+    return { ok: true, status: 200, json: async () => ({ version: '9.9.9' }) };
+  };
+  const pluginManager = {
+    registries: async () => ({ registry: null, fallbackRegistries: ['https://registry.npmmirror.com/'], resolved: 'https://registry.npmjs.org/' }),
+    updateBundle: async (name, version, options) => { attempts++; calls.push({ name, version, options }); if (attempts === 1) return { from: '0.1.0', to: version, step: 'install', result: { application: 'failed', error: { message: 'first line failed' } } }; return { from: '0.1.0', to: version, step: 'install', result: { application: 'applied' } }; },
+  };
+  const host = new VoiceCallHost({ get: (name) => name === 'pluginManager' ? pluginManager : undefined }, { dataDir: dir, disableScheduler: true, fetchImpl, updateProbeTimeoutMs: 150 });
+  try {
+    await host.ready;
+    await host.dispatch('update.apply', { version: '9.9.9' }); await host.updateJobPromise;
+    assert.equal((await host.dispatch('update.status', {})).job.phase, 'failure');
+    assert.equal(calls[0].options.registry, 'https://registry.npmmirror.com/', 'first attempt uses the fastest healthy route');
+    slowSide = 'mirror';
+    await host.dispatch('update.apply', { version: '9.9.9' }); await host.updateJobPromise;
+    const retried = await host.dispatch('update.status', {});
+    assert.equal(retried.job.phase, 'success');
+    assert.equal(calls.length, 2); assert.equal(calls[1].options.registry, 'https://registry.npmjs.org/', 'retry re-probes and switches to the now-fastest route');
+  } finally { host.dispose(); await fs.rm(dir, { recursive: true, force: true }); }
+});

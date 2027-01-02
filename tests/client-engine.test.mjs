@@ -416,6 +416,8 @@ test('plugin registers all DSH locale dictionaries and switches UI copy without 
   assert.ok(baseKeys.length >= 444, 'all file-reading, update and chat-optimization copy is included');
   for (const language of Object.keys(dicts[namespace])) assert.deepEqual(Object.keys(dicts[namespace][language]).sort(), baseKeys, 'complete dictionary for ' + language);
   for (const key of ['AI 文件读取', '禁止', '仅工作区', '指定文件夹', '完全允许', '指定文件夹路径', '隐藏', 'npm 官方源', 'npmmirror 镜像', '正在后台更新到 {target}，你可以继续使用 DSH；隐藏提示不会中断更新。', '更新渠道：{channel}', '聊天优化', '局域网访问', '公网访问', '一键下载', '我清楚我在做什么', '检测到本机已安装"dsh-purge Community"']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'translated key: ' + key);
+  for (const key of ['恢复模式', '鲸语来电会话', '恢复到', '恢复中…', '重试', '传统模式', '聊天模式', '智能体模式', '极简模式']) assert.ok(key in dicts[namespace].zh && key in dicts[namespace].en, 'restore/retry translated key: ' + key);
+  active = 'en'; assert.equal(mod.__test.tr('恢复模式'), 'Restore mode'); active = 'zh';
   active = 'en'; assert.equal(mod.__test.tr('隐藏'), 'Hide'); assert.equal(mod.__test.tr('npm 官方源'), 'npm official registry'); assert.equal(mod.__test.tr('npmmirror 镜像'), 'npmmirror mirror'); assert.equal(mod.__test.tr('聊天优化'), 'Chat Boost'); assert.equal(mod.__test.tr('局域网访问'), 'LAN access'); assert.match(mod.__test.tr('若需继续，请在下方输入“我清楚我在做什么”。'), /我清楚我在做什么/);
   active = 'en'; assert.equal(mod.__test.tr('AI 文件读取'), 'AI file reading'); assert.equal(mod.__test.tr('仅工作区'), 'Workspace only');
   assert.match(mod.__test.tr('允许 AI 在需要时自主调用只读文件工具查看文本；不能创建、修改或删除任何文件。默认仅可读取当前会话的工作区。'), /list file names in a directory/);

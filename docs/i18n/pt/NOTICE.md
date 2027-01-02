@@ -7,6 +7,8 @@
 
 ## 0. Licença deste projeto (Apache-2.0)
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - O código-fonte do plugin criado por Depthinker neste repositório (`index.js`, `src/`, `tests/`, `scripts/`, `docs/` etc.) é licenciado sob a **Apache License 2.0**; o texto completo está em `LICENSE` na raiz do repositório. Copyright 2026 Depthinker.
 - **Ativos fora do escopo da licença Apache-2.0**:
   - O modelo Live2D do Dafeiyu em `assets/live2d/dafeiyu/` (arte original e divisão de camadas: 神宫凉子; modelagem Live2D: 霓虹猫_NeonNeko) continua de propriedade dos autores originais/detentores dos direitos, sujeito aos requisitos de licença e atribuição dos autores; veja a Seção 4.
@@ -23,6 +25,8 @@ Este documento se aplica ao runtime Live2D vendor do lado do navegador no pacote
 - `scripts/build-live2d-vendor.mjs`: script de build reproduzível (usado apenas em desenvolvimento/build).
 
 ## 1. Componentes de terceiros empacotados em `vendor/live2d-vendor.js`
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 | Componente | Versão | Licença | Aviso de direitos autorais | Papel |
 | --- | --- | --- | --- | --- |
@@ -46,11 +50,15 @@ Observações:
 
 ## 2. Usado apenas em tempo de build (não entra no runtime do vendor)
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 | Componente | Versão | Licença | Aviso de direitos autorais | Observação |
 | --- | --- | --- | --- | --- |
 | [esbuild](https://github.com/evanw/esbuild) | 0.28.2 | MIT | Copyright (c) 2020 Evan Wallace | Usado apenas como devDependency para empacotar e minificar a entrada em um IIFE de arquivo único; não entra em `vendor/live2d-vendor.js`, e o runtime do plugin não precisa do esbuild. Seus pacotes binários por plataforma (como `@esbuild/win32-x64@0.28.2`) também são usados apenas em tempo de build |
 
 ## 3. Live2D Cubism Core (não distribuído com o plugin)
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 - **Não empacotado, não armazenado neste repositório**: `vendor/live2d-vendor.js` não contém o código do Live2D Cubism Core, e o repositório não tem `live2dcubismcore.min.js`.
 - **Ordem de carregamento**: o navegador deve carregar primeiro o Live2D Cubism Core oficial, para que `window.Live2DCubismCore` exista, e só então carregar este vendor; caso contrário, o mecanismo lança `Could not find Cubism runtime. This plugin requires live2dcubismcore.js to be loaded.` ao avaliar o módulo.
@@ -62,6 +70,8 @@ Observações:
 
 ## 4. Modelo Live2D “Dafeiyu” (incluído no repositório com permissão do autor)
 
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
+
 - **Localização do modelo**: `assets/live2d/dafeiyu/`, incluído neste repositório e no pacote do plugin; são mantidos apenas os arquivos necessários para o plugin funcionar (`.model3.json`, `.moc3`, configurações de física e exibição, 5 texturas, expressões, movimentos e imagem de pré-visualização estática).
 - **Atualização de licenciamento**: as instruções de uso da autora original do modelo proíbem a redistribuição não autorizada dos arquivos completos do modelo. Em 2026-12-29, a autora do modelo, **神宫凉子**, confirmou por mensagem privada no Bilibili que permite incluir o modelo no repositório de código aberto `whale-voice-call`; a autora também esclareceu que o modelo Dafeiyu está à venda na **vitrine da estação de trabalhos do Bilibili (B站工房橱窗)**, e não no Bilibili 会员购. A observação anterior de que “o modelo não é distribuído com o plugin” foi substituída por esta seção a partir desta rodada.
 - **Atribuição do modelo**: nome do modelo DeepSeek-chan (Dafeiyu); **arte original e divisão de camadas: 神宫凉子; modelagem Live2D: 霓虹猫_NeonNeko; origem do modelo: modelo distribuído gratuitamente por 神宫凉子**.
@@ -69,6 +79,8 @@ Observações:
 - O Live2D Cubism Core continua não distribuído com o repositório; em tempo de execução, o plugin o obtém apenas do site oficial da Live2D e o armazena em cache no último local de download; veja a Seção 3.
 
 ## 5. Build e verificação
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ```bash
 # 安装依赖（devDependencies 已在 package.json 中精确锁定）
@@ -94,6 +106,8 @@ node scripts/build-live2d-vendor.mjs
 ```
 
 ## 6. Textos completos das licenças
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 ### MIT License
 
@@ -176,6 +190,8 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ## 7. Origem das habilidades de “tirar o cara de IA” (MIT)
+
+> 以下内容由DeepSeek-V4.1-Flash-1214代写
 
 O `src/voice-style.js` destila os dois pacotes de habilidades a seguir em restrições de estilo adequadas a conversas do dia a dia e respostas curtas em chamadas telefônicas, que entram em vigor no prompt de sistema:
 
